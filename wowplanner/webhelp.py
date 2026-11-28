@@ -716,6 +716,9 @@ son donneur.</li>
 quête de ce donjon, même si Blizzard la range ailleurs. Et quand tu <b>lootes un boss</b>, l'addon note les objets
 verts et mieux qu'il a laissés : c'est la <b>chasse au butin</b>, qui remplit l'onglet Boss pour toute la guilde
 (le site vérifie aussi chaque nuit si Blizzard publie le butin des boss de Forever).</p>
+<p>En attendant les relevés, l'onglet Boss montre aussi le butin connu ailleurs, marqué <b>wiki</b> (d'après
+warcraft.wiki.gg, licence CC BY-SA 4.0) ou <b>journal</b> (journal des rencontres du jeu actuel, pour les donjons
+jamais refaits) : à confirmer en jeu. Sans mention, l'objet a été vu par la guilde.</p>
 {tip("Rien à faire de spécial : joue normalement avec le client lancé. Le client te prévient dans sa fenêtre quand tu "
      "as repéré une quête pour la première fois, et les nouvelles trouvailles de la guilde arrivent avec les prix "
      "(<code>/wp maj</code>).")}"""),

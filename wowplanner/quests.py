@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Iterable
 
 from . import dungeons
@@ -353,6 +354,69 @@ def parse_hunt(raw: Any) -> tuple[list[Sighting], list[tuple[int, int]]]:
 
 MAX_LOOT = 2000
 
+# Journal des rencontres du jeu actuel (namespace « static ») : instances classiques jamais refaites -> donjon. Les
+# donjons refaits plus tard (Mortemines, Ombrecroc, Scholomance, Monastère, Gouffre de Ragefeu) n'y sont pas : leur
+# butin y est celui de la version moderne.
+JOURNAL_NAMES = {
+    "Profondeurs de Brassenoire": "Profondeurs de Brassenoire", "Profondeurs de Rochenoire": "Profondeurs de Rochenoire",
+    "Hache-Tripes – Grands jardins": "Hache-Tripes", "Hache-Tripes – Communs gordok": "Hache-Tripes",
+    "Hache-Tripes – Quartier de Crochebois": "Hache-Tripes", "Gnomeregan": "Gnomeregan",
+    "Bas du pic Rochenoire": "Pic de Rochenoire", "Maraudon": "Maraudon",
+    "Souilles de Tranchebauge": "Souilles de Tranchebauge", "Kraal de Tranchebauge": "Kraal de Tranchebauge",
+    "Stratholme – Grande porte": "Stratholme", "Stratholme – Entrée de service": "Stratholme", "La Prison": "La Prison",
+    "Le temple d’Atal’Hakkar": "Le temple englouti", "Uldaman": "Uldaman",
+    "Cavernes des Lamentations": "Cavernes des lamentations", "Zul’Farrak": "Zul'Farrak", "Cœur du Magma": "Cœur du Magma",
+}
+JOURNAL_MAX_ITEM = 25_000  # au-delà : objets ajoutés après le jeu classique (Remix, Marcheurs du temps…)
+WIKI_LOOT = Path(__file__).with_name("loot_wiki.json")
+
+
+def journal_group(name: Any) -> str | None:
+    key = title_key(name)
+    return next((group for journal, group in JOURNAL_NAMES.items() if title_key(journal) == key), None)
+
+
+def wiki_loot() -> dict[str, dict[str, list[int]]]:
+    """Butin d'après warcraft.wiki.gg (CC BY-SA 4.0, voir tools/wiki_loot.py) : donjon -> boss -> objets."""
+    try:
+        return json.loads(WIKI_LOOT.read_text(encoding="utf-8")).get("dungeons") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def merge_loot(by_source: dict[str, dict[str, dict[str, list[int]]]],
+               wiki: dict[str, dict[str, list[int]]] | None = None) -> dict[str, dict[str, dict[str, list[int]]]]:
+    """Butin de toutes les sources : donjon -> boss -> {"c": vu en jeu ou journal Forever, "w": wiki, "j": journal du
+    jeu actuel}. Un objet n'apparaît que dans la source la plus sûre ; les boss sont rapprochés par leur nom."""
+    out: dict[str, dict[str, dict[str, list[int]]]] = {}
+    names: dict[tuple[str, str], str] = {}
+
+    def add(group: str, boss: str, kind: str, items: list[int]) -> None:
+        key = (group, title_key(boss))
+        display = names.setdefault(key, boss)
+        entry = out.setdefault(group, {}).setdefault(display, {"c": [], "w": [], "j": []})
+        known = set(entry["c"]) | set(entry["w"]) | set(entry["j"])
+        entry[kind].extend(i for i in items if i not in known)
+
+    for group, bosses in (wiki or {}).items():  # noms du guide (français) d'abord : ce sont ceux de l'addon
+        for boss in bosses:
+            names.setdefault((group, title_key(boss)), boss)
+    for source, kind in (("hunt", "c"), ("blizzard", "c")):
+        for group, bosses in by_source.get(source, {}).items():
+            for boss, items in bosses.items():
+                add(group, boss, kind, items)
+    for group, bosses in (wiki or {}).items():
+        for boss, items in bosses.items():
+            add(group, boss, "w", items)
+    for group, bosses in by_source.get("journal", {}).items():
+        for boss, items in bosses.items():
+            add(group, boss, "j", items)
+    for group, bosses in out.items():  # un objet vu en jeu ne reste pas « d'après le wiki » chez un autre boss du même nom
+        for entry in bosses.values():
+            entry["w"] = [i for i in entry["w"] if i not in entry["c"]]
+            entry["j"] = [i for i in entry["j"] if i not in entry["c"] and i not in entry["w"]]
+    return out
+
 
 def parse_places(raw: Any) -> list[tuple[int, str]]:
     """Quêtes vues avancer dans un donjon : champ « inst » (nom d'instance du jeu) des relevés de quêtes. Les noms
@@ -507,10 +571,16 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
             fields.append(f"next={{{','.join(map(str, sorted(after[qid])))}}}")
         lines.append(f"[{qid}]={{{','.join(fields)}}},")
     lines.append("},")
-    lines.append("loot = {")  # butin des boss : donjon -> boss -> objets (chasse au butin, journal Blizzard)
+    lines.append("loot = {")  # donjon -> boss -> {objets vus en jeu…, w = {wiki}, j = {journal du jeu actuel}}
     for group, bosses in sorted((loot or {}).items()):
-        inner = ",".join(f"[{lua_string(boss)}]={{{','.join(map(str, items))}}}" for boss, items in sorted(bosses.items()))
-        lines.append(f"[{lua_string(group)}]={{{inner}}},")
+        parts = []
+        for boss, entry in sorted(bosses.items()):
+            if isinstance(entry, list):  # liste simple : objets vus en jeu
+                entry = {"c": entry}
+            fields = [",".join(map(str, entry.get("c") or []))]
+            fields += [f"{key}={{{','.join(map(str, entry[key]))}}}" for key in ("w", "j") if entry.get(key)]
+            parts.append(f"[{lua_string(boss)}]={{{','.join(f for f in fields if f)}}}")
+        lines.append(f"[{lua_string(group)}]={{{','.join(parts)}}},")
     lines.append("},")
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

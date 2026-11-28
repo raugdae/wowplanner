@@ -494,11 +494,13 @@ local function sameInstance(d, inst)
   return key == norm(d.n) or key == norm(d.en) or key == norm(d.parent) or key == norm(d.group)
 end
 
--- Butin connu : celui du site (Data.lua, toute la guilde) et celui relevé par ce perso, pas encore envoyé.
--- Renvoie boss (nom normalisé) -> { name, items }, et l'ordre de découverte.
+-- Butin connu : relevé par ce perso (pas encore envoyé), puis celui du site (Data.lua) : vu en jeu par la guilde
+-- (partie liste), d'après le wiki (w) ou le journal du jeu actuel (j). Chaque objet garde sa source la plus sûre.
+-- Renvoie boss (nom normalisé) -> { name, items = { { id, src } } }, et l'ordre de découverte.
 local function lootOf(d)
   local out, order = {}, {}
-  local function add(boss, items)
+  local exists = C_Item and C_Item.DoesItemExistByID
+  local function add(boss, items, src)
     local key = norm(boss)
     local entry = out[key]
     if not entry then
@@ -507,24 +509,58 @@ local function lootOf(d)
       order[#order + 1] = key
     end
     for _, id in ipairs(items or {}) do
-      if not entry.seen[id] then
-        entry.seen[id] = true
-        entry.items[#entry.items + 1] = id
+      -- Un objet que ce client ne connaît pas (version d'une autre époque du jeu) n'est pas montré.
+      local known = true
+      if exists and src ~= "c" then
+        local ok, found = pcall(exists, id)
+        known = not ok or found ~= false
       end
+      if known and not entry.seen[id] then
+        entry.seen[id] = true
+        entry.items[#entry.items + 1] = { id = id, src = src }
+      end
+    end
+  end
+  for inst, mine in pairs(ns.lootFromHunt and ns.lootFromHunt() or {}) do
+    if sameInstance(d, inst) then
+      for boss, items in pairs(mine) do add(boss, items, "c") end
     end
   end
   local site = WowPlannerData and WowPlannerData.loot
   local bosses = site and site[d.group or d.n]
   if bosses then
-    for boss, items in pairs(bosses) do add(boss, items) end
-  end
-  for inst, mine in pairs(ns.lootFromHunt and ns.lootFromHunt() or {}) do
-    if sameInstance(d, inst) then
-      for boss, items in pairs(mine) do add(boss, items) end
+    for boss, entry in pairs(bosses) do
+      add(boss, entry, "c")
+      add(boss, entry.w, "w")
+      add(boss, entry.j, "j")
     end
   end
   return out, order
 end
+
+-- Butin d'un boss du guide : même nom, sinon un nom qui contient l'autre (« Gerstahn » / « Grande Interrogatrice
+-- Gerstahn ») ; les objets de toutes les entrées qui correspondent sont réunis.
+local function lootFor(name, loot, order, used)
+  local key = norm(name)
+  local merged
+  for _, k in ipairs(order) do
+    if not used[k] and (k == key or k:find(key, 1, true) or key:find(k, 1, true)) then
+      used[k] = true
+      if not merged then
+        merged = { name = name, items = {}, seen = {} }
+      end
+      for _, it in ipairs(loot[k].items) do
+        if not merged.seen[it.id] then
+          merged.seen[it.id] = true
+          merged.items[#merged.items + 1] = it
+        end
+      end
+    end
+  end
+  return merged
+end
+
+local SOURCE_TAG = { w = "  |cff7f9fbfwiki|r", j = "  |cff7f9fbfjournal|r", c = "" }
 
 local QUALITY_COLOR = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000" }
 
@@ -579,10 +615,16 @@ local function chip(x, text, active, onClick)
 end
 
 local function bossCard(d, key, mark, b, loot, filter, settings)
-  local items = {}
-  for _, id in ipairs(loot and loot.items or {}) do
-    local it = itemInfo(id)
-    if not filter or lootType(it) == filter then items[#items + 1] = it end
+  local items, names = {}, {}
+  for _, entry in ipairs(loot and loot.items or {}) do
+    local it = itemInfo(entry.id)
+    it.src = entry.src
+    -- Même objet sous deux identifiants (version classique et version Forever) : montré une fois, source la plus sûre.
+    local twin = it.name and names[it.name]
+    if not twin and (not filter or lootType(it) == filter) then
+      items[#items + 1] = it
+    end
+    if it.name then names[it.name] = true end
   end
   local openKey = d.key .. ":" .. key
   local open = settings.openBoss[openKey]
@@ -606,7 +648,7 @@ local function bossCard(d, key, mark, b, loot, filter, settings)
       local color = QUALITY_COLOR[it.quality or 1] or "ffffff"
       local icon = it.icon and ("|T" .. it.icon .. ":16|t ") or ""
       local label = it.name and ("|cff" .. color .. it.name .. "|r") or (GREY .. "Objet " .. it.id .. " (chargement…)|r")
-      line(26, icon .. label .. "  " .. GREY .. lootType(it) .. "|r", {
+      line(26, icon .. label .. "  " .. GREY .. lootType(it) .. "|r" .. (SOURCE_TAG[it.src] or ""), {
         item = it.id,
         onClick = function()
           local link = it.link or select(2, GetItemInfo(it.id))
@@ -630,8 +672,8 @@ local function renderBoss(d)
   -- Filtres : types d'objets présents dans le butin connu de ce donjon.
   local types, typeList = {}, {}
   for _, key in ipairs(order) do
-    for _, id in ipairs(loot[key].items) do
-      local t = lootType(itemInfo(id))
+    for _, entry in ipairs(loot[key].items) do
+      local t = lootType(itemInfo(entry.id))
       if not types[t] then
         types[t] = true
         typeList[#typeList + 1] = t
@@ -653,10 +695,18 @@ local function renderBoss(d)
     line(0, GREY .. "Boss pas encore documentés pour ce donjon.|r")
     return
   end
+  local sourced = false
+  for _, key in ipairs(order) do
+    for _, entry in ipairs(loot[key].items) do sourced = sourced or entry.src ~= "c" end
+  end
   line(0, GREY .. "Dans l'ordre habituel. Clique sur un boss pour son butin ; survole un objet pour le comparer à ton "
     .. "équipement (Maj-clic : lien dans le chat).|r", { wrap = true })
+  if sourced then
+    line(0, GREY .. "Sans mention : vu en jeu par la guilde. |cff7f9fbfwiki|r|cff9a9a9a, |r|cff7f9fbfjournal|r|cff9a9a9a : "
+      .. "d'après warcraft.wiki.gg ou le journal du jeu actuel, à confirmer en jeu.|r", { wrap = true })
+  end
   y = y + 4
-  local n, shown = 0, {}
+  local n, used = 0, {}
   for i, b in ipairs(d.boss or {}) do
     local mark
     if b[3] then
@@ -665,12 +715,20 @@ local function renderBoss(d)
       n = n + 1
       mark = GOLD .. n .. ".|r"
     end
-    shown[norm(b[1])] = true
-    bossCard(d, tostring(i), mark, { name = b[1], where = b[2], optional = b[3] }, loot[norm(b[1])], filter, settings)
+    bossCard(d, tostring(i), mark, { name = b[1], where = b[2], optional = b[3] }, lootFor(b[1], loot, order, used),
+      filter, settings)
+  end
+  -- Donjon à ailes : le butin est rangé par donjon ; les boss des autres ailes n'apparaissent pas ici.
+  if d.parent then
+    for _, other in ipairs(info()) do
+      if other.parent == d.parent and other.key ~= d.key then
+        for _, b in ipairs(other.boss or {}) do lootFor(b[1], loot, order, used) end
+      end
+    end
   end
   local others = {}
   for _, key in ipairs(order) do
-    if not shown[key] then others[#others + 1] = key end
+    if not used[key] then others[#others + 1] = key end
   end
   if #others > 0 then
     line(0, GOLD .. "Autres boss relevés en jeu|r" .. (d.parent and (GREY .. "  (dans " .. d.parent .. ")|r") or ""))

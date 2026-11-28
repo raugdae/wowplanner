@@ -187,8 +187,19 @@ def test_journal_step_imports_blizzard_loot_when_available(tmp_path):
     db = Database(tmp_path / "t.db")
     index = {"instances": []}
 
+    retail = {"dungeons": [{"id": 230, "name": "Profondeurs de Rochenoire"}, {"id": 63, "name": "Les Mortemines"}]}
+
     class FakeClient:
         async def get(self, path, namespace):
+            if namespace == "static":  # journal du jeu actuel : instances classiques jamais refaites seulement
+                assert path != "/data/wow/journal-instance/63", "Mortemines refaites : pas lues"
+                return {
+                    "/data/wow/journal-expansion/index": {"tiers": [{"id": 68, "name": "Classic"}]},
+                    "/data/wow/journal-expansion/68": retail,
+                    "/data/wow/journal-instance/230": {"encounters": [{"id": 369, "name": "Grande Interrogatrice Gerstahn"}]},
+                    "/data/wow/journal-encounter/369": {"name": "Grande Interrogatrice Gerstahn", "items": [
+                        {"item": {"id": 11624}}, {"item": {"id": 224753}}]},  # le second : ajouté au jeu actuel
+                }[path]
             assert namespace == "static-forever"
             if path == "/data/wow/journal-instance/index":
                 return index
@@ -204,8 +215,101 @@ def test_journal_step_imports_blizzard_loot_when_available(tmp_path):
     cog = SyncCog.__new__(SyncCog)
     cog.bot = bot
     icon, text = asyncio.run(cog._journal(False))
-    assert "pas encore" in text and db.boss_loot() == {}
+    assert "pas encore" in text and "journal du jeu actuel : 1 objet(s)" in text
+    assert db.boss_loot() == {"Profondeurs de Rochenoire": {"Grande Interrogatrice Gerstahn": [11624]}}
+    db.conn.execute("DELETE FROM boss_loot")
     index["instances"] = [{"id": 63, "name": "Les Mortemines"}, {"id": 99, "name": "Instance inconnue"}]
     icon, text = asyncio.run(cog._journal(False))
-    assert db.boss_loot() == {"Les Mortemines": {"Edwin VanCleef": [5191, 5193]}} and "2 objet(s)" in text
+    assert db.boss_loot()["Les Mortemines"] == {"Edwin VanCleef": [5191, 5193]} and "2 objet(s)" in text
     db.close()
+
+
+def test_loot_sources_merged_and_shown(tmp_path):
+    """Butin de trois sources : vu en jeu (sûr), wiki, journal du jeu actuel ; un objet n'apparaît qu'une fois, sous la
+    source la plus sûre ; l'addon le marque, cache les objets inconnus du client, et une aile ne montre que ses boss."""
+    from wowplanner.quests import lua_data, merge_loot, wiki_loot
+
+    wiki = wiki_loot()
+    assert wiki["Les Mortemines"]["Edwin VanCleef"][:2] == [5191, 5202]  # fichier livré (tools/wiki_loot.py)
+    merged = merge_loot(
+        {"hunt": {"Les Mortemines": {"Edwin VanCleef": [5191]}},
+         "journal": {"Les Mortemines": {"Edwin Vancleef": [5191, 5202, 7777]}}},
+        {"Les Mortemines": {"Edwin VanCleef": [5191, 5202]}, "Hache-Tripes": {"Pusillin": [18267], "Immol'thar": [18381]}},
+    )
+    assert merged["Les Mortemines"] == {"Edwin VanCleef": {"c": [5191], "w": [5202], "j": [7777]}}
+    text = lua_data({"ts": 1, "generated": 1, "items": []}, {}, [], None, merged)
+    assert '["Edwin VanCleef"]={5191,w={5202},j={7777}}' in text
+
+    lua = run_addon(None, LOOT_API + r"""
+ITEMS[5191] = { "Barbillon cruel", 3, "Armes", "Épées à une main", "INVTYPE_WEAPON", 2, 7 }
+ITEMS[5202] = { "Chemise de corsaire", 2, "Armure", "Cuir", "INVTYPE_CHEST", 4, 2 }
+C_Item = { DoesItemExistByID = function(id) return id ~= 7777 end }  -- 7777 : inconnu de ce client
+""", data=text)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.SlashCmdList.WOWPLANNER("quetes")
+    click(find(lua, "Les Mortemines"))
+    click(find(lua, "Boss"))
+    shown = texts(lua)
+    assert any("Edwin VanCleef" in t and "2 objet(s)" in t for t in shown)  # 7777 caché
+    assert any("wiki" in t and "journal du jeu actuel" in t for t in shown)  # légende
+    click(find(lua, "VanCleef|r"))
+    shown = texts(lua)
+    assert any("Barbillon cruel" in t and "wiki" not in t for t in shown)  # vu en jeu : sans mention
+    assert any("Chemise de corsaire" in t and "wiki" in t for t in shown)
+
+    click(find(lua, "Est"))  # Hache-Tripes, aile est : Pusillin, mais pas Immol'thar (aile ouest)
+    shown = texts(lua)
+    assert any("Pusillin" in t and "1 objet(s)" in t for t in shown)
+    assert not any("Immol" in t for t in shown) and not any("Autres boss" in t for t in shown)
+
+
+def test_wiki_loot_parser():
+    """Les deux formes de tableaux du wiki : une ligne par monstre (colonnes par type) et boss sur plusieurs lignes."""
+    import importlib.util
+
+    from test_addon import ROOT
+
+    spec = importlib.util.spec_from_file_location("wiki_loot", ROOT / "tools" / "wiki_loot.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    columns = """{| class="darktable"
+|-
+!Boss
+!Weapons and Shields
+!Cloth
+|-
+|[[Sneed]] & [[Sneed's Shredder]]
+|
+[[Buzz Saw#Classic]]<br/>
+[[Buzzer Blade#Classic]]
+|
+[[Gnoam Sprecklesprocket]] ''(Quest)''
+|-
+|[[Defias Miner]]
+|
+[[Stonemason Cloak#Classic]]
+|}"""
+    assert tool.loot_rows(columns, {"sneed"}) == [("sneed", ["Buzz Saw", "Buzzer Blade"])]
+    rowspan = """{| class="darktable zebra"
+! Boss
+! Item
+|-
+! rowspan="2" | [[Taragaman the Hungerer]]
+| [[Cursed Felblade]] || One-Hand Sword
+|-
+| [[Taragaman the Hungerer's Heart]] || Quest Item
+|-
+|class="rowtitle" rowspan="2" |{{NPC||Kirtonos the Herald}}
+|[[Frightalon]]
+|-
+|[[Kirtonos's Fang]]
+|-
+|class="rowtitle" rowspan="1" |{{NPC||Some Trash}}
+|[[Trash Blade]]
+|}"""
+    assert tool.loot_rows(rowspan, {"taragaman the hungerer", "kirtonos the herald"}) == [
+        ("taragaman the hungerer", ["Cursed Felblade"]), ("kirtonos the herald", ["Frightalon", "Kirtonos's Fang"])]
+    page = "{{#data:Itemtip\n|itemid=7713\n}}{{#data:#Classic\n|quality=rare\n|itemid=7713\n}}{{#data:#Forever\n|quality=rare\n|itemid=217299\n}}"
+    assert tool.item_id(page) == (217299, "rare", "forever")

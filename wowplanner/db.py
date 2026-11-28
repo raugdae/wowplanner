@@ -1234,6 +1234,15 @@ class Database:
             out.setdefault(group, {}).setdefault(boss, []).append(item)
         return out
 
+    def boss_loot_by_source(self) -> dict[str, dict[str, dict[str, list[int]]]]:
+        """Source (« hunt », « blizzard », « journal ») -> donjon -> boss -> objets."""
+        out: dict[str, dict[str, dict[str, list[int]]]] = {}
+        for source, group, boss, item in self.conn.execute(
+            "SELECT source, group_name, boss, item_id FROM boss_loot ORDER BY found_at, item_id"
+        ):
+            out.setdefault(source, {}).setdefault(group, {}).setdefault(boss, []).append(item)
+        return out
+
     def has_loot(self, source: str) -> bool:
         return self.conn.execute("SELECT 1 FROM boss_loot WHERE source = ? LIMIT 1", (source,)).fetchone() is not None
 

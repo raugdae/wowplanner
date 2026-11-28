@@ -536,7 +536,13 @@ Tri des quêtes (`quests.listed`, `roles`) : quêtes de travail, de raid (dans u
 (addon : champ `inst` du relevé) y est rangée (`quest_places`). **Chasse au butin** (`addon/WowPlanner/Loot.lua`) :
 au loot d'un boss en instance (cible ou dernier `ENCOUNTER_END`), les objets verts et mieux sont notés (`hunt.loot`),
 envoyés par le client 1.5 et fusionnés dans `boss_loot` ; l'étape « Butin des boss » de la synchro lit aussi le
-journal des rencontres de Blizzard s'il se remplit un jour pour Forever.
+journal des rencontres de Blizzard s'il se remplit un jour pour Forever, et, une fois, celui du jeu actuel pour les
+instances classiques jamais refaites (`quests.JOURNAL_NAMES`, objets classiques seulement). Troisième source :
+`wowplanner/loot_wiki.json`, tiré de warcraft.wiki.gg par `tools/wiki_loot.py` (pages de donjon, section Loot ;
+boss de nos guides seulement ; identifiants des versions Classic / Forever des objets). **Ce fichier est sous licence
+CC BY-SA 4.0** (source et licence notées dedans), hors licence MIT. `quests.merge_loot` réunit les sources : vu en
+jeu d'abord, puis wiki, puis journal ; l'addon marque « wiki » / « journal » et cache les objets que le client ne
+connaît pas (`C_Item.DoesItemExistByID`).
 
 Exécutables du client : le workflow `.github/workflows/client.yml` (PyInstaller, addon inclus) les construit et
 les joint à une release GitHub quand on pousse un tag `client-v1.0.0` ; la page `/addon` renvoie vers la dernière

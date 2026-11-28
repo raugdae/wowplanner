@@ -236,10 +236,11 @@ class SyncCog(commands.Cog):
         except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
             return WARN, f"journal des rencontres injoignable ({exc})"
         instances = [i for i in index.get("instances") or [] if isinstance(i, dict) and isinstance(i.get("id"), int)]
+        retail = await self._retail_journal(full)
         if not instances:
-            return OK, "pas encore de journal des rencontres chez Blizzard pour Forever (butin : chasse en jeu)"
+            return OK, f"pas encore de journal Forever chez Blizzard ; {retail}"
         if not full and db.has_loot("blizzard"):
-            return OK, f"journal des rencontres : {len(instances)} instance(s), déjà lu (relu avec /admin sync)"
+            return OK, f"journal Forever : {len(instances)} instance(s), déjà lu (relu avec /admin sync) ; {retail}"
         drops: list[tuple[str, str, int]] = []
         failed = 0
         for inst in instances:
@@ -261,10 +262,46 @@ class SyncCog(commands.Cog):
             except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
                 failed += 1
         new = db.store_loot(sorted(drops), "blizzard", None, int(time.time()))
-        text = f"journal des rencontres : {len(drops)} objet(s), {new} nouveau(x)"
+        text = f"journal Forever : {len(drops)} objet(s), {new} nouveau(x) ; {retail}"
         if failed:
             text += f", {failed} instance(s) sans réponse"
         return (WARN if failed else OK), text
+
+    async def _retail_journal(self, full: bool) -> str:
+        """Journal des rencontres du jeu actuel, rubrique Classic : butin des donjons jamais refaits (quests.JOURNAL_NAMES),
+        objets classiques seulement. Lu une fois, puis avec /admin sync. Renvoie le bilan."""
+        client, db = self._armory.client, self.bot.db
+        if not full and db.has_loot("journal"):
+            return "journal du jeu actuel déjà lu"
+        try:
+            tiers = await client.get("/data/wow/journal-expansion/index", "static")
+            tier = next((t for t in tiers.get("tiers") or [] if isinstance(t, dict) and t.get("id") == 68), None)
+            if tier is None:
+                return "rubrique Classic absente du journal du jeu actuel"
+            expansion = await client.get(f"/data/wow/journal-expansion/{tier['id']}", "static")
+        except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            return f"journal du jeu actuel injoignable ({exc})"
+        drops: list[tuple[str, str, int]] = []
+        for inst in [*(expansion.get("dungeons") or []), *(expansion.get("raids") or [])]:
+            group = quest_data.journal_group(inst.get("name")) if isinstance(inst, dict) else None
+            if group is None or not isinstance(inst.get("id"), int):
+                continue
+            try:
+                data = await client.get(f"/data/wow/journal-instance/{inst['id']}", "static")
+                for enc in data.get("encounters") or []:
+                    if not isinstance(enc, dict) or not isinstance(enc.get("id"), int):
+                        continue
+                    encounter = await client.get(f"/data/wow/journal-encounter/{enc['id']}", "static")
+                    boss = str(encounter.get("name") or enc.get("name") or "").strip()
+                    for entry in encounter.get("items") or []:
+                        item = (entry.get("item") or {}).get("id") if isinstance(entry, dict) else None
+                        if boss and isinstance(item, int) and item <= quest_data.JOURNAL_MAX_ITEM:
+                            drops.append((group, boss, item))
+                    await asyncio.sleep(0.05)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
+                continue
+        new = db.store_loot(drops, "journal", None, int(time.time()))
+        return f"journal du jeu actuel : {len(drops)} objet(s), {new} nouveau(x)"
 
     async def _run_steps(self, full: bool, progress: Progress | None = None) -> list[str]:
         """Enchaîne les étapes ; une étape en échec n'empêche pas les suivantes. Renvoie le bilan ligne à ligne."""

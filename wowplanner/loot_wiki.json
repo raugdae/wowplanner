@@ -1,0 +1,1193 @@
+{
+ "source": "https://warcraft.wiki.gg (pages de donjon, section Loot)",
+ "license": "CC BY-SA 4.0 — https://creativecommons.org/licenses/by-sa/4.0/",
+ "generated": "2026-11-28",
+ "dungeons": {
+  "Bastion de Krol'dok": {
+   "Slavecrusher Grox": [
+    274997,
+    274996,
+    274995,
+    273101
+   ],
+   "Twilight Commander Zarmok": [
+    274999,
+    274998,
+    275000
+   ],
+   "War Handler Ashka": [
+    275001,
+    275002,
+    275003
+   ],
+   "Nar'gurk": [
+    275004,
+    275005,
+    275006
+   ],
+   "Bossman Toof": [
+    286428,
+    286429,
+    286430
+   ],
+   "Overlord Mugg": [
+    275009,
+    275007,
+    275008,
+    275010
+   ]
+  },
+  "Cavernes des lamentations": {
+   "Dame Anacondra": [
+    10412,
+    5404
+   ],
+   "Seigneur Cobrahn": [
+    6465,
+    10410,
+    6460
+   ],
+   "Seigneur Pythas": [
+    6472,
+    6473
+   ],
+   "Seigneur Serpentis": [
+    6469,
+    5970,
+    10411,
+    6459
+   ],
+   "Verdan l'Immortel": [
+    6631,
+    6630,
+    6629
+   ],
+   "Kresh": [
+    13245,
+    6447
+   ],
+   "Deviate Faerie Dragon": [
+    5243,
+    6632
+   ],
+   "Skum": [
+    6448,
+    6449
+   ],
+   "Mutanus le Dévoreur": [
+    6461,
+    6463
+   ]
+  },
+  "Cœur du Magma": {
+   "Lucifron": [
+    17109
+   ],
+   "Messager de Sulfuron": [
+    17074
+   ],
+   "Magmadar": [
+    17073,
+    18202,
+    18203,
+    17065,
+    17069
+   ],
+   "Garr": [
+    17105,
+    18832,
+    17066,
+    17071
+   ],
+   "Baron Geddon": [
+    17110
+   ],
+   "Golemagg l’Incinérateur": [
+    17103,
+    17072,
+    18842
+   ],
+   "Chambellan Executus": [
+    19140,
+    18806,
+    18805,
+    18803,
+    19139,
+    18811,
+    18808,
+    18809,
+    18810,
+    18812
+   ],
+   "Ragnaros": [
+    17063,
+    19138,
+    17076,
+    18814,
+    17102,
+    18817,
+    17107,
+    18815,
+    17106,
+    19137,
+    18816,
+    17082,
+    17104
+   ]
+  },
+  "Donjon d'Ombrecroc": {
+   "Baron d’Argelaine": [
+    6323,
+    6321
+   ],
+   "Commandant Printeval": [
+    3191,
+    6320
+   ],
+   "Deathsworn Captain": [
+    6641,
+    6642
+   ],
+   "Fenrus the Devourer": [
+    3230,
+    6340
+   ],
+   "Archmage Arugal": [
+    6220,
+    6392,
+    6324
+   ]
+  },
+  "Gnomeregan": {
+   "Retombée visqueuse": [
+    9454,
+    9452,
+    9453
+   ],
+   "Grubbis": [
+    9445
+   ],
+   "Electrocuteur 6000": [
+    9447,
+    9446,
+    9448
+   ],
+   "Disperseur de foule 9-60": [
+    9450,
+    9449
+   ],
+   "Dark Iron Ambassador": [
+    9455,
+    9456,
+    9457
+   ],
+   "Mekgénieur Thermojoncteur": [
+    9461,
+    9492,
+    9458,
+    9459
+   ]
+  },
+  "Gouffre de Ragefeu": {
+   "Taragaman the Hungerer": [
+    14145,
+    14148,
+    14149
+   ],
+   "Oggleflint": [
+    14151,
+    14150,
+    14147
+   ]
+  },
+  "Hache-Tripes": {
+   "Zevrim Sabot-de-Ronce": [
+    18308,
+    18319,
+    18306,
+    18313,
+    18315,
+    18323
+   ],
+   "Hydrogénos": [
+    18305,
+    18307,
+    18317,
+    18322,
+    18324
+   ],
+   "Lethtendris": [
+    18302,
+    18325,
+    18301,
+    18354,
+    18311
+   ],
+   "Alzzin le Modeleur": [
+    18321,
+    18312,
+    18310,
+    18309,
+    18318,
+    18326,
+    18314,
+    18328,
+    18327
+   ],
+   "Garde Mol'dar": [
+    18493,
+    18494,
+    18498,
+    18496,
+    18451,
+    18462,
+    18463,
+    18450,
+    18497,
+    18460
+   ],
+   "Kreeg le Marteleur": [
+    18464,
+    18425
+   ],
+   "Capitaine Kromcrabouille": [
+    18507,
+    18503,
+    18458,
+    18502,
+    18505
+   ],
+   "Roi Gordok": [
+    18522,
+    18520,
+    18525,
+    18523,
+    18526,
+    18521,
+    18524
+   ],
+   "Tendris Crochebois": [
+    18352,
+    18353,
+    18390,
+    18393
+   ],
+   "Magistère Kalendris": [
+    18350,
+    18397,
+    18374,
+    18351,
+    18371
+   ],
+   "Tsu'zee": [
+    18387,
+    18345,
+    18346
+   ],
+   "Illyanna Corvichêne": [
+    18383,
+    18349,
+    18386,
+    18377,
+    18347
+   ],
+   "Immol'thar": [
+    18384,
+    18372,
+    18389,
+    18394,
+    18381,
+    18391,
+    18379,
+    18385,
+    18370
+   ],
+   "Prince Tortheldrin": [
+    18375,
+    18373,
+    18392,
+    18380,
+    18395,
+    18382,
+    18396,
+    18378,
+    18388,
+    18376
+   ]
+  },
+  "Kraal de Tranchebauge": {
+   "Aggem Thorncurse": [
+    6681
+   ],
+   "Death Speaker Jargba": [
+    2816,
+    6685,
+    6682
+   ],
+   "Overlord Ramtusk": [
+    6687,
+    6686
+   ],
+   "Earthcaller Halmgar": [
+    6689,
+    6688
+   ],
+   "Agathelos the Raging": [
+    6691,
+    6690
+   ],
+   "Blind Hunter": [
+    6696,
+    6697,
+    6695
+   ],
+   "Charlga Trancheflanc": [
+    6694,
+    6692,
+    6693
+   ]
+  },
+  "La Cité engloutie": {
+   "Zul'Alai": [
+    274600,
+    274598,
+    274599
+   ],
+   "Var'Taka": [
+    274602,
+    274601,
+    274613
+   ],
+   "Primeval Elemental": [
+    274615,
+    271718,
+    274611,
+    274612
+   ],
+   "Captain Dreadrise": [
+    274605,
+    274603,
+    274604
+   ],
+   "Deathless Marrow": [
+    274606,
+    274614,
+    274607
+   ],
+   "Min'loth the Serpent": [
+    274608,
+    274610,
+    274609
+   ],
+   "Umbra": [
+    286662,
+    286658
+   ],
+   "Gill": [
+    286646,
+    286649
+   ]
+  },
+  "La Prison": {
+   "Kam Deepfury": [
+    2280
+   ],
+   "Bruegal Ironknuckle": [
+    2942,
+    2941,
+    3228
+   ]
+  },
+  "Le temple englouti": {
+   "Atal'alarion": [
+    10799,
+    10798
+   ],
+   "Jammal'an le Prophète": [
+    10808,
+    10807,
+    10806
+   ],
+   "Avatar d'Hakkar": [
+    10838,
+    10844,
+    12462,
+    10842,
+    10846,
+    10845,
+    10843
+   ],
+   "Ombre d'Eranikus": [
+    10835,
+    10828,
+    10836,
+    10837,
+    10847,
+    10833,
+    10829
+   ]
+  },
+  "Les Mortemines": {
+   "Rhahk’Zor": [
+    5187,
+    872
+   ],
+   "Miner Johnson": [
+    5443,
+    5444
+   ],
+   "Sneed": [
+    1937,
+    2169,
+    5194,
+    5195
+   ],
+   "Gilnid": [
+    5199,
+    1156
+   ],
+   "M. Châtiment": [
+    7230,
+    5196,
+    5192
+   ],
+   "Cuistot": [
+    5198,
+    5197
+   ],
+   "Capitaine Vertepeau": [
+    5201,
+    5200,
+    10403
+   ],
+   "Edwin VanCleef": [
+    5191,
+    5202,
+    10399,
+    5193
+   ]
+  },
+  "Maraudon": {
+   "Noxcion": [
+    17744,
+    17746,
+    17745
+   ],
+   "Tranchefouet": [
+    17751,
+    17750,
+    17749,
+    17748
+   ],
+   "Bricoleur Kadenaz": [
+    17718,
+    17719,
+    17717
+   ],
+   "Seigneur Vylelangue": [
+    17754,
+    17755,
+    17752
+   ],
+   "Meshlok the Harvester": [
+    17767,
+    17742,
+    17741
+   ],
+   "Celebras le Maudit": [
+    17738,
+    17739,
+    17740
+   ],
+   "Glissement de terrain": [
+    17713,
+    17737,
+    17943,
+    17734,
+    17736
+   ],
+   "Grippe-charogne": [
+    17728,
+    17730,
+    17732
+   ],
+   "Princesse Theradras": [
+    17780,
+    17714,
+    17710,
+    17711,
+    17715,
+    17707,
+    17766
+   ]
+  },
+  "Monastère écarlate": {
+   "Interrogator Vishas": [
+    7682,
+    7683
+   ],
+   "Bloodmage Thalnos": [
+    7684,
+    7685
+   ],
+   "Fallen Champion": [
+    7689,
+    217294,
+    7690
+   ],
+   "Azshir the Sleepless": [
+    217295,
+    7709,
+    217296
+   ],
+   "Houndmaster Loksey": [
+    7710,
+    7756,
+    3456
+   ],
+   "Arcanist Doan": [
+    7714,
+    217299,
+    217298,
+    217297
+   ],
+   "Herod": [
+    7717,
+    10330,
+    7718,
+    7719
+   ],
+   "High Inquisitor Fairbanks": [
+    19507,
+    19508,
+    19509
+   ],
+   "Scarlet Commander Mograine": [
+    7726,
+    7723,
+    7724,
+    10330
+   ],
+   "Grande inquisitrice Blanchetête": [
+    7721,
+    217300,
+    217301
+   ]
+  },
+  "Pic de Rochenoire": {
+   "Généralissime Omokk": [
+    13167,
+    13166,
+    13168,
+    13170,
+    13169
+   ],
+   "Chasseresse des ombres Vosh'gajin": [
+    12651,
+    12653,
+    13257,
+    12626,
+    13255
+   ],
+   "Maître de guerre Voone": [
+    12582,
+    13175,
+    13177,
+    13179,
+    22231
+   ],
+   "Matriarche Couveuse": [
+    13183,
+    13244,
+    13213
+   ],
+   "Urok Hurleruine": [
+    13258,
+    22232,
+    13259,
+    13178
+   ],
+   "Intendant Zigris": [
+    13253,
+    13252,
+    12835
+   ],
+   "Halycon": [
+    13212,
+    22313,
+    13211,
+    13210
+   ],
+   "Gizrul l'esclavagiste": [
+    13205,
+    13208,
+    13206
+   ],
+   "Seigneur Wyrmthalak": [
+    13148,
+    13163,
+    13161,
+    13162,
+    13143,
+    22321,
+    12834
+   ],
+   "Pyroguard Emberseer": [
+    12927,
+    16672,
+    12929,
+    12926
+   ],
+   "Solakar Flamewreath": [
+    16695,
+    12589,
+    12609,
+    12606,
+    12603
+   ],
+   "Goraluk Anvilcrack": [
+    18048,
+    18047,
+    13502,
+    13498,
+    12834,
+    12837
+   ],
+   "The Beast": [
+    12709,
+    12969,
+    22311,
+    12966,
+    12963,
+    12964,
+    16729,
+    12967,
+    12968
+   ],
+   "General Drakkisath": [
+    12602,
+    16690,
+    16700,
+    16688,
+    22267,
+    16721,
+    16706,
+    16674,
+    16666,
+    16730,
+    13142,
+    16726,
+    22269,
+    22268,
+    13098,
+    22253,
+    13141,
+    13519
+   ]
+  },
+  "Prison d'Alcaz": {
+   "The Questioner": [
+    276741,
+    276743,
+    276742
+   ],
+   "Tidemistress Ca'zass": [
+    276737,
+    276736,
+    276735
+   ],
+   "Overseer Wrex": [
+    276732,
+    276733,
+    276734
+   ],
+   "Katerina the Cleaner": [
+    276739,
+    276738,
+    276740
+   ]
+  },
+  "Profondeurs de Brassenoire": {
+   "Ghamoo-Ra": [
+    6908,
+    6907
+   ],
+   "Lady Sarevess": [
+    11121,
+    3078,
+    888
+   ],
+   "Gelihast": [
+    6905,
+    6906
+   ],
+   "Old Serra'kis": [
+    6904,
+    6902,
+    6901
+   ],
+   "Twilight Lord Kelris": [
+    1155,
+    6903
+   ],
+   "Aku'mai": [
+    6909,
+    6910,
+    6911
+   ]
+  },
+  "Profondeurs de Rochenoire": {
+   "Grande Interrogatrice Gerstahn": [
+    11625,
+    11624,
+    11626,
+    22240
+   ],
+   "Seigneur Roccor": [
+    11631,
+    11632,
+    22234,
+    11679,
+    22271,
+    11813
+   ],
+   "Maître-chien Grebmar": [
+    11628,
+    11629,
+    11623,
+    11627
+   ],
+   "Pyromancien Blé-du-savoir": [
+    11750,
+    11748,
+    11747,
+    11749,
+    22270
+   ],
+   "Seigneur Incendius": [
+    11764,
+    11767,
+    11766,
+    11768,
+    11765
+   ],
+   "Gardien Stilgiss": [
+    11784,
+    11782,
+    22241,
+    11783
+   ],
+   "Fineous Sombrevire": [
+    11839,
+    22223,
+    11842,
+    11841
+   ],
+   "Bael’Gar": [
+    11803,
+    11805,
+    11807,
+    11802,
+    22257
+   ],
+   "Général Forgehargne": [
+    11816,
+    11932,
+    11817,
+    12557,
+    11820,
+    11821,
+    11810
+   ],
+   "Seigneur golem Argelmach": [
+    11823,
+    11822,
+    11669,
+    11819
+   ],
+   "Hurley Soufflenoir": [
+    11922,
+    18044,
+    11735,
+    18043
+   ],
+   "Phalange": [
+    11744,
+    11743,
+    22212,
+    22204,
+    11745
+   ],
+   "Ambassadeur Cinglefouet": [
+    11809,
+    11808,
+    11812,
+    11814,
+    11832
+   ],
+   "Les sept": [
+    11921,
+    11923,
+    11920,
+    11925,
+    11926,
+    11929,
+    11927
+   ],
+   "Magmus": [
+    22208,
+    11935,
+    11746,
+    22275
+   ],
+   "Empereur Dagran Thaurissan": [
+    11931,
+    11684,
+    11928,
+    11933,
+    11930,
+    11924,
+    12554,
+    22207,
+    12556,
+    12553,
+    11934,
+    11815
+   ]
+  },
+  "Repaire des Noiregueules": {
+   "Varrox Bleakhoof": [
+    280075,
+    280076,
+    280074
+   ]
+  },
+  "Scholomance": {
+   "Kirtonos the Herald": [
+    14024,
+    13983,
+    13956,
+    13957,
+    13969,
+    13967,
+    16734,
+    13955,
+    13960
+   ],
+   "Jandice Barov": [
+    14541,
+    22394,
+    16701,
+    14545,
+    14548,
+    18690,
+    18689
+   ],
+   "Cliquettripes": [
+    14531,
+    14528,
+    14538,
+    14539,
+    16711,
+    18686,
+    14537
+   ],
+   "Marduk Blackpool": [
+    14576,
+    18692
+   ],
+   "Vectus": [
+    14577,
+    18691
+   ],
+   "Ras Frostwhisper": [
+    14487,
+    13952,
+    18696,
+    13314,
+    14340,
+    16689,
+    18693,
+    14503,
+    14502,
+    14522,
+    18694,
+    14525,
+    18695,
+    13521
+   ],
+   "Doctor Theolen Krastinov": [
+    16684
+   ],
+   "Lorekeeper Polkelt": [
+    16705
+   ],
+   "The Ravenian": [
+    16716
+   ],
+   "Lord Alexei Barov": [
+    16722
+   ],
+   "Sombre Maître Gandling": [
+    13937,
+    13938,
+    13953,
+    13964,
+    16693,
+    16698,
+    16686,
+    13398,
+    16707,
+    13944,
+    16720,
+    16677,
+    16667,
+    16731,
+    16727,
+    13951,
+    22433
+   ]
+  },
+  "Souilles de Tranchebauge": {
+   "Tuten'kash": [
+    10777,
+    10775,
+    217293
+   ],
+   "Plaguemaw the Rotting": [
+    10766,
+    10760
+   ],
+   "Mordresh Oeil-de-Feu": [
+    10771,
+    10769,
+    10770
+   ],
+   "Glutton": [
+    10772,
+    10774
+   ],
+   "Ragglesnout": [
+    10767,
+    10758,
+    10768
+   ],
+   "Amnennar le Porte-Froid": [
+    10761,
+    10762,
+    10765,
+    10764,
+    10763
+   ]
+  },
+  "Stratholme": {
+   "Skul": [
+    13396,
+    13395,
+    13394
+   ],
+   "Chanteloge Forrestin": [
+    16682,
+    13378,
+    13383,
+    13384,
+    13379
+   ],
+   "Le Condamné": [
+    13408,
+    13409,
+    13404,
+    16717,
+    13405
+   ],
+   "Timmy le Cruel": [
+    13401,
+    13403,
+    13402,
+    16724,
+    13400
+   ],
+   "Cannon Master Willey": [
+    22406,
+    22404,
+    13380,
+    22405,
+    22407,
+    16708,
+    18721,
+    13381,
+    13382,
+    22403,
+    12839
+   ],
+   "Postier Malown": [
+    13393,
+    13390,
+    13391,
+    13389,
+    13388,
+    13392
+   ],
+   "Archivist Galford": [
+    16692,
+    18716,
+    13387,
+    13386,
+    13385
+   ],
+   "Baronne Anastari": [
+    13534,
+    18729,
+    16704,
+    18730,
+    13535,
+    13537,
+    13538,
+    13539,
+    18728,
+    13514
+   ],
+   "Nerub'enkan": [
+    18738,
+    13529,
+    18740,
+    13530,
+    13531,
+    16675,
+    13532,
+    18739,
+    13533
+   ],
+   "Maleki le Blafard": [
+    18737,
+    16691,
+    18735,
+    13525,
+    13526,
+    13528,
+    13527,
+    18734,
+    12833,
+    13524,
+    13509
+   ],
+   "Magistrat Barthilas": [
+    18725,
+    18727,
+    18726,
+    18722,
+    13376,
+    23198
+   ],
+   "Ramstein Grandgosier": [
+    13375,
+    13372,
+    13374,
+    16737,
+    18723,
+    13373,
+    13515
+   ]
+  },
+  "Terrasse du Façonneur": {
+   "Cinder": [
+    280029,
+    280028
+   ],
+   "Snowtalon": [
+    280026,
+    280027
+   ],
+   "Bolt": [
+    280032,
+    280031
+   ],
+   "Nanaya": [
+    280025,
+    280024,
+    280023,
+    273116,
+    273128
+   ]
+  },
+  "Uldaman": {
+   "Revelosh": [
+    9389,
+    9388,
+    9390,
+    9387
+   ],
+   "Les nains perdus": [
+    9401,
+    9400,
+    9403,
+    9404,
+    9394,
+    9398
+   ],
+   "Ironaya": [
+    9408,
+    9409,
+    9407
+   ],
+   "Ancien gardien en pierre": [
+    9411,
+    9410
+   ],
+   "Galgann Martel-de-Feu": [
+    9419,
+    9412,
+    11310,
+    11311
+   ],
+   "Grimelok": [
+    9416,
+    9415,
+    9414
+   ],
+   "Archaedas": [
+    9418,
+    9413,
+    11118
+   ]
+  },
+  "Zul'Farrak": {
+   "Antu'sul": [
+    9379,
+    9639,
+    9641,
+    9640
+   ],
+   "Féticheur Zum'rah": [
+    18082,
+    18083
+   ],
+   "Gahz'rilla": [
+    9467,
+    9469
+   ],
+   "Chef Ukorz Scalpessable": [
+    9477,
+    11086,
+    9478,
+    9479,
+    9476
+   ],
+   "Sandarr Dunereaver": [
+    9480,
+    9483,
+    5616,
+    9481,
+    9482,
+    2040,
+    9512,
+    9484,
+    6440,
+    862
+   ],
+   "Zerillis": [
+    12470
+   ]
+  }
+ }
+}

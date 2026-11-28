@@ -17,6 +17,8 @@ En bref (le texte qui fait foi est la licence MIT plus bas)
   marques de Blizzard Entertainment, Inc.
 - Logo créé par ideapub (https://ideapub.ch/). La licence MIT couvre le code, pas le logo.
 - Images des donjons (zone-*.tga) : vignettes de Blizzard Entertainment, hors licence MIT.
+- Butin des boss marqué « wiki » (Data.lua, écrit par le client) : d'après warcraft.wiki.gg, sous licence
+  CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), hors licence MIT.
 - Développé avec l'aide de l'IA : Claude Code, l'assistant de programmation d'Anthropic (https://claude.com/claude-code).
 
 

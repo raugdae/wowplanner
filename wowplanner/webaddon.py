@@ -28,7 +28,7 @@ from aiohttp import web
 
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
-from .quests import AREAS, lua_data, parse_hunt, parse_loot, parse_places
+from .quests import AREAS, lua_data, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
 from .weblegal import REPO
@@ -299,7 +299,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
         prices = {"ts": snapshot, "generated": now, "items": db.addon_prices(now)}
-        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), db.boss_loot())
+        loot = merge_loot(db.boss_loot_by_source(), wiki_loot())
+        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot)
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
