@@ -19,6 +19,7 @@ local ICON_DONE = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
 local ICON_QUEST = "|TInterface\\GossipFrame\\AvailableQuestIcon:14|t"
 local ICON_HUNT = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t"
 local ICON_PIN = "|TInterface\\Icons\\INV_Misc_Map_01:14:14|t"
+local ICON_STEP = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12|t"  -- étape suivante d'une suite
 local CATEGORIES = {  -- en majuscules ici : string.upper ne connaît pas les lettres accentuées
   { key = "now", label = "À TON NIVEAU" },
   { key = "later", label = "PLUS TARD" },
@@ -406,22 +407,25 @@ local function renderQuests(d)
     if #steps > 1 then
       local made = 0
       for _, s in ipairs(steps) do if ns.isDone(s) then made = made + 1 end end
-      local open = settings.expanded[q.id]
+      local open = not settings.collapsed[q.id]  -- suites dépliées par défaut, repliables une à une
       line(26, (open and "|cffffd100[-]|r " or "|cffffd100[+]|r ") .. format("Suite de %d quêtes%s", #steps,
         made > 0 and (" · " .. made .. " faite(s)") or ""), {
-        onClick = function() settings.expanded[q.id] = not open or nil; refresh() end,
+        onClick = function() settings.collapsed[q.id] = open or nil; refresh() end,
         tip = { "Suite de quêtes", "Clique pour " .. (open and "replier" or "voir les étapes, de la première à la finale") .. "." },
       })
       if open then
+        -- En escalier : chaque étape décalée sous la précédente (plafonné pour les longues suites).
         for i, s in ipairs(steps) do
           local step = ns.questInfo(s)
           local stepDone = ns.isDone(s)
-          local mark = stepDone and ICON_DONE or (s == q.id and ICON_QUEST or GREY .. i .. ".|r")
+          local mark = stepDone and ICON_DONE or (s == q.id and ICON_QUEST or GOLD .. i .. ".|r")
           local finale = (i == #steps) and " |cffff8040(finale)|r" or ""
           local here = s == q.id and (GREY .. "  (dans le donjon)|r") or ""
           local stepClick = function() ns.setWaypoint(step) end
-          line(40, mark .. " " .. titleText(step, stepDone) .. finale .. here, { onClick = stepClick, tip = questTip(step) })
-          line(58, giverText(step), { onClick = stepClick, tip = questTip(step) })
+          local shift = 34 + math.min(i - 1, 5) * 14
+          local branch = i > 1 and (ICON_STEP .. " ") or ""
+          line(shift, branch .. mark .. " " .. titleText(step, stepDone) .. finale .. here, { onClick = stepClick, tip = questTip(step) })
+          line(shift + (i > 1 and 34 or 18), giverText(step), { onClick = stepClick, tip = questTip(step) })
         end
       end
     end

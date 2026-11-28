@@ -201,6 +201,7 @@ class SyncCog(commands.Cog):
             listed.update(q["id"] for q in data.get("quests") or [] if isinstance(q, dict) and isinstance(q.get("id"), int))
         wanted = sorted(listed | db.quest_ids()) if full else db.quests_to_fetch(listed)
         rows, failed = [], 0
+        prereq_links: list[tuple[int, int]] = []
         for qid in wanted:
             try:
                 row = quest_data.parse_blizzard_quest(await client.get(f"/data/wow/quest/{qid}", "static-forever"))
@@ -209,12 +210,15 @@ class SyncCog(commands.Cog):
                 continue
             if row:
                 rows.append(row)
+                prereq_links.extend((prev, row["id"]) for prev in row.get("prereqs") or [])
             if len(rows) >= 50:
                 db.upsert_quests(rows, int(time.time()))
                 rows = []
             await asyncio.sleep(0.05)
         if rows:
             db.upsert_quests(rows, int(time.time()))
+        if prereq_links:  # prérequis donnés par Blizzard : rangés avec les suites relevées en jeu
+            db.store_hunt([], prereq_links, int(time.time()))
         text = f"{len(listed)} quête(s) dans les donjons, {len(wanted) - failed}/{len(wanted)} lue(s)"
         if failed_areas:
             text += f", {failed_areas} zone(s) sans réponse"

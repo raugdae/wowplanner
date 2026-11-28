@@ -298,7 +298,8 @@ frame:SetScript("OnEvent", function(_, event, arg)
     hunt.links = hunt.links or {}
     WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
     settings = WowPlannerDB.settings
-    settings.expanded = settings.expanded or {}
+    settings.collapsed = settings.collapsed or {}
+    settings.expanded = nil  -- ancien réglage (1.2.0) : les suites sont maintenant dépliées par défaut
     for _, e in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_COMPLETE", "PLAYER_LEVEL_UP",
       "QUEST_ACCEPTED" }) do
       frame:RegisterEvent(e)

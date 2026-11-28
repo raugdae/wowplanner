@@ -171,10 +171,15 @@ def test_hunt_merge_data_file_and_window(tmp_path):
     assert any("Faites :" in t and "0/2" in t and "Donneurs repérés" in t for t in shown)
     assert sum("Héritage" in t for t in shown) == 1  # doublon Alliance / Horde : une seule carte
     assert not any("masques rouges" in t for t in shown)  # quête Horde, joueur Alliance
-    assert any("Suite de 3 quêtes" in t and "1 faite" in t for t in shown) and not any("(finale)" in t for t in shown)
-    click(find(lua, "Suite de 3 quêtes"))  # déplier la suite
+    assert any("Suite de 3 quêtes" in t and "1 faite" in t for t in shown)
+    assert any("(finale)" in t and "La Confrérie défias" in t for t in shown)  # suite dépliée par défaut
+    steps = [f for label, f in rows_of(lua) if "Confrérie" in label or "Suite" in label]
+    click(find(lua, "Suite de 3 quêtes"))  # repliée, puis dépliée à nouveau
+    assert not any("(finale)" in t for t in texts(lua)) and g.WowPlannerDB.settings.collapsed
+    click(find(lua, "Suite de 3 quêtes"))
     shown = texts(lua)
     assert any("(finale)" in t and "La Confrérie défias" in t for t in shown)
+    assert any("ChatFrameExpandArrow" in t for t in shown) and steps  # étapes en escalier
     assert any("(dans le donjon)" in t for t in shown) and any("ReadyCheck-Ready" in t for t in shown)
     click(find(lua, "Gryan Stoutmantle"))  # waypoint vers le donneur de la première étape
     assert (g.WAYPOINT.m, g.WAYPOINT.x) == (1436, 0.56)
@@ -258,6 +263,10 @@ def test_intro_and_repeatable_quests(tmp_path):
     count, html = quests_section(db, "gnomeregan", False)
     assert count == 2 and "Pour commencer" in html and html.count("Décapeur 5200") == 1
     assert hunt_counts(db) == (0, 4)  # les échanges répétables ne sont pas à chercher
+    db.store_hunt([], [(2922, 2841), (2841, 2930)], 1_800_000_000)
+    db.upsert_quests([quest(2930, "Sauvetage de données", 6550)], 1_800_000_000)
+    _, html = quests_section(db, "gnomeregan", False)  # suite en escalier
+    assert 'class="route quests nested"' in html and 'style="--d:2"' in html
     assert any(g.name == "Gnomeregan" for g in GROUPS)
 
     text = lua_data({"ts": 1, "generated": 1, "items": []}, db.quest_rows(), db.quest_links())
@@ -269,7 +278,7 @@ def test_intro_and_repeatable_quests(tmp_path):
     g.SlashCmdList.WOWPLANNER("quetes")
     click(find(lua, "Gnomeregan"))
     shown = texts(lua)
-    assert any("Faites :" in t and "0/2" in t for t in shown)
+    assert any("Faites :" in t and "0/1" in t for t in shown)  # Techbot et sa suite : une seule carte
     assert any("Pour commencer" in t for t in shown) and any("Échanges répétables" in t for t in shown)
     assert sum("Décapeur 5200" in t for t in shown) == 1 and any("Castpipe" in t for t in shown)
     db.close()
@@ -296,6 +305,12 @@ def test_quest_groups_and_parsing():
     assert row["area_id"] == 1581 and row["faction"] == "alliance" and row["xp"] == 3700 and row["money"] == 1800
     assert json.loads(row["items"]) == [[918, "Sac"], [919, "Autre"]]
     assert parse_blizzard_quest({"title": "sans id"}) is None
+    assert row["prereqs"] == []
+    forge = parse_blizzard_quest({"id": 4132, "title": "Opération : Mort à Forgehargne", "requirements": {"quests": {
+        "operator": {"type": "AND"}, "conditions": [{"operator": {"type": "AND"}, "conditions": [
+            {"target": {"id": 4081, "name": "TUER A VUE : nains Sombrefer"}},
+            {"target": {"id": 4082, "name": "TUER A VUE : Officiers"}}]}]}}})
+    assert forge["prereqs"] == [4081, 4082]  # prérequis Blizzard : des suites sans relevé en jeu
 
     sightings, links = parse_hunt({
         "quests": [{"id": 5, "x": 2, "y": 0.5, "map": 1}, {"id": "x"},
@@ -331,7 +346,8 @@ def test_quest_sync_step(tmp_path):
             qid = int(path.rsplit("/", 1)[1])
             if qid == 167:
                 raise ArmoryError(404, path)
-            return {"id": qid, "title": f"Quête {qid}", "area": {"id": 1581 if qid > 160 else 40}}
+            prereq = {"quests": {"conditions": [{"target": {"id": 164}}]}} if qid == 166 else {}
+            return {"id": qid, "title": f"Quête {qid}", "area": {"id": 1581 if qid > 160 else 40}, "requirements": prereq}
 
     armory = SimpleNamespace(available=True, client=FakeClient())
     bot = SimpleNamespace(config=SimpleNamespace(timezone=None, data_dir=tmp_path), db=db,
@@ -341,10 +357,12 @@ def test_quest_sync_step(tmp_path):
     icon, text = asyncio.run(cog._quests(False))
     assert icon == "⚠️" and "2 quête(s) dans les donjons, 1/2 lue(s)" in text
     assert db.quest_rows()[166]["area_id"] == 1581 and len(asked) == len(AREAS) + 2
+    assert (164, 166) in db.quest_links()  # prérequis Blizzard rangé avec les suites
     db.store_hunt([], [(65, 166)], int(time.time()))  # suite relevée en jeu : sa première étape est demandée
     asked.clear()
     asyncio.run(cog._quests(False))
-    assert [p for p in asked if not p.startswith("/data/wow/quest/area/")] == ["/data/wow/quest/65", "/data/wow/quest/167"]
+    assert [p for p in asked if not p.startswith("/data/wow/quest/area/")] == [
+        "/data/wow/quest/65", "/data/wow/quest/164", "/data/wow/quest/167"]
     assert db.quest_rows()[65]["title"] == "Quête 65"
     db.close()
 

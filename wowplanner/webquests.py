@@ -126,12 +126,14 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
             extra[role[qid]].append(qid)
     blocks = []
     for chain in chains:
-        steps = "".join(
+        steps = "".join(  # une suite en escalier : chaque étape décalée sous la précédente (--d, plafonné)
             _step(qid, rows.get(qid, {}), i, len(chain), rows.get(qid, {}).get("area_id") in group.areas, show_names)
+            .replace('<li class="step', f'<li style="--d:{min(i - 1, 4)}" class="step', 1)
             for i, qid in enumerate(chain, 1)
         )
+        nested = " nested" if len(chain) > 1 else ""
         head = (f'<p class="qchain-head">Suite de {len(chain)} quêtes</p>' if len(chain) > 1 else "")
-        blocks.append(f'<div class="qchain">{head}<ol class="route quests">{steps}</ol></div>')
+        blocks.append(f'<div class="qchain">{head}<ol class="route quests{nested}">{steps}</ol></div>')
     for key, heading, help_text in (
         ("intro", "Pour commencer", "Petites quêtes d'introduction qui t'envoient vers un donneur."),
         ("repeat", "Échanges répétables", "À refaire autant que tu veux (les machines de Gnomeregan…)."),

@@ -374,6 +374,15 @@ tr[data-href] { cursor:pointer; }
 /* Quêtes de donjon : une suite de quêtes = un parcours ; les étapes dans le donjon ressortent. */
 .qchain { margin:0 0 14px; }
 .qchain-head { margin:6px 0 0; color:var(--muted); font-size:13px; }
+/* Suite de quêtes en escalier : chaque étape décalée sous la précédente, reliée par un coude. */
+.route.quests::before { display:none; }
+.route.nested .step { margin-left:calc(var(--d, 0) * 26px); }
+.route.nested .step:not(:last-child)::after { content:""; position:absolute; left:17px; top:44px; bottom:0; width:2px;
+  background:var(--accent); opacity:.7; }
+.route.nested .step + .step::before { content:""; position:absolute; left:-9px; top:0; width:14px; height:24px;
+  border-left:2px solid var(--accent); border-bottom:2px solid var(--accent); border-bottom-left-radius:8px; opacity:.7; }
+@media (max-width: 600px) { .route.nested .step { margin-left:calc(var(--d, 0) * 12px); }
+  .route.nested .step + .step::before { left:5px; } }
 .route.quests .step.in .dot { background:var(--accent); }
 .route.quests .step:not(.in) .dot { background:var(--panel2); color:var(--text); border:2px solid var(--accent); }
 .qtag { display:inline-block; margin:0 4px 0 0; padding:1px 7px; border-radius:10px; font-size:11px;

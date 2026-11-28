@@ -175,7 +175,25 @@ def parse_blizzard_quest(data: Any) -> dict[str, Any] | None:
         "xp": rewards.get("experience") if isinstance(rewards.get("experience"), int) else None,
         "money": money.get("value") if isinstance(money, dict) and isinstance(money.get("value"), int) else None,
         "items": json.dumps(items, ensure_ascii=False) if items else None,
+        "prereqs": prerequisites(data),
     }
+
+
+def prerequisites(data: dict[str, Any]) -> list[int]:
+    """Quêtes à finir avant celle-ci, quand Blizzard les donne (requirements.quests, rare) : des suites gratuites."""
+    found: list[int] = []
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            target = node.get("target")
+            if isinstance(target, dict) and isinstance(target.get("id"), int) and target["id"] not in found:
+                found.append(target["id"])
+            for child in node.get("conditions") or []:
+                walk(child)
+
+    requirements = data.get("requirements") if isinstance(data.get("requirements"), dict) else {}
+    walk(requirements.get("quests"))
+    return found
 
 
 # ============================================================ chasse au trésor (addon)
