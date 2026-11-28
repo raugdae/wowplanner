@@ -235,6 +235,46 @@ def test_addon_dungeon_file_and_images():
     assert total < client.MAX_ADDON_SIZE
 
 
+def test_intro_and_repeatable_quests(tmp_path):
+    """Gnomeregan selon l'API Blizzard : les quêtes d'introduction (peu d'XP, ou ni type ni XP) et les échanges
+    répétables (même titre sous plusieurs identifiants) sont rangés à part, hors du compte, sur le site et en jeu."""
+    from wowplanner.db import Database
+    from wowplanner.quests import GROUPS, lua_data, roles
+    from wowplanner.webquests import hunt_counts, quests_section
+
+    def quest(qid, title, xp, kind="Donjon"):
+        return {"id": qid, "title": title, "area_id": 133, "kind": kind, "faction": None, "description": None,
+                "xp": xp, "money": None, "items": None}
+
+    rows = [quest(2922, "Sauver le cerveau de Techbot !", 4750), quest(2841, "Guerre des plates-formes", 8200),
+            quest(2931, "Du travail pour Castpipe", 230), quest(2843, "Gnomer-paaarti !", None, kind=None),
+            quest(2951, "Le Décapeur 5200 !", None), quest(2952, "Le Décapeur 5200 !", 2450),
+            quest(4601, "Le Décapeur 5200 !", None)]
+    assert roles({r["id"]: r for r in rows}, [r["id"] for r in rows]) == {
+        2931: "intro", 2843: "intro", 2951: "repeat", 2952: "repeat", 4601: "repeat"}
+
+    db = Database(tmp_path / "t.db")
+    db.upsert_quests(rows, 1_800_000_000)
+    count, html = quests_section(db, "gnomeregan", False)
+    assert count == 2 and "Pour commencer" in html and html.count("Décapeur 5200") == 1
+    assert hunt_counts(db) == (0, 4)  # les échanges répétables ne sont pas à chercher
+    assert any(g.name == "Gnomeregan" for g in GROUPS)
+
+    text = lua_data({"ts": 1, "generated": 1, "items": []}, db.quest_rows(), db.quest_links())
+    lua = run_addon(None, QUEST_API, data=text)
+    lua.execute("LEVEL = 30")
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.SlashCmdList.WOWPLANNER("quetes")
+    click(find(lua, "Gnomeregan"))
+    shown = texts(lua)
+    assert any("Faites :" in t and "0/2" in t for t in shown)
+    assert any("Pour commencer" in t for t in shown) and any("Échanges répétables" in t for t in shown)
+    assert sum("Décapeur 5200" in t for t in shown) == 1 and any("Castpipe" in t for t in shown)
+    db.close()
+
+
 def test_quest_groups_and_parsing():
     from wowplanner import dungeons
     from wowplanner.quests import GROUPS, GROUPS_SPEC, ordered_chain, parse_blizzard_quest

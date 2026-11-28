@@ -694,6 +694,8 @@ Les donjons à <b>ailes</b> (Monastère écarlate, Hache-Tripes, Stratholme, Pic
 aile.</li>
 <li><b>À droite, la fiche</b> : l'image du donjon, ses niveaux, et trois onglets. <b>Quêtes</b> : une carte par
 quête, avec qui la donne et où ; « Suite de 3 quêtes » se déplie pour voir les étapes jusqu'à la <b>finale</b>.
+En dessous, hors du compte : <b>Pour commencer</b> (petites quêtes qui t'envoient vers un donneur) et <b>Échanges
+répétables</b> (les machines de Gnomeregan…).
 <b>Boss</b> : le parcours dans l'ordre. <b>Entrée</b> : comment y aller, avec un repère à poser sur la carte.</li>
 <li>✔ vert : quête déjà faite par ce perso. Les quêtes de l'autre faction sont masquées, et une quête qui existe en
 version Alliance et Horde n'apparaît qu'une fois.</li>

@@ -97,9 +97,27 @@ local function dungeonQuests(d)
       end
     end
   end
-  local list = {}
-  for _, key in ipairs(order) do list[#list + 1] = byTitle[key] end
-  return list
+  -- Une carte par suite : une quête déjà étape d'une suite affichée n'en a pas d'autre. Les quêtes d'introduction
+  -- (« va parler à… ») et les échanges répétables (r = i / r dans Data.lua) sont rangés à part, hors du compte.
+  local list, intro, repeatable, covered = {}, {}, {}, {}
+  for _, key in ipairs(order) do
+    local q = byTitle[key]
+    if not covered[q.id] then
+      if q.role == "r" then
+        repeatable[#repeatable + 1] = q
+      elseif q.role == "i" then
+        intro[#intro + 1] = q
+      else
+        list[#list + 1] = q
+        for _, s in ipairs(ns.chain(q.id)) do covered[s] = true end
+      end
+    end
+  end
+  local kept = {}
+  for _, q in ipairs(intro) do  -- une introduction déjà dans une suite affichée y reste
+    if not covered[q.id] then kept[#kept + 1] = q end
+  end
+  return list, kept, repeatable
 end
 
 local function progress(d)
@@ -354,7 +372,7 @@ local function titleText(q, done)
 end
 
 local function renderQuests(d)
-  local quests = dungeonQuests(d)
+  local quests, intro, repeatable = dungeonQuests(d)
   if not WowPlannerData or not WowPlannerData.dungeons then
     line(0, GOLD .. "Les quêtes arrivent avec le client WoW Planner 1.3 ou plus.|r")
     line(0, "1. Installe la dernière version du client (page Addon WoW du site).", { wrap = true })
@@ -410,6 +428,21 @@ local function renderQuests(d)
     card(top, y, isDone)
     y = y + 8
   end
+
+  -- À part : les petites quêtes qui envoient vers un donneur, et les échanges qu'on peut refaire.
+  local function extras(list, heading, help)
+    if #list == 0 then return end
+    y = y + 4
+    line(0, GOLD .. heading .. "|r  " .. GREY .. help .. "|r", { wrap = true })
+    for _, q in ipairs(list) do
+      local isDone = ns.isDone(q.id)
+      local click = function() ns.setWaypoint(q) end
+      line(8, (isDone and ICON_DONE .. " " or GREY .. "- |r") .. titleText(q, isDone), { onClick = click, tip = questTip(q) })
+      if q.npc or q.x then line(26, giverText(q), { onClick = click, tip = questTip(q) }) end
+    end
+  end
+  extras(intro, "Pour commencer", "quêtes d'introduction qui t'envoient vers un donneur, hors du compte")
+  extras(repeatable, "Échanges répétables", "à refaire autant que tu veux, hors du compte")
 end
 
 local function renderBoss(d)

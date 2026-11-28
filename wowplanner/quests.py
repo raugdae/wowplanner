@@ -112,6 +112,33 @@ def listed(q: dict[str, Any], group: QuestGroup) -> bool:
     return group.raid or q.get("kind") != "Raid"
 
 
+INTRO_SHARE = 0.10  # une quête qui rapporte moins de 10 % de la meilleure du donjon : « va parler à… »
+REPEAT_IDS = 3  # même titre sous 3 identifiants ou plus : échange répétable (les machines de Gnomeregan…)
+
+
+def roles(quests: dict[int, dict[str, Any]], ids: Iterable[int]) -> dict[int, str]:
+    """Rôle des quêtes d'un donjon qui ne sont pas des quêtes à part entière : « intro » (quête d'introduction qui
+    envoie vers le donneur, peu d'expérience) ou « repeat » (échange répétable). Les autres n'y sont pas."""
+    ids = list(ids)
+    count: dict[str, int] = {}
+    for qid in ids:
+        title = str(quests.get(qid, {}).get("title") or "").strip().lower().replace("’", "'")
+        if title:
+            count[title] = count.get(title, 0) + 1
+    best = max((int(quests[qid].get("xp") or 0) for qid in ids if qid in quests), default=0)
+    out: dict[int, str] = {}
+    for qid in ids:
+        q = quests.get(qid, {})
+        title = str(q.get("title") or "").strip().lower().replace("’", "'")
+        if title and count[title] >= REPEAT_IDS:
+            out[qid] = "repeat"
+        elif q.get("xp") and best and int(q["xp"]) < best * INTRO_SHARE:
+            out[qid] = "intro"
+        elif not q.get("xp") and q.get("kind") not in ("Donjon", "Élite", "Raid"):  # ni type ni expérience : étape
+            out[qid] = "intro"
+    return out
+
+
 # ============================================================ API Blizzard
 
 
@@ -297,9 +324,11 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
             by_area.setdefault(q["area_id"], []).append(qid)
     lines.append("dungeons = {")
     shown: set[int] = set()
+    role: dict[int, str] = {}
     for g in GROUPS:
         ids = sorted({qid for area in g.areas for qid in by_area.get(area, [])})
         shown.update(ids)
+        role.update(roles(quests, ids))
         side = f",side={lua_string(g.side[0].upper())}" if g.side else ""
         lines.append(
             f"{{n={lua_string(g.name)},lo={g.low},hi={g.high},raid={'true' if g.raid else 'false'}{side},"
@@ -334,6 +363,8 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
                 fields.append(f"{lua}={lua_string(str(q[key]))}")
         if q.get("x") is not None and q.get("y") is not None:
             fields.append(f"x={float(q['x']):.4f},y={float(q['y']):.4f}")
+        if role.get(qid):  # « i » quête d'introduction, « r » échange répétable
+            fields.append(f"r={lua_string(role[qid][0])}")
         if q.get("npc_name") or q.get("x") is not None:
             found += qid in shown
         if before.get(qid):

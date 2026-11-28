@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db import Database
-from .quests import AREAS, QuestGroup, group_of_slug, listed, ordered_chain
+from .quests import GROUPS, QuestGroup, group_of_slug, listed, ordered_chain, roles
 from .webauction import money_html
 from .webui import esc
 
@@ -18,7 +18,11 @@ FACTIONS = {"alliance": "Alliance", "horde": "Horde"}
 def hunt_counts(db: Database) -> tuple[int, int]:
     """(quêtes de donjon dont le donneur est repéré, quêtes de donjon connues)."""
     rows = db.quest_rows()
-    dungeon = [q for q in rows.values() if q.get("area_id") in AREAS and listed(q, AREAS[q["area_id"]])]
+    dungeon: list[dict[str, Any]] = []
+    for group in GROUPS:  # les échanges répétables (même titre sous plusieurs identifiants) ne comptent pas
+        ids = [qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group)]
+        role = roles(rows, ids)
+        dungeon += [rows[qid] for qid in ids if role.get(qid) != "repeat"]
     return sum(1 for q in dungeon if q.get("npc_name") or q.get("x") is not None), len(dungeon)
 
 
@@ -105,13 +109,21 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
     ids = sorted(qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group))
     if not ids:
         return 0, '<p class="empty">Quêtes pas encore lues dans l\'API Blizzard (synchro de nuit).</p>'
+    role = roles(rows, ids)
     chains, seen = [], set()
     for qid in ids:
-        if qid in seen:
+        if qid in seen or qid in role:
             continue
         chain = ordered_chain(qid, links)
         seen.update(chain)
         chains.append(chain)
+    extra: dict[str, list[int]] = {"intro": [], "repeat": []}
+    titles: set[tuple[str, str]] = set()
+    for qid in ids:  # une introduction déjà dans une suite y reste ; un échange répétable n'apparaît qu'une fois
+        title = str(rows[qid].get("title") or "").strip().lower()
+        if qid in role and qid not in seen and (role[qid], title) not in titles:
+            titles.add((role[qid], title))
+            extra[role[qid]].append(qid)
     blocks = []
     for chain in chains:
         steps = "".join(
@@ -120,8 +132,17 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
         )
         head = (f'<p class="qchain-head">Suite de {len(chain)} quêtes</p>' if len(chain) > 1 else "")
         blocks.append(f'<div class="qchain">{head}<ol class="route quests">{steps}</ol></div>')
-    found = sum(1 for qid in ids if rows[qid].get("npc_name") or rows[qid].get("x") is not None)
+    for key, heading, help_text in (
+        ("intro", "Pour commencer", "Petites quêtes d'introduction qui t'envoient vers un donneur."),
+        ("repeat", "Échanges répétables", "À refaire autant que tu veux (les machines de Gnomeregan…)."),
+    ):
+        if extra[key]:
+            steps = "".join(_step(qid, rows[qid], 1, 1, False, show_names) for qid in extra[key])
+            blocks.append(f'<h3 class="qextra">{heading}</h3><p class="sub">{help_text}</p>'
+                          f'<div class="qchain"><ol class="route quests">{steps}</ol></div>')
+    main = [qid for qid in ids if qid not in role]
+    found = sum(1 for qid in main if rows[qid].get("npc_name") or rows[qid].get("x") is not None)
     shared = (f" Quêtes communes aux {len(group.slugs)} ailes : {esc(group.name)}." if len(group.slugs) > 1 else "")
-    return len(ids), f"""<p class="sub">{len(ids)} quête(s) liée(s) à ce donjon, avec leurs suites ; donneur repéré pour {found}/{len(ids)}.{shared}
+    return len(chains), f"""<p class="sub">{len(chains)} quête(s) ou suite(s) liée(s) à ce donjon ; donneur repéré pour {found}/{len(main)}.{shared}
 Le niveau « dès » est le plus bas niveau auquel un membre s'est vu proposer la quête.</p>
 {"".join(blocks)}"""
