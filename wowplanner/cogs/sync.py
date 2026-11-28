@@ -83,8 +83,7 @@ class SyncCog(commands.Cog):
             log.info("Synchro de nuit sautée : une synchro est déjà en cours")
             return
         async with self._lock:
-            lines = await self._run_steps(full=False)
-        log.info("Synchro de nuit terminée :\n%s", "\n".join(lines))
+            await self._run_steps(full=False, name="Synchro de nuit")
 
     # ============================================================== étapes
 
@@ -303,8 +302,9 @@ class SyncCog(commands.Cog):
         new = db.store_loot(drops, "journal", None, int(time.time()))
         return f"journal du jeu actuel : {len(drops)} objet(s), {new} nouveau(x)"
 
-    async def _run_steps(self, full: bool, progress: Progress | None = None) -> list[str]:
-        """Enchaîne les étapes ; une étape en échec n'empêche pas les suivantes. Renvoie le bilan ligne à ligne."""
+    async def _run_steps(self, full: bool, progress: Progress | None = None, name: str = "Synchro") -> list[str]:
+        """Enchaîne les étapes ; une étape en échec n'empêche pas les suivantes. Renvoie le bilan ligne à ligne.
+        Chaque étape est aussi notée dans les logs du serveur (début, résultat, durée), avec le bilan à la fin."""
         steps: list[tuple[str, Callable[[bool], Awaitable[StepResult]]]] = [
             ("Donjons et raids (wiki)", self._instances),
             ("Priorités de stats (stillsixty)", self._stats),
@@ -316,16 +316,26 @@ class SyncCog(commands.Cog):
             ("Butin des boss (journal Blizzard)", self._journal),
         ]
         lines: list[str] = []
-        for label, step in steps:
+        started = time.monotonic()
+        log.info("%s lancée (%d étapes)", name, len(steps))
+        for n, (label, step) in enumerate(steps, 1):
             lines.append(f"⏳ {label}…")
             if progress:
                 await progress(lines)
+            log.info("%s %d/%d : %s…", name, n, len(steps), label)
+            step_started = time.monotonic()
             try:
                 icon, text = await step(full)
             except Exception as exc:
-                log.exception("Synchro : échec de « %s »", label)
+                log.exception("%s : échec de « %s »", name, label)
                 icon, text = WARN, f"échec ({exc})"
             lines[-1] = f"{icon} **{label}** : {text}"
+            log.log(logging.WARNING if icon == WARN else logging.INFO, "%s %d/%d : %s %s : %s (%.0f s)",
+                    name, n, len(steps), icon, label, text, time.monotonic() - step_started)
+        minutes, seconds = divmod(int(time.monotonic() - started), 60)
+        warnings = sum(1 for line in lines if line.startswith(WARN))
+        log.info("%s terminée en %d min %02d s%s", name, minutes, seconds,
+                 f", {warnings} étape(s) à vérifier" if warnings else "")
         try:
             self._stamp.write_text(str(int(time.time())))
         except OSError as exc:
@@ -343,7 +353,7 @@ class SyncCog(commands.Cog):
         if self._lock.locked():
             return None
         async with self._lock:
-            return await self._run_steps(full=True, progress=progress)
+            return await self._run_steps(full=True, progress=progress, name="Synchro complète (site)")
 
     def last_run(self) -> float | None:
         return self._last_run()
@@ -359,9 +369,8 @@ class SyncCog(commands.Cog):
             async def progress(lines: list[str]) -> None:
                 await self._show(interaction, lines)
 
-            lines = await self._run_steps(full=True, progress=progress)
+            lines = await self._run_steps(full=True, progress=progress, name="Synchro complète (/admin sync)")
             minutes, seconds = divmod(int(time.monotonic() - started), 60)
-            log.info("/admin sync terminé en %d min %02d s", minutes, seconds)
             await self._show(interaction, lines, done=f"Terminé en {minutes} min {seconds:02d} s.")
 
     async def _show(self, interaction: discord.Interaction, lines: list[str], done: str | None = None) -> None:
