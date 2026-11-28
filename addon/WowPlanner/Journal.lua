@@ -564,11 +564,27 @@ local SOURCE_TAG = { w = "  |cff7f9fbfwiki|r", j = "  |cff7f9fbfjournal|r", c = 
 
 local QUALITY_COLOR = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000" }
 
+-- Les clients récents n'ont plus GetItemInfo / GetItemInfoInstant en global : ils sont dans C_Item.
+local function itemApi(name)
+  return _G[name] or (C_Item and C_Item[name])
+end
+
+local function itemLink(id)
+  local getInfo = itemApi("GetItemInfo")
+  return getInfo and select(2, getInfo(id))
+end
+
 local function itemInfo(id)
-  local name, link, quality, _, _, _, _, _, equipLoc, icon = GetItemInfo(id)
+  local getInfo, getInstant = itemApi("GetItemInfo"), itemApi("GetItemInfoInstant")
+  local name, link, quality, equipLoc, icon
+  if getInfo then
+    local ok, n, l, q, _, _, _, _, _, e, i = pcall(getInfo, id)
+    if ok then name, link, quality, equipLoc, icon = n, l, q, e, i end
+  end
   local itemType, subType, classID, subClassID, icon2, loc2
-  if GetItemInfoInstant then
-    _, itemType, subType, loc2, icon2, classID, subClassID = GetItemInfoInstant(id)
+  if getInstant then
+    local ok, _, t, st, lc, ic, cid, scid = pcall(getInstant, id)
+    if ok then itemType, subType, loc2, icon2, classID, subClassID = t, st, lc, ic, cid, scid end
   end
   if not name and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
   return { id = id, name = name, link = link, quality = quality, icon = icon or icon2, type = itemType, sub = subType,
@@ -651,7 +667,7 @@ local function bossCard(d, key, mark, b, loot, filter, settings)
       line(26, icon .. label .. "  " .. GREY .. lootType(it) .. "|r" .. (SOURCE_TAG[it.src] or ""), {
         item = it.id,
         onClick = function()
-          local link = it.link or select(2, GetItemInfo(it.id))
+          local link = it.link or itemLink(it.id)
           if link and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
             ChatEdit_InsertLink(link)
           elseif link and IsModifiedClick and IsModifiedClick("DRESSUP") and DressUpItemLink then

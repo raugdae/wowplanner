@@ -313,3 +313,25 @@ def test_wiki_loot_parser():
         ("taragaman the hungerer", ["Cursed Felblade"]), ("kirtonos the herald", ["Frightalon", "Kirtonos's Fang"])]
     page = "{{#data:Itemtip\n|itemid=7713\n}}{{#data:#Classic\n|quality=rare\n|itemid=7713\n}}{{#data:#Forever\n|quality=rare\n|itemid=217299\n}}"
     assert tool.item_id(page) == (217299, "rare", "forever")
+
+
+def test_boss_tab_on_recent_clients():
+    """Clients récents : GetItemInfo et GetItemInfoInstant n'existent plus qu'en C_Item (bug vu en jeu)."""
+    from wowplanner.quests import lua_data
+
+    loot = {"Les Mortemines": {"Edwin VanCleef": {"c": [5194], "w": [5195]}}}
+    lua = run_addon(None, LOOT_API + r"""
+C_Item = { GetItemInfo = GetItemInfo, GetItemInfoInstant = GetItemInfoInstant }
+GetItemInfo, GetItemInfoInstant = nil, nil
+""", data=lua_data({"ts": 1, "generated": 1, "items": []}, {}, [], None, loot))
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.SlashCmdList.WOWPLANNER("quetes")
+    click(find(lua, "Les Mortemines"))
+    click(find(lua, "Boss"))
+    click(find(lua, "VanCleef|r"))
+    shown = texts(lua)
+    assert any("Gantelets de taillefer" in t and "Maille" in t for t in shown)
+    assert any("Bandeau du forgeron" in t and "wiki" in t for t in shown)
+    assert not any("erreur" in str(p) for p in lua.globals().printed.values())
