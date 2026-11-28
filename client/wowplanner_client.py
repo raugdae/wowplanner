@@ -6,7 +6,7 @@ réseau).
 - Toutes les 20 minutes, télécharge les prix de l'hôtel des ventes et les quêtes de donjon, et les écrit dans
   Data.lua (pris par le jeu à la connexion ou au /reload : « /wp maj » en jeu).
 - Dès que le jeu enregistre ce que l'addon a vu (déconnexion, /reload), envoie l'inventaire, les métiers, les
-  recettes et les relevés de la chasse au trésor (donneurs de quêtes, suites de quêtes) au site.
+  recettes et les relevés de la chasse au trésor (donneurs de quêtes, suites de quêtes, butin des boss) au site.
 
 Python 3.10+, sans dépendance (tkinter pour la fenêtre). `--once` : une synchro sans fenêtre (réglages déjà
 enregistrés), pour tester ou lancer depuis une tâche planifiée.
@@ -34,10 +34,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
-TERMS_VERSION = "4"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
+TERMS_VERSION = "5"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
 TERMS = f"""WoW Planner (client {VERSION} et addon) est gratuit, sans publicité ni abonnement, et libre : licence MIT,
 tu peux l'utiliser, le copier, le modifier et le partager en gardant cette licence.
 
@@ -49,7 +49,8 @@ Ce que fait le client : il se met à jour tout seul depuis le dépôt GitHub du 
 dossier du jeu que tu choisis et le met à jour depuis le site,
 y écrit les prix de l'hôtel des ventes et les quêtes de donjon, et envoie au site, avec ton jeton, ce que l'addon
 a noté pour tes persos déclarés (sacs, banque, argent, niveau, métiers, recettes) ainsi que les quêtes que les PNJ
-t'ont proposées (PNJ, ta position à ce moment-là, niveaux, suites de quêtes) pour la chasse au trésor de la guilde. Rien d'autre ne quitte ton ordinateur. Détails : page Confidentialité du site.
+t'ont proposées (PNJ, ta position à ce moment-là, niveaux, suites de quêtes), les quêtes qui avancent dans un
+donjon et le butin des boss que tu lootes, pour la chasse au trésor de la guilde. Rien d'autre ne quitte ton ordinateur. Détails : page Confidentialité du site.
 
 Projet de fans, sans lien avec Blizzard Entertainment ni WoW Forever.
 
@@ -380,10 +381,10 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
 
 
 def hunt_payload(db: Any) -> dict[str, Any]:
-    """Relevés de la chasse au trésor (WowPlannerDB.hunt) : quêtes vues en jeu et suites de quêtes."""
+    """Relevés de la chasse au trésor (WowPlannerDB.hunt) : quêtes vues en jeu, suites de quêtes et butin des boss."""
     hunt = db.get("hunt") if isinstance(db, dict) else None
     if not isinstance(hunt, dict):
-        return {"quests": [], "links": []}
+        return {"quests": [], "links": [], "loot": []}
     quests = []
     for qid, entry in (hunt.get("quests") or {}).items():
         if isinstance(entry, dict) and str(qid).isdigit():
@@ -393,7 +394,14 @@ def hunt_payload(db: Any) -> dict[str, Any]:
         prev, _, nxt = str(key).partition(">")
         if prev.isdigit() and nxt.isdigit():
             links.append([int(prev), int(nxt)])
-    return {"quests": quests, "links": links}
+    loot = hunt.get("loot")  # liste Lua -> liste, ou table indexée -> dict selon le lecteur de SavedVariables
+    if isinstance(loot, dict):
+        loot = [loot[k] for k in sorted(loot, key=lambda k: int(k) if str(k).isdigit() else 0)]
+    loot = [entry for entry in loot or [] if isinstance(entry, dict)]
+    for entry in loot:
+        if isinstance(entry.get("items"), dict):
+            entry["items"] = list(entry["items"].values())
+    return {"quests": quests, "links": links, "loot": loot}
 
 
 # ====================================================================== site
@@ -738,6 +746,8 @@ class Sync:
                 self.log(f"🔎 Chasse au trésor : {hunt['discovered']} quête(s) repérée(s) pour la première fois{extra} !")
             if hunt.get("links"):
                 self.log(f"🔗 Chasse au trésor : {hunt['links']} suite(s) de quêtes découverte(s) !")
+            if (result.get("loot") or {}).get("new"):
+                self.log(f"💎 Chasse au butin : {result['loot']['new']} objet(s) de boss relevé(s) pour la première fois !")
 
 
 # ====================================================================== fenêtre

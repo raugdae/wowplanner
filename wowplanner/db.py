@@ -230,7 +230,8 @@ CREATE TABLE IF NOT EXISTS quests (
     xp          INTEGER,
     money       INTEGER,
     items       TEXT,     -- JSON [[id, nom], …]
-    fetched_at  INTEGER NOT NULL
+    fetched_at  INTEGER NOT NULL,
+    rep_only    INTEGER   -- 1 : ne rapporte que de la réputation ; NULL : lue avant que ce soit noté (à relire)
 );
 -- Chasse au trésor : ce que les membres ont vu en jeu (addon), fusionné quête par quête.
 CREATE TABLE IF NOT EXISTS quest_givers (
@@ -255,6 +256,24 @@ CREATE TABLE IF NOT EXISTS quest_links (
     next_id  INTEGER NOT NULL,
     found_at INTEGER NOT NULL,
     PRIMARY KEY (prev_id, next_id)
+) WITHOUT ROWID;
+-- Quêtes qui ont avancé dans un donjon (monstre tué, objet ramassé…) : quête de ce donjon, même hors de sa zone Blizzard.
+CREATE TABLE IF NOT EXISTS quest_places (
+    quest_id   INTEGER NOT NULL,
+    group_name TEXT NOT NULL,  -- groupe de quêtes (quests.GROUPS) : nom du donjon
+    found_at   INTEGER NOT NULL,
+    PRIMARY KEY (quest_id, group_name)
+) WITHOUT ROWID;
+-- Butin des boss : relevé en jeu (chasse au butin) ou lu dans le journal des rencontres de Blizzard.
+CREATE TABLE IF NOT EXISTS boss_loot (
+    group_name TEXT NOT NULL,     -- donjon (quests.GROUPS)
+    boss       TEXT NOT NULL,     -- nom du boss, tel que vu en jeu ou chez Blizzard
+    item_id    INTEGER NOT NULL,
+    source     TEXT NOT NULL,     -- « hunt » ou « blizzard »
+    seen       INTEGER NOT NULL DEFAULT 1,  -- nombre de fois relevé (chasse)
+    found_by   TEXT,
+    found_at   INTEGER NOT NULL,
+    PRIMARY KEY (group_name, boss, item_id)
 ) WITHOUT ROWID;
 -- Droits du site confiés par un admin du serveur (« Gérer le serveur ») à un membre : rights = "persos,sorties".
 CREATE TABLE IF NOT EXISTS site_delegations (
@@ -456,6 +475,9 @@ class Database:
         for column in ("purchase_price INTEGER", "purchase_quantity INTEGER NOT NULL DEFAULT 1"):
             if column.split()[0] not in columns:
                 self.conn.execute(f"ALTER TABLE ah_items ADD COLUMN {column}")
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(quests)")}
+        if "rep_only" not in columns:  # relues à la prochaine synchro (quests_to_fetch) pour noter la réputation
+            self.conn.execute("ALTER TABLE quests ADD COLUMN rep_only INTEGER")
         # Les joueurs déjà inscrits à des sorties sont membres du serveur de ces sorties.
         self.conn.execute(
             """INSERT OR IGNORE INTO guild_members (guild_id, user_id)
@@ -1110,8 +1132,9 @@ class Database:
         with self.conn:
             self.conn.executemany(
                 """INSERT OR REPLACE INTO quests (id, title, area_id, kind, faction, description, xp, money, items,
-                   fetched_at) VALUES (:id, :title, :area_id, :kind, :faction, :description, :xp, :money, :items, :now)""",
-                [{**r, "now": now} for r in rows],
+                   fetched_at, rep_only)
+                   VALUES (:id, :title, :area_id, :kind, :faction, :description, :xp, :money, :items, :now, :rep_only)""",
+                [{"rep_only": None, **r, "now": now} for r in rows],
             )
 
     def quest_ids(self) -> set[int]:
@@ -1119,8 +1142,10 @@ class Database:
 
     def quests_to_fetch(self, area_quest_ids: set[int]) -> list[int]:
         """Quêtes à demander à Blizzard : celles des zones de donjon et des suites relevées en jeu, pas encore lues."""
-        linked = {r[0] for r in self.conn.execute("SELECT prev_id FROM quest_links UNION SELECT next_id FROM quest_links")}
-        return sorted((area_quest_ids | linked) - self.quest_ids())
+        linked = {r[0] for r in self.conn.execute(
+            "SELECT prev_id FROM quest_links UNION SELECT next_id FROM quest_links UNION SELECT quest_id FROM quest_places")}
+        stale = {r[0] for r in self.conn.execute("SELECT id FROM quests WHERE rep_only IS NULL")}  # lues avant la 1.33
+        return sorted(((area_quest_ids | linked) - self.quest_ids()) | (stale & (area_quest_ids | linked)))
 
     def store_hunt(self, sightings: list[Any], links: list[tuple[int, int]], now: int) -> tuple[list[int], int]:
         """Fusionne les relevés d'un client. Renvoie (quêtes découvertes : jamais vues ou sans donneur jusque-là,
@@ -1167,6 +1192,56 @@ class Database:
             new_links = self.conn.total_changes - before
         return discovered, new_links
 
+    def store_places(self, places: list[tuple[int, str]], now: int) -> int:
+        """Quêtes vues avancer dans un donjon : (quête, groupe). Renvoie le nombre de nouvelles."""
+        with self.conn:
+            before = self.conn.total_changes
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO quest_places (quest_id, group_name, found_at) VALUES (?, ?, ?)",
+                [(q, g, now) for q, g in places],
+            )
+            return self.conn.total_changes - before
+
+    def quest_places(self) -> dict[int, set[str]]:
+        out: dict[int, set[str]] = {}
+        for qid, group in self.conn.execute("SELECT quest_id, group_name FROM quest_places"):
+            out.setdefault(qid, set()).add(group)
+        return out
+
+    def store_loot(self, drops: list[tuple[str, str, int]], source: str, who: str | None, now: int) -> int:
+        """Butin des boss : (donjon, boss, objet). Renvoie le nombre d'objets nouveaux pour leur boss."""
+        new = 0
+        with self.conn:
+            for group, boss, item in drops:
+                known = self.conn.execute(
+                    "SELECT 1 FROM boss_loot WHERE group_name = ? AND boss = ? AND item_id = ?", (group, boss, item)
+                ).fetchone()
+                if not known:  # le client renvoie tout son relevé à chaque envoi : un objet connu n'est pas recompté
+                    self.conn.execute(
+                        """INSERT INTO boss_loot (group_name, boss, item_id, source, seen, found_by, found_at)
+                           VALUES (?, ?, ?, ?, 1, ?, ?)""",
+                        (group, boss, item, source, who, now),
+                    )
+                    new += 1
+        return new
+
+    def boss_loot(self) -> dict[str, dict[str, list[int]]]:
+        """Donjon -> boss -> objets (dans l'ordre où ils ont été relevés)."""
+        out: dict[str, dict[str, list[int]]] = {}
+        for group, boss, item in self.conn.execute(
+            "SELECT group_name, boss, item_id FROM boss_loot ORDER BY group_name, boss, found_at, item_id"
+        ):
+            out.setdefault(group, {}).setdefault(boss, []).append(item)
+        return out
+
+    def has_loot(self, source: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM boss_loot WHERE source = ? LIMIT 1", (source,)).fetchone() is not None
+
+    def loot_version(self) -> str:
+        row = self.conn.execute("SELECT COUNT(*) || '.' || COALESCE(MAX(found_at), 0) FROM boss_loot").fetchone()
+        places = self.conn.execute("SELECT COUNT(*) FROM quest_places").fetchone()
+        return f"{row[0]}-{places[0]}"
+
     def quest_links(self) -> list[tuple[int, int]]:
         return [(r[0], r[1]) for r in self.conn.execute("SELECT prev_id, next_id FROM quest_links")]
 
@@ -1176,7 +1251,7 @@ class Database:
         for r in self.conn.execute("SELECT * FROM quests"):
             out[r["id"]] = {
                 "title": r["title"], "area_id": r["area_id"], "kind": r["kind"], "faction": r["faction"],
-                "description": r["description"], "xp": r["xp"], "money": r["money"],
+                "description": r["description"], "xp": r["xp"], "money": r["money"], "rep_only": r["rep_only"],
                 "items": json.loads(r["items"]) if r["items"] else [],
             }
         for r in self.conn.execute("SELECT * FROM quest_givers"):

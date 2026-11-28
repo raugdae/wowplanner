@@ -118,7 +118,7 @@ def test_hunt_merge_data_file_and_window(tmp_path):
 
     def quest(qid, title, area=1581, kind="Donjon", faction=None):
         return {"id": qid, "title": title, "area_id": area, "kind": kind, "faction": faction, "description": None,
-                "xp": None, "money": None, "items": None}
+                "xp": None, "money": None, "items": None, "rep_only": 0}
 
     db = Database(tmp_path / "t.db")
     now = 1_800_000_000
@@ -142,6 +142,9 @@ def test_hunt_merge_data_file_and_window(tmp_path):
                    Sighting(301, "Héritage", faction="alliance", character="Elwyn", seen_at=now)], [], now + 9)
     assert db.quests_version() != version
     assert db.quests_to_fetch({166, 214, 300, 500}) == [65, 132, 500]  # suites relevées et nouvelles quêtes
+    db.conn.execute("UPDATE quests SET rep_only = NULL WHERE id = 166")  # lue avant la 1.33 : relue pour la réputation
+    assert db.quests_to_fetch({166, 214, 300, 500}) == [65, 132, 166, 500]
+    db.conn.execute("UPDATE quests SET rep_only = 0 WHERE id = 166")
 
     text = lua_data({"ts": now, "generated": now, "items": [[2589, 1200, 1500, 30]]}, db.quest_rows(), db.quest_links())
     assert "INUTILISÉ" not in text and "Recycle-o-Matic" not in text and "Sauver Techbot" in text  # bruit filtré

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .web import WebSite
 
 EDITOR = "Raugdae"
-UPDATED = "22 novembre 2026"
+UPDATED = "28 novembre 2026"
 REPO = "https://github.com/raugdae/wowplanner"
 
 
@@ -142,11 +142,12 @@ métiers et recettes vus en jeu, et l'empreinte de ton jeton (pas le jeton lui-m
 <td>Remplir la calculatrice avec ton stock, compléter tes métiers et recettes ; ton inventaire et ton argent ne
 sont visibles que par toi</td></tr>
 <tr><td>Si tu utilises l'<b>addon WoW</b> : les quêtes que les PNJ te proposent en jeu (quête, nom du PNJ, ta
-position sur la carte à ce moment-là, niveau de la quête et le tien, ta faction, suites de quêtes) et le nom du perso
-qui les a repérées</td>
+position sur la carte à ce moment-là, niveau de la quête et le tien, ta faction, suites de quêtes), les quêtes qui
+avancent dans un donjon (quête et nom du donjon), le butin des boss que tu lootes (donjon, boss, objets) et le nom du
+perso qui les a repérés</td>
 <td>Le client WoW Planner, avec l'inventaire</td>
-<td>La chasse au trésor : donneurs, waypoints et suites des quêtes de donjon, partagés avec la guilde ; le nom du perso
-qui a repéré une quête n'est visible que des membres connectés</td></tr>
+<td>La chasse au trésor : donneurs, waypoints et suites des quêtes de donjon, et butin des boss, partagés avec la
+guilde ; le nom du perso qui a repéré une quête n'est visible que des membres connectés</td></tr>
 <tr><td>Les <b>droits d'administration</b> qu'un admin du serveur t'a confiés sur le site, qui te les a confiés et
 quand</td><td>Un admin du serveur (page Administration)</td>
 <td>Te donner accès aux outils correspondants ; visible des admins du serveur seulement</td></tr>

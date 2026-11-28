@@ -139,7 +139,11 @@ def in_wing(qid: int, slug: str) -> bool | None:
 _PLACEHOLDER = ("inutilis", "unused", "<", "zzold", "[deprecated", "test ")
 
 
-def listed(q: dict[str, Any], group: QuestGroup) -> bool:
+# Quêtes de raid qui ne rapportent que de la réputation mais sont de vraies quêtes (au niveau 60, plus d'XP) : gardées.
+KEEP_REP_ONLY = frozenset({93314, 99600, 99602})  # Sommet d'Hyjal
+
+
+def listed(q: dict[str, Any], group: QuestGroup, qid: int | None = None) -> bool:
     """La quête a-t-elle sa place dans la liste du donjon ? Pas les quêtes de travail jamais finies, ni, pour un
     donjon, les quêtes de type « Raid » rangées dans la même zone (Gnomeregan a sa version raid)."""
     title = str(q.get("title") or "").strip()
@@ -147,7 +151,35 @@ def listed(q: dict[str, Any], group: QuestGroup) -> bool:
         return False
     if title.lower().startswith(_PLACEHOLDER) or "inutilisé" in title.lower():
         return False
+    if q.get("rep_only") and qid not in KEEP_REP_ONLY:  # dons à une faction (Confrérie du thorium…) : pas du donjon
+        return False
     return group.raid or q.get("kind") != "Raid"
+
+
+def group_quest_ids(quests: dict[int, dict[str, Any]], group: QuestGroup,
+                    places: dict[int, set[str]] | None = None) -> list[int]:
+    """Quêtes d'un donjon : celles de ses zones Blizzard (filtrées par listed) et celles que des membres ont vues
+    avancer dedans (places : quête -> donjons, relevé de l'addon)."""
+    ids = {qid for qid, q in quests.items() if q.get("area_id") in group.areas and listed(q, group, qid)}
+    for qid, groups in (places or {}).items():
+        q = quests.get(qid)
+        if group.name in groups and q and q.get("title") and listed({**q, "kind": None}, group, qid):
+            ids.add(qid)
+    return sorted(ids)
+
+
+def group_of_instance(name: Any) -> QuestGroup | None:
+    """Donjon d'après le nom d'instance du jeu (GetInstanceInfo, français ou anglais ; aile ou donjon entier)."""
+    key = title_key(name)
+    if not key:
+        return None
+    for g in GROUPS:
+        if title_key(g.name) == key:
+            return g
+    for d in [*dungeons.DUNGEONS, *dungeons.RAIDS]:
+        if key in (title_key(d.name), title_key(d.english)) or title_key(d.name).startswith(key + " :"):
+            return group_of_slug(d.slug)
+    return None
 
 
 INTRO_SHARE = 0.20  # une quête qui rapporte moins de 20 % de l'XP médiane du donjon : « va parler à… »
@@ -222,6 +254,8 @@ def parse_blizzard_quest(data: Any) -> dict[str, Any] | None:
         "money": money.get("value") if isinstance(money, dict) and isinstance(money.get("value"), int) else None,
         "items": json.dumps(items, ensure_ascii=False) if items else None,
         "prereqs": prerequisites(data),
+        "rep_only": int(bool(rewards.get("reputations")) and not rewards.get("experience")
+                        and not (isinstance(money, dict) and money.get("value")) and not items),
     }
 
 
@@ -317,6 +351,43 @@ def parse_hunt(raw: Any) -> tuple[list[Sighting], list[tuple[int, int]]]:
     return sightings, links
 
 
+MAX_LOOT = 2000
+
+
+def parse_places(raw: Any) -> list[tuple[int, str]]:
+    """Quêtes vues avancer dans un donjon : champ « inst » (nom d'instance du jeu) des relevés de quêtes. Les noms
+    d'instance inconnus sont ignorés."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("quests"), list):
+        return []
+    out: list[tuple[int, str]] = []
+    for entry in raw["quests"][:MAX_SIGHTINGS]:
+        if isinstance(entry, dict) and entry.get("inst"):
+            qid = _int(entry.get("id"), 1, MAX_QUEST_ID)
+            group = group_of_instance(_text(entry.get("inst"), 80))
+            if qid and group:
+                out.append((qid, group.name))
+    return out
+
+
+def parse_loot(raw: Any) -> list[tuple[str, str, int, str | None]]:
+    """Chasse au butin : {"loot": [{"inst", "boss", "items": [id…], "by"}]} -> (donjon, boss, objet, perso)."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("loot"), list):
+        return []
+    out: list[tuple[str, str, int, str | None]] = []
+    for entry in raw["loot"][:MAX_LOOT]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("items"), list):
+            continue
+        group = group_of_instance(_text(entry.get("inst"), 80))
+        boss = _text(entry.get("boss"), 80)
+        if not group or not boss:
+            continue
+        for item in entry["items"][:40]:
+            item_id = _int(item, 1, MAX_QUEST_ID)
+            if item_id:
+                out.append((group.name, boss, item_id, _text(entry.get("by"), 40)))
+    return out
+
+
 # ============================================================ suites de quêtes
 
 
@@ -368,7 +439,8 @@ def lua_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "") + '"'
 
 
-def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]]) -> str:
+def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]],
+             places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None) -> str:
     """Data.lua complet de l'addon : prix de l'HdV (même format qu'avant) et quêtes de donjon.
 
     quests : id -> {"title", "area_id", "faction", "quest_level", "min_level", "npc_name", "zone", "map_id", "x", "y",
@@ -382,15 +454,11 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
         lines.append(f"[{item}]={{{low},{median},{sold}}},")
     lines.append("},")
 
-    by_area: dict[int, list[int]] = {}
-    for qid, q in quests.items():
-        if q.get("area_id") in AREAS and listed(q, AREAS[q["area_id"]]):
-            by_area.setdefault(q["area_id"], []).append(qid)
     lines.append("dungeons = {")
     shown: set[int] = set()
     role: dict[int, str] = {}
     for g in GROUPS:
-        ids = sorted({qid for area in g.areas for qid in by_area.get(area, [])})
+        ids = group_quest_ids(quests, g, places)
         shown.update(ids)
         role.update(roles(quests, ids))
         side = f",side={lua_string(g.side[0].upper())}" if g.side else ""
@@ -438,6 +506,11 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
         if after.get(qid):
             fields.append(f"next={{{','.join(map(str, sorted(after[qid])))}}}")
         lines.append(f"[{qid}]={{{','.join(fields)}}},")
+    lines.append("},")
+    lines.append("loot = {")  # butin des boss : donjon -> boss -> objets (chasse au butin, journal Blizzard)
+    for group, bosses in sorted((loot or {}).items()):
+        inner = ",".join(f"[{lua_string(boss)}]={{{','.join(map(str, items))}}}" for boss, items in sorted(bosses.items()))
+        lines.append(f"[{lua_string(group)}]={{{inner}}},")
     lines.append("},")
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

@@ -224,6 +224,48 @@ class SyncCog(commands.Cog):
             text += f", {failed_areas} zone(s) sans réponse"
         return (WARN if failed or failed_areas else OK), text
 
+    async def _journal(self, full: bool) -> StepResult:
+        """Butin des boss dans le journal des rencontres de Blizzard : vide pour Forever pour l'instant, vérifié chaque
+        nuit. Dès qu'il se remplit, son butin est rangé avec celui de la chasse (lu une fois, puis avec /admin sync)."""
+        armory = self._armory
+        if armory is None or armory.client is None:
+            return SKIP, NO_ARMORY
+        client, db = armory.client, self.bot.db
+        try:
+            index = await client.get("/data/wow/journal-instance/index", "static-forever")
+        except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            return WARN, f"journal des rencontres injoignable ({exc})"
+        instances = [i for i in index.get("instances") or [] if isinstance(i, dict) and isinstance(i.get("id"), int)]
+        if not instances:
+            return OK, "pas encore de journal des rencontres chez Blizzard pour Forever (butin : chasse en jeu)"
+        if not full and db.has_loot("blizzard"):
+            return OK, f"journal des rencontres : {len(instances)} instance(s), déjà lu (relu avec /admin sync)"
+        drops: list[tuple[str, str, int]] = []
+        failed = 0
+        for inst in instances:
+            group = quest_data.group_of_instance(inst.get("name"))
+            if group is None:
+                continue
+            try:
+                data = await client.get(f"/data/wow/journal-instance/{inst['id']}", "static-forever")
+                for enc in data.get("encounters") or []:
+                    if not isinstance(enc, dict) or not isinstance(enc.get("id"), int):
+                        continue
+                    encounter = await client.get(f"/data/wow/journal-encounter/{enc['id']}", "static-forever")
+                    boss = str(encounter.get("name") or enc.get("name") or "").strip()
+                    for entry in encounter.get("items") or []:
+                        item = (entry.get("item") or {}).get("id") if isinstance(entry, dict) else None
+                        if boss and isinstance(item, int):
+                            drops.append((group.name, boss, item))
+                    await asyncio.sleep(0.05)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
+                failed += 1
+        new = db.store_loot(sorted(drops), "blizzard", None, int(time.time()))
+        text = f"journal des rencontres : {len(drops)} objet(s), {new} nouveau(x)"
+        if failed:
+            text += f", {failed} instance(s) sans réponse"
+        return (WARN if failed else OK), text
+
     async def _run_steps(self, full: bool, progress: Progress | None = None) -> list[str]:
         """Enchaîne les étapes ; une étape en échec n'empêche pas les suivantes. Renvoie le bilan ligne à ligne."""
         steps: list[tuple[str, Callable[[bool], Awaitable[StepResult]]]] = [
@@ -234,6 +276,7 @@ class SyncCog(commands.Cog):
             ("Nettoyage des persos Discord introuvables", self._cleanup),
             ("Détails des recettes (Blizzard)", self._recipes),
             ("Quêtes de donjon (Blizzard)", self._quests),
+            ("Butin des boss (journal Blizzard)", self._journal),
         ]
         lines: list[str] = []
         for label, step in steps:

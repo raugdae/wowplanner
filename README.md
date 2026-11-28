@@ -530,6 +530,13 @@ niveau, ni donneur, ni suite. Ce qui manque est relevé en jeu par les membres e
 premier donneur et première position gardés, plus bas niveau de joueur, factions ; `quest_links` : suites). Rien n'est
 repris d'une base tierce (Questie et consorts sont sous GPL) : tout reste en MIT. Les fiches de donjon du site
 montrent les quêtes et leurs suites (`/way` à copier), la page Donjons le compteur de la chasse.
+Tri des quêtes (`quests.listed`, `roles`) : quêtes de travail, de raid (dans un donjon) et de réputation seule
+(`rep_only`, sauf `KEEP_REP_ONLY`) écartées ; introductions (moins de 20 % de l'XP médiane) et échanges répétables
+(même titre sous 3 identifiants) à part ; ailes classées à la main (`WINGS`). Une quête qui avance dans un donjon
+(addon : champ `inst` du relevé) y est rangée (`quest_places`). **Chasse au butin** (`addon/WowPlanner/Loot.lua`) :
+au loot d'un boss en instance (cible ou dernier `ENCOUNTER_END`), les objets verts et mieux sont notés (`hunt.loot`),
+envoyés par le client 1.5 et fusionnés dans `boss_loot` ; l'étape « Butin des boss » de la synchro lit aussi le
+journal des rencontres de Blizzard s'il se remplit un jour pour Forever.
 
 Exécutables du client : le workflow `.github/workflows/client.yml` (PyInstaller, addon inclus) les construit et
 les joint à une release GitHub quand on pousse un tag `client-v1.0.0` ; la page `/addon` renvoie vers la dernière

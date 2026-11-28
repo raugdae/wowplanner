@@ -119,6 +119,58 @@ local function onQuestDetail()
   end
 end
 
+-- Quêtes qui avancent dans un donjon (monstre tué, objet ramassé, quête prise ou finie sur place) : quêtes de ce
+-- donjon, même quand Blizzard les range ailleurs. Noté dans le relevé de la quête (inst = nom de l'instance).
+local logState, logInstance
+
+local function instanceName()
+  if not IsInInstance then return nil end
+  local inside, kind = IsInInstance()
+  if not inside or (kind ~= "party" and kind ~= "raid") then return nil end
+  return GetInstanceInfo and (GetInstanceInfo())
+end
+
+local function questLogState()
+  local state = {}
+  if not (GetNumQuestLogEntries and GetQuestLogTitle) then return state end
+  for i = 1, (GetNumQuestLogEntries() or 0) do
+    local title, _, _, isHeader, _, isComplete, _, qid = GetQuestLogTitle(i)
+    if not isHeader and qid and qid > 0 then
+      local parts = { tostring(isComplete) }
+      for j = 1, (GetNumQuestLeaderBoards and GetNumQuestLeaderBoards(i) or 0) do
+        parts[#parts + 1] = (GetQuestLogLeaderBoard(j, i)) or ""
+      end
+      state[qid] = { text = table.concat(parts, "|"), title = title }
+    end
+  end
+  return state
+end
+
+local function onQuestLog()
+  local inst = instanceName()
+  if not (inst and hunt) then
+    logState, logInstance = nil, nil
+    return
+  end
+  local now = questLogState()
+  if logState and logInstance == inst then  -- le premier relevé dans l'instance sert de point de départ
+    for qid, state in pairs(now) do
+      local before = logState[qid]
+      if not before or before.text ~= state.text then
+        local q = hunt.quests[qid]
+        if not q then
+          q = { by = UnitName("player"), at = time(), faction = playerFaction() }
+          hunt.quests[qid] = q
+        end
+        q.title = q.title or state.title
+        q.inst = inst
+      end
+    end
+  end
+  logState, logInstance = now, inst
+end
+ns.instanceName = instanceName
+
 -- ------------------------------------------------------------------ données (site + relevés pas encore envoyés)
 
 local function siteQuest(qid)
@@ -301,7 +353,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
     settings.collapsed = settings.collapsed or {}
     settings.expanded = nil  -- ancien réglage (1.2.0) : les suites sont maintenant dépliées par défaut
     for _, e in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_COMPLETE", "PLAYER_LEVEL_UP",
-      "QUEST_ACCEPTED" }) do
+      "QUEST_ACCEPTED", "QUEST_LOG_UPDATE", "PLAYER_ENTERING_WORLD" }) do
       frame:RegisterEvent(e)
     end
     pcall(frame.RegisterEvent, frame, "QUEST_TURNED_IN")  -- absent de certains clients
@@ -324,5 +376,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
     refresh()
   elseif event == "PLAYER_LEVEL_UP" or event == "QUEST_ACCEPTED" then
     refresh()
+  elseif event == "QUEST_LOG_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+    pcall(onQuestLog)  -- un relevé raté ne doit jamais gêner le jeu
   end
 end)

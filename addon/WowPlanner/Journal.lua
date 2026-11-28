@@ -2,8 +2,9 @@
 --
 -- À gauche, le menu des donjons rangés par rapport au niveau du perso (à ton niveau, plus tard, déjà dépassés,
 -- raids), les ailes regroupées sous leur donjon. À droite, le donjon choisi : son image, ses niveaux, et trois
--- onglets : les quêtes (une carte par quête, sa suite dépliable, le donneur et son waypoint), les boss dans l'ordre,
--- et l'entrée (avec un repère sur la carte).
+-- onglets : les quêtes (une carte par quête, sa suite dépliable, le donneur et son waypoint), les boss dans l'ordre
+-- avec leur butin (clic pour déplier, survol pour comparer avec son équipement, filtres par type), et l'entrée (avec un
+-- repère sur la carte). Bouton « Chercher un groupe » : message tout prêt pour le canal de recherche de groupe.
 -- Données : Dungeons.lua (fixe, livré avec l'addon) et Data.lua (quêtes, écrit par le client WoW Planner).
 
 local _, ns = ...
@@ -29,8 +30,9 @@ local CATEGORIES = {  -- en majuscules ici : string.upper ne connaît pas les le
 local TABS = { { key = "quests", label = "Quêtes" }, { key = "boss", label = "Boss" }, { key = "entry", label = "Entrée" } }
 
 local window, navScroll, navContent, detailScroll, detailContent
-local banner, shade, title, subtitle, badges, tabButtons, footer, who
-local navRows, linePool, cardPool = {}, {}, {}
+local banner, shade, title, subtitle, badges, tabButtons, footer, who, lfgButton
+local navRows, linePool, cardPool, chipPool = {}, {}, {}, {}
+local usedChips = 0
 local usedLines, usedCards = 0, 0
 local selected
 
@@ -190,8 +192,20 @@ local function makeLine(parent, font)
   b.right:SetPoint("RIGHT", b, "RIGHT", -6, 0)
   b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
   b:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
-  b:SetScript("OnEnter", function(self) tooltip(self, self.tip) end)
-  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  b:SetScript("OnEnter", function(self)
+    if self.item then
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetHyperlink("item:" .. self.item)
+      if GameTooltip_ShowCompareItem then pcall(GameTooltip_ShowCompareItem, GameTooltip) end  -- comme Maj au survol
+      GameTooltip:Show()
+    else
+      tooltip(self, self.tip)
+    end
+  end)
+  b:SetScript("OnLeave", function()
+    GameTooltip:Hide()
+    if GameTooltip_HideShoppingTooltips then pcall(GameTooltip_HideShoppingTooltips, GameTooltip) end
+  end)
   return b
 end
 
@@ -322,8 +336,8 @@ local function line(indent, text, opts)
     height = math.max(LINE, (r.text:GetStringHeight() or 0) + 6)
   end
   r:SetHeight(height)
-  r.onClick, r.tip = opts.onClick, opts.tip
-  if r.EnableMouse then r:EnableMouse(opts.onClick ~= nil or opts.tip ~= nil) end
+  r.onClick, r.tip, r.item = opts.onClick, opts.tip, opts.item
+  if r.EnableMouse then r:EnableMouse(opts.onClick ~= nil or opts.tip ~= nil or opts.item ~= nil) end
   r:Show()
   y = y + height
   return r
@@ -472,29 +486,240 @@ local function renderQuests(d)
   extras(repeatable, "Échanges répétables", "à refaire autant que tu veux, hors du compte")
 end
 
+-- ------------------------------------------------------------------ butin des boss
+
+-- Le nom d'instance du jeu correspond-il à ce donjon (ou à son donjon parent) ?
+local function sameInstance(d, inst)
+  local key = norm(inst)
+  return key == norm(d.n) or key == norm(d.en) or key == norm(d.parent) or key == norm(d.group)
+end
+
+-- Butin connu : celui du site (Data.lua, toute la guilde) et celui relevé par ce perso, pas encore envoyé.
+-- Renvoie boss (nom normalisé) -> { name, items }, et l'ordre de découverte.
+local function lootOf(d)
+  local out, order = {}, {}
+  local function add(boss, items)
+    local key = norm(boss)
+    local entry = out[key]
+    if not entry then
+      entry = { name = boss, items = {}, seen = {} }
+      out[key] = entry
+      order[#order + 1] = key
+    end
+    for _, id in ipairs(items or {}) do
+      if not entry.seen[id] then
+        entry.seen[id] = true
+        entry.items[#entry.items + 1] = id
+      end
+    end
+  end
+  local site = WowPlannerData and WowPlannerData.loot
+  local bosses = site and site[d.group or d.n]
+  if bosses then
+    for boss, items in pairs(bosses) do add(boss, items) end
+  end
+  for inst, mine in pairs(ns.lootFromHunt and ns.lootFromHunt() or {}) do
+    if sameInstance(d, inst) then
+      for boss, items in pairs(mine) do add(boss, items) end
+    end
+  end
+  return out, order
+end
+
+local QUALITY_COLOR = { [0] = "9d9d9d", [1] = "ffffff", [2] = "1eff00", [3] = "0070dd", [4] = "a335ee", [5] = "ff8000" }
+
+local function itemInfo(id)
+  local name, link, quality, _, _, _, _, _, equipLoc, icon = GetItemInfo(id)
+  local itemType, subType, classID, subClassID, icon2, loc2
+  if GetItemInfoInstant then
+    _, itemType, subType, loc2, icon2, classID, subClassID = GetItemInfoInstant(id)
+  end
+  if not name and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+  return { id = id, name = name, link = link, quality = quality, icon = icon or icon2, type = itemType, sub = subType,
+    loc = (equipLoc ~= "" and equipLoc) or loc2, classID = classID, subClassID = subClassID }
+end
+
+-- Type d'un objet pour les filtres : sous-type du jeu (Tissu, Cuir, Bâtons, Baguettes…) ; bijoux, anneaux, capes
+-- (armure « Divers ») : leur emplacement (Cou, Doigt…).
+local function lootType(it)
+  if it.classID == 4 and it.subClassID == 0 and it.loc and _G[it.loc] then return _G[it.loc] end
+  return it.sub or it.type or "Autre"
+end
+
+-- Petits boutons de filtre posés côte à côte, à la ligne quand il n'y a plus de place.
+local function chip(x, text, active, onClick)
+  usedChips = usedChips + 1
+  local c = chipPool[usedChips]
+  if not c then
+    c = CreateFrame("Button", nil, detailContent)
+    c.bg = c:CreateTexture(nil, "BACKGROUND")
+    c.bg:SetAllPoints(c)
+    c.text = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.text:SetPoint("CENTER", c, "CENTER", 0, 0)
+    c:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    c:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
+    chipPool[usedChips] = c
+  end
+  c.text:SetText((active and GOLD or WHITE) .. text .. "|r")
+  local width = (c.text.GetStringWidth and c.text:GetStringWidth() or 0)
+  width = (type(width) == "number" and width > 0 and width or (#text * 6)) + 16
+  local room = (detailContent.GetWidth and detailContent:GetWidth()) or 500
+  if type(room) ~= "number" or room <= 0 then room = 500 end
+  if x > 0 and x + width > room then
+    x = 0
+    y = y + 22
+  end
+  c:ClearAllPoints()
+  c:SetPoint("TOPLEFT", detailContent, "TOPLEFT", x, -y)
+  c:SetSize(width, 18)
+  setColor(c.bg, 1, 0.82, 0, active and 0.25 or 0.07)
+  c.onClick = onClick
+  c:Show()
+  return x + width + 6
+end
+
+local function bossCard(d, key, mark, b, loot, filter, settings)
+  local items = {}
+  for _, id in ipairs(loot and loot.items or {}) do
+    local it = itemInfo(id)
+    if not filter or lootType(it) == filter then items[#items + 1] = it end
+  end
+  local openKey = d.key .. ":" .. key
+  local open = settings.openBoss[openKey]
+  local count = loot and #loot.items > 0
+    and (GREY .. "  " .. (filter and (#items .. "/" .. #loot.items) or #loot.items) .. " objet(s)|r") or ""
+  local top = y
+  line(4, GOLD .. (open and "[-] " or "[+] ") .. "|r" .. mark .. " " .. WHITE .. b.name .. "|r"
+    .. (b.optional and (GREY .. "  optionnel|r") or "") .. count, {
+    font = "GameFontNormal",
+    onClick = function() settings.openBoss[openKey] = not open or nil; refresh() end,
+    tip = { b.name, (open and "Clique pour replier." or "Clique pour voir son butin.") },
+  })
+  if b.where and b.where ~= "" then line(26, GREY .. b.where .. "|r", { wrap = true }) end
+  if open then
+    if not loot or #loot.items == 0 then
+      line(26, ORANGE .. "Butin pas encore relevé : loote ce boss avec l'addon, il le note pour toute la guilde.|r", { wrap = true })
+    elseif #items == 0 then
+      line(26, GREY .. "Rien de ce type sur ce boss.|r")
+    end
+    for _, it in ipairs(items) do
+      local color = QUALITY_COLOR[it.quality or 1] or "ffffff"
+      local icon = it.icon and ("|T" .. it.icon .. ":16|t ") or ""
+      local label = it.name and ("|cff" .. color .. it.name .. "|r") or (GREY .. "Objet " .. it.id .. " (chargement…)|r")
+      line(26, icon .. label .. "  " .. GREY .. lootType(it) .. "|r", {
+        item = it.id,
+        onClick = function()
+          local link = it.link or select(2, GetItemInfo(it.id))
+          if link and IsModifiedClick and IsModifiedClick("CHATLINK") and ChatEdit_InsertLink then
+            ChatEdit_InsertLink(link)
+          elseif link and IsModifiedClick and IsModifiedClick("DRESSUP") and DressUpItemLink then
+            DressUpItemLink(link)
+          end
+        end,
+      })
+    end
+  end
+  card(top, y, false)
+  y = y + 6
+end
+
 local function renderBoss(d)
-  if not d.boss or #d.boss == 0 then
+  local settings = ns.settings()
+  settings.openBoss = settings.openBoss or {}
+  local loot, order = lootOf(d)
+  -- Filtres : types d'objets présents dans le butin connu de ce donjon.
+  local types, typeList = {}, {}
+  for _, key in ipairs(order) do
+    for _, id in ipairs(loot[key].items) do
+      local t = lootType(itemInfo(id))
+      if not types[t] then
+        types[t] = true
+        typeList[#typeList + 1] = t
+      end
+    end
+  end
+  table.sort(typeList)
+  local filter = settings.lootFilter
+  if filter and not types[filter] then filter = nil end
+  if #typeList > 0 then
+    local x = chip(0, "Tout", not filter, function() settings.lootFilter = nil; refresh() end)
+    for _, t in ipairs(typeList) do
+      x = chip(x, t, filter == t, function() settings.lootFilter = t; refresh() end)
+    end
+    y = y + 26
+  end
+
+  if (not d.boss or #d.boss == 0) and #order == 0 then
     line(0, GREY .. "Boss pas encore documentés pour ce donjon.|r")
     return
   end
-  line(0, GREY .. "Dans l'ordre habituel ; les boss optionnels (rares, invoqués ou pas nécessaires pour finir) sont signalés.|r", { wrap = true })
+  line(0, GREY .. "Dans l'ordre habituel. Clique sur un boss pour son butin ; survole un objet pour le comparer à ton "
+    .. "équipement (Maj-clic : lien dans le chat).|r", { wrap = true })
   y = y + 4
-  local n = 0
-  for _, b in ipairs(d.boss) do
-    local optional = b[3]
+  local n, shown = 0, {}
+  for i, b in ipairs(d.boss or {}) do
     local mark
-    if optional then
+    if b[3] then
       mark = GOLD .. "*|r"
     else
       n = n + 1
       mark = GOLD .. n .. ".|r"
     end
-    local top = y
-    line(4, mark .. " " .. WHITE .. b[1] .. "|r" .. (optional and (GREY .. "  optionnel|r") or ""), { font = "GameFontNormal" })
-    if b[2] and b[2] ~= "" then line(26, GREY .. b[2] .. "|r", { wrap = true }) end
-    card(top, y, false)
-    y = y + 6
+    shown[norm(b[1])] = true
+    bossCard(d, tostring(i), mark, { name = b[1], where = b[2], optional = b[3] }, loot[norm(b[1])], filter, settings)
   end
+  local others = {}
+  for _, key in ipairs(order) do
+    if not shown[key] then others[#others + 1] = key end
+  end
+  if #others > 0 then
+    line(0, GOLD .. "Autres boss relevés en jeu|r" .. (d.parent and (GREY .. "  (dans " .. d.parent .. ")|r") or ""))
+    y = y + 2
+    for _, key in ipairs(others) do
+      bossCard(d, "x" .. key, GOLD .. "*|r", { name = loot[key].name }, loot[key], filter, settings)
+    end
+  end
+end
+
+-- ------------------------------------------------------------------ recherche de groupe
+
+local function lfgChannel()
+  for _, name in ipairs({ "RechercheDeGroupe", "LookingForGroup", "Recherche de groupe" }) do
+    local id = GetChannelName and GetChannelName(name)
+    if type(id) == "number" and id > 0 then return id end
+  end
+end
+
+-- Message tout prêt dans la barre de discussion (le joueur l'envoie avec Entrée) : le canal de recherche de groupe
+-- s'il l'a rejoint, sinon la guilde.
+local function lookForGroup(d)
+  local names = {}
+  for _, q in ipairs(dungeonQuests(d) or {}) do
+    if q.title and not ns.isDone(q.id) and #names < 3 then names[#names + 1] = q.title end
+  end
+  local msg = "Cherche groupe pour " .. d.n .. (d.raid and "" or (" (" .. d.lo .. "-" .. d.hi .. ")"))
+  if #names > 0 then msg = msg .. " - quêtes : " .. table.concat(names, ", ") end
+  if #msg > 240 then msg = msg:sub(1, 237) .. "..." end
+  local channel = lfgChannel()
+  local text = (channel and ("/" .. channel .. " ") or "/g ") .. msg
+  if ChatFrame_OpenChat then
+    ChatFrame_OpenChat(text)
+  else
+    ns.say(msg)
+  end
+end
+
+-- L'outil de recherche de groupe du jeu, s'il existe dans ce client.
+local function openGroupFinder()
+  for _, open in ipairs({
+    function() if PVEFrame_ToggleFrame then PVEFrame_ToggleFrame() return true end end,
+    function() if ToggleLFGParentFrame then ToggleLFGParentFrame() return true end end,
+    function() if LFGParentFrame and ToggleFrame then ToggleFrame(LFGParentFrame) return true end end,
+  }) do
+    local ok, done = pcall(open)
+    if ok and done then return end
+  end
+  ns.say("pas d'outil de recherche de groupe dans ce client : clic gauche pour un message dans le canal.")
 end
 
 -- Carte du jeu (UiMapID) d'une zone, d'après son nom : pour poser un repère sur l'entrée.
@@ -544,7 +769,7 @@ end
 -- ------------------------------------------------------------------ fiche du donjon
 
 local function renderDetail()
-  usedLines, usedCards = 0, 0
+  usedLines, usedCards, usedChips = 0, 0, 0
   local d = dungeonByKey(selected)
   if not d then return end
 
@@ -577,8 +802,10 @@ local function renderDetail()
 
   y = 8
   if tab == "boss" then renderBoss(d) elseif tab == "entry" then renderEntry(d) else renderQuests(d) end
+  lfgButton.dungeon = d
   for i = usedLines + 1, #linePool do linePool[i]:Hide() end
   for i = usedCards + 1, #cardPool do cardPool[i]:Hide() end
+  for i = usedChips + 1, #chipPool do chipPool[i]:Hide() end
   detailContent:SetHeight(math.max(y + 10, 1))
   if detailScroll.SetVerticalScroll then detailScroll:SetVerticalScroll(0) end
 end
@@ -720,6 +947,20 @@ local function createWindow()
     b:SetScript("OnClick", function() ns.showTab(t.key) end)
     tabButtons[t.key] = b
   end
+  lfgButton = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
+  lfgButton:SetSize(150, 22)
+  lfgButton:SetPoint("TOPRIGHT", banner, "BOTTOMRIGHT", 0, -6)
+  lfgButton:SetText("Chercher un groupe")
+  lfgButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  lfgButton:SetScript("OnClick", function(self, button)
+    if button == "RightButton" then openGroupFinder() elseif self.dungeon then lookForGroup(self.dungeon) end
+  end)
+  lfgButton:SetScript("OnEnter", function(self)
+    tooltip(self, { "Chercher un groupe", "Clic : message tout prêt pour le canal Recherche de groupe (ou la guilde), "
+      .. "avec tes quêtes de ce donjon ; Entrée pour l'envoyer.", "Clic droit : outil de recherche de groupe du jeu." })
+  end)
+  lfgButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
   local rule = window:CreateTexture(nil, "ARTWORK")
   rule:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -30)
   rule:SetSize(detailWidth, 1)
@@ -739,6 +980,19 @@ local function createWindow()
   hint:SetText("Clique sur une quête pour un waypoint vers son donneur")
 
   window:SetScript("OnShow", function() refresh() end)
+  local pending
+  window:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+  window:SetScript("OnEvent", function()
+    if pending or not window:IsShown() or ns.settings().tab ~= "boss" then return end
+    pending = true
+    local later = C_Timer and C_Timer.After
+    if later then
+      later(0.5, function() pending = false; refresh() end)
+    else
+      pending = false
+      refresh()
+    end
+  end)
   window:Hide()
 end
 

@@ -696,7 +696,14 @@ aile.</li>
 quête, avec qui la donne et où ; une suite montre ses étapes <b>en escalier</b>, de la première à la <b>finale</b> (clique sur « Suite de 3 quêtes » pour la replier).
 En dessous, hors du compte : <b>Pour commencer</b> (petites quêtes qui t'envoient vers un donneur) et <b>Échanges
 répétables</b> (les machines de Gnomeregan…).
-<b>Boss</b> : le parcours dans l'ordre. <b>Entrée</b> : comment y aller, avec un repère à poser sur la carte.</li>
+<b>Boss</b> : le parcours dans l'ordre ; <b>clique sur un boss</b> pour voir son butin, <b>survole un objet</b>
+pour le comparer à ton équipement (Maj-clic : lien dans le chat), et filtre par type (tissu, cuir, maille, bâtons,
+baguettes…). <b>Entrée</b> : comment y aller, avec un repère à poser sur la carte.</li>
+<li>Les donjons à ailes montrent les quêtes de <b>chaque aile</b>, puis celles <b>communes à toutes les ailes</b>
+(objets ramassés partout).</li>
+<li>{ui('Chercher un groupe')} prépare un message pour le canal Recherche de groupe (ou la guilde) avec le donjon et
+tes quêtes : tu n'as plus qu'à appuyer sur Entrée. Clic droit : l'outil de recherche de groupe du jeu, s'il
+existe.</li>
 <li>✔ vert : quête déjà faite par ce perso. Les quêtes de l'autre faction sont masquées, et une quête qui existe en
 version Alliance et Horde n'apparaît qu'une fois.</li>
 <li><b>Clique sur une quête</b> : une flèche TomTom si tu as cet addon, sinon une épingle sur la carte du jeu, vers
@@ -705,6 +712,10 @@ son donneur.</li>
 </ul>
 <h3>La chasse au trésor</h3>
 <p>Quand un PNJ te propose une quête, l'addon note son nom, <b>ta position</b> à ce moment-là (tu es à côté de lui : c'est le waypoint), le niveau de la quête et le tien. Quand tu rends une quête et que le même PNJ t'en propose une nouvelle dans la foulée, il note que la seconde <b>suit</b> la première. Le client envoie ces relevés au site avec ton inventaire, et le site les fusionne pour toute la guilde : chaque quête repérée par un membre apparaît chez tous les autres, dans le jeu et sur le site.</p>
+<p>Dans un donjon, une quête qui <b>avance</b> (monstre tué, objet ramassé, quête prise sur place) est notée comme
+quête de ce donjon, même si Blizzard la range ailleurs. Et quand tu <b>lootes un boss</b>, l'addon note les objets
+verts et mieux qu'il a laissés : c'est la <b>chasse au butin</b>, qui remplit l'onglet Boss pour toute la guilde
+(le site vérifie aussi chaque nuit si Blizzard publie le butin des boss de Forever).</p>
 {tip("Rien à faire de spécial : joue normalement avec le client lancé. Le client te prévient dans sa fenêtre quand tu "
      "as repéré une quête pour la première fois, et les nouvelles trouvailles de la guilde arrivent avec les prix "
      "(<code>/wp maj</code>).")}"""),

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db import Database
-from .quests import GROUPS, QuestGroup, group_of_slug, in_wing, listed, ordered_chain, roles, title_key
+from .quests import GROUPS, QuestGroup, group_of_slug, group_quest_ids, in_wing, ordered_chain, roles, title_key
 from .webauction import money_html
 from .webui import esc
 
@@ -18,9 +18,10 @@ FACTIONS = {"alliance": "Alliance", "horde": "Horde"}
 def hunt_counts(db: Database) -> tuple[int, int]:
     """(quêtes de donjon dont le donneur est repéré, quêtes de donjon connues)."""
     rows = db.quest_rows()
+    places = db.quest_places()
     dungeon: list[dict[str, Any]] = []
     for group in GROUPS:  # les échanges répétables (même titre sous plusieurs identifiants) ne comptent pas
-        ids = [qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group)]
+        ids = group_quest_ids(rows, group, places)
         role = roles(rows, ids)
         dungeon += [rows[qid] for qid in ids if role.get(qid) != "repeat"]
     return sum(1 for q in dungeon if q.get("npc_name") or q.get("x") is not None), len(dungeon)
@@ -106,7 +107,7 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
         return None
     rows = db.quest_rows()
     links = db.quest_links()
-    ids = sorted(qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group))
+    ids = group_quest_ids(rows, group, db.quest_places())
     if not ids:
         return 0, '<p class="empty">Quêtes pas encore lues dans l\'API Blizzard (synchro de nuit).</p>'
     role = roles(rows, ids)  # sur tout le donjon (titres répétés, meilleure XP), avant de choisir l'aile

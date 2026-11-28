@@ -28,7 +28,7 @@ from aiohttp import web
 
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
-from .quests import AREAS, lua_data, parse_hunt
+from .quests import AREAS, lua_data, parse_hunt, parse_loot, parse_places
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
 from .weblegal import REPO
@@ -294,12 +294,12 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         db = self.site.db
         snapshot = db.ah_snapshot_time() or 0
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
-        etag = f'"{snapshot}-{cover}-{db.quests_version()}"'
+        etag = f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}"'
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
         prices = {"ts": snapshot, "generated": now, "items": db.addon_prices(now)}
-        text = lua_data(prices, db.quest_rows(), db.quest_links())
+        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), db.boss_loot())
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
@@ -367,4 +367,16 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             result["hunt"] = {"discovered": len(discovered), "dungeon": in_dungeons, "links": new_links}
             if discovered or new_links:
                 log.info("Chasse au trésor : %d quête(s), %d suite(s) de %s", len(discovered), new_links, owner)
+        now = int(time.time())
+        places = parse_places(payload.get("hunt"))
+        if places and db.store_places(places, now):
+            log.info("Chasse au trésor : quêtes vues avancer en donjon (%s)", owner)
+        drops = parse_loot(payload.get("hunt"))
+        new_loot = 0
+        for group, boss, item, who in drops:
+            new_loot += db.store_loot([(group, boss, item)], "hunt", who, now)
+        if drops:
+            result["loot"] = {"new": new_loot}
+            if new_loot:
+                log.info("Chasse au butin : %d objet(s) nouveau(x) de %s", new_loot, owner)
         return web.json_response(result)
