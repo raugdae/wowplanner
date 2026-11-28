@@ -68,12 +68,17 @@ local function rangeColor(d)
 end
 
 local function norm(text)
-  return (text or ""):lower():gsub("’", "'"):gsub("%s+", " ")
+  -- Titre comparable : majuscules ASCII seulement (string.lower dépend de la langue du système et peut abîmer les
+  -- accents), apostrophe typographique, espaces insécables (« Garona : … ») et espaces multiples.
+  local t = (text or ""):gsub("[A-Z]", function(c) return c:lower() end)
+  t = t:gsub("’", "'"):gsub("\194\160", " "):gsub("\226\128\175", " "):gsub("[ \t\n]+", " ")
+  return t
 end
 
--- Quêtes du donjon (Data.lua : par groupe de quêtes, commun aux ailes), sans celles de l'autre faction, et une seule
--- par titre (une quête Alliance et une Horde portent souvent le même nom) : celle vue par sa faction de préférence.
-local function dungeonQuests(d)
+-- Quêtes du donjon (Data.lua : par groupe de quêtes), sans celles de l'autre faction, et une seule par titre (une quête
+-- Alliance et une Horde portent souvent le même nom) : celle vue par sa faction de préférence. Pour une aile : ses
+-- quêtes (w dans Data.lua), puis celles communes à toutes les ailes (marquées shared) ; whole : tout le donjon.
+local function dungeonQuests(d, whole)
   local ids
   for _, g in ipairs(WowPlannerData and WowPlannerData.dungeons or {}) do
     if g.n == (d.group or d.n) then ids = g.q end
@@ -84,7 +89,16 @@ local function dungeonQuests(d)
   local byTitle, order = {}, {}
   for _, qid in ipairs(ids) do
     local q = ns.questInfo(qid)
-    if not ns.wrongFaction(q) then
+    local here = true
+    if d.parent and not whole then
+      if q.wings then
+        here = false
+        for _, w in ipairs(q.wings) do if w == d.key then here = true end end
+      else
+        q.shared = true
+      end
+    end
+    if here and not ns.wrongFaction(q) then
       local key = norm(q.title or tostring(qid))
       local best = byTitle[key]
       local function score(x)
@@ -118,11 +132,14 @@ local function dungeonQuests(d)
   for _, q in ipairs(intro) do  -- une introduction déjà dans une suite affichée y reste
     if not covered[q.id] then kept[#kept + 1] = q end
   end
-  return list, kept, repeatable
+  local sorted = {}  -- les quêtes de l'aile d'abord, puis les communes
+  for _, q in ipairs(list) do if not q.shared then sorted[#sorted + 1] = q end end
+  for _, q in ipairs(list) do if q.shared then sorted[#sorted + 1] = q end end
+  return sorted, kept, repeatable
 end
 
-local function progress(d)
-  local quests = dungeonQuests(d)
+local function progress(d, whole)
+  local quests = dungeonQuests(d, whole)
   if not quests or #quests == 0 then return nil end
   local done = 0
   for _, q in ipairs(quests) do
@@ -241,7 +258,7 @@ local function renderNav()
           table.sort(ws, function(a, b) return a.lo < b.lo or (a.lo == b.lo and a.hi < b.hi) end)
           local lo, hi = ws[1].lo, ws[1].hi
           for _, w in ipairs(ws) do hi = math.max(hi, w.hi) end
-          local done, total = progress(ws[1])  -- quêtes communes aux ailes : comptées une fois, sur le donjon
+          local done, total = progress(ws[1], true)  -- tout le donjon, chaque quête une fois
           flat[#flat + 1] = { header = item.wingsOf, lo = lo, hi = hi, done = done, total = total, first = ws[1] }
           for _, w in ipairs(ws) do flat[#flat + 1] = w end
         else
@@ -258,7 +275,7 @@ local function renderNav()
             })
         else
         local done, total = progress(d)
-        local count = (total and not d.parent) and (done .. "/" .. total) or ""
+        local count = total and (done .. "/" .. total) or ""
         local name = d.wing or d.n
         local side = otherSide(d) and (GREY .. " (" .. (d.side == "A" and "Alliance" or "Horde") .. ")|r") or ""
         local new = d.new and " |cff8ee6d8*|r" or ""
@@ -390,12 +407,18 @@ local function renderQuests(d)
     if ns.isDone(q.id) then done = done + 1 end
     if q.npc or q.x then found = found + 1 end
   end
-  local shared = d.parent and (GREY .. "  · communes aux ailes de " .. d.parent .. "|r") or ""
-  line(0, format("%sFaites :|r %d/%d   %sDonneurs repérés :|r %d/%d%s", GOLD, done, #quests, GOLD, found, #quests, shared))
+  line(0, format("%sFaites :|r %d/%d   %sDonneurs repérés :|r %d/%d", GOLD, done, #quests, GOLD, found, #quests))
   y = y + 6
 
   local settings = ns.settings()
-  for _, q in ipairs(quests) do
+  local sharedShown = false
+  for n, q in ipairs(quests) do
+    if q.shared and not sharedShown then  -- après les quêtes de l'aile : celles de tout le donjon
+      sharedShown = true
+      if n > 1 then y = y + 4 end
+      line(0, GOLD .. "Dans toutes les ailes|r  " .. GREY .. "objets à ramasser partout dans " .. d.parent .. ", ou quête pas encore classée|r", { wrap = true })
+      y = y + 2
+    end
     local steps = ns.chain(q.id)
     local isDone = ns.isDone(q.id)
     local top = y

@@ -97,6 +97,44 @@ def group_of_slug(slug: str) -> QuestGroup | None:
     return next((g for g in GROUPS if slug in g.slugs), None)
 
 
+# Aile(s) de chaque quête des donjons à ailes : Blizzard range toutes les ailes dans une seule zone. Classées à la main
+# d'après l'endroit où se trouvent les boss, objets ou donneurs de la quête. Une quête absente de cette table (objets
+# ramassés partout, quête pas encore classée, nouveauté) est montrée dans toutes les ailes, à part.
+_WINGS_SPEC: dict[str, dict[str, tuple[int, ...]]] = {
+    "scarlet-monastery-": {
+        "graveyard": (1051,),  # Vorrel Sengutz
+        "library": (1048, 1049, 1050, 1053, 1160),  # Doan, Loksey, livres ; 1048 et 1053 vont jusqu'à la cathédrale
+        "armory": (1048, 1053),  # Hérode
+        "cathedral": (1048, 1053),  # Mograine, Blanchetête
+    },
+    "dire-maul-": {
+        "north": (1193, 1318, 7703, 5518, 5519, 5525, 7429, 5528, 90627),  # Gordok, roi, Knot, Mizzle
+        "east": (7441, 7488, 7489, 7492, 7494, 8967, 8990),  # Pusillin, Lethtendris, Isalien
+        "west": (7461, 7462, 7877, 7463, 7481, 7482, 7508, 84556, 8948, 8949, 8950, 97269, 98830),  # Athenaeum, prince
+    },
+    "": {  # Pic de Rochenoire : slugs complets
+        "lower-blackrock-spire": (4701, 4724, 4742, 4743, 4764, 4765, 4766, 4768, 4769, 4788, 4862, 4866, 4867, 4903,
+                                  4981, 4982, 4983, 5001, 5002, 5081, 5089, 7761),
+        "upper-blackrock-spire": (4729, 4734, 4735, 4907, 4974, 85883, 5047, 5102, 5160, 6502, 6602, 8966, 8989, 8995),
+    },
+    "stratholme-": {  # porte principale : côté écarlate ; entrée de service : côté du baron
+        "main-gate": (5122, 5214, 5243, 5251, 5262, 5282, 5848, 8968, 8991),
+        "service-gate": (5125, 5213, 5263, 5463, 6163, 8945),
+    },
+}
+WINGS: dict[int, frozenset[str]] = {}
+for _prefix, _wings in _WINGS_SPEC.items():
+    for _wing, _ids in _wings.items():
+        for _qid in _ids:
+            WINGS[_qid] = WINGS.get(_qid, frozenset()) | {_prefix + _wing}
+
+
+def in_wing(qid: int, slug: str) -> bool | None:
+    """La quête est-elle dans cette aile ? None : quête commune à toutes les ailes (ou pas encore classée)."""
+    wings = WINGS.get(qid)
+    return None if wings is None else slug in wings
+
+
 # Quêtes de travail laissées dans les données de Blizzard (titres « INUTILISÉ », « <TXT> … », « zzOLD… »).
 _PLACEHOLDER = ("inutilis", "unused", "<", "zzold", "[deprecated", "test ")
 
@@ -112,8 +150,14 @@ def listed(q: dict[str, Any], group: QuestGroup) -> bool:
     return group.raid or q.get("kind") != "Raid"
 
 
-INTRO_SHARE = 0.10  # une quête qui rapporte moins de 10 % de la meilleure du donjon : « va parler à… »
+INTRO_SHARE = 0.20  # une quête qui rapporte moins de 20 % de l'XP médiane du donjon : « va parler à… »
 REPEAT_IDS = 3  # même titre sous 3 identifiants ou plus : échange répétable (les machines de Gnomeregan…)
+
+
+def title_key(title: Any) -> str:
+    """Titre comparable : casse, apostrophes et espaces insécables (« Garona : … ») ignorés."""
+    text = str(title or "").replace("’", "'").replace("\u00a0", " ").replace("\u202f", " ")
+    return " ".join(text.lower().split())
 
 
 def roles(quests: dict[int, dict[str, Any]], ids: Iterable[int]) -> dict[int, str]:
@@ -122,17 +166,19 @@ def roles(quests: dict[int, dict[str, Any]], ids: Iterable[int]) -> dict[int, st
     ids = list(ids)
     count: dict[str, int] = {}
     for qid in ids:
-        title = str(quests.get(qid, {}).get("title") or "").strip().lower().replace("’", "'")
+        title = title_key(quests.get(qid, {}).get("title"))
         if title:
             count[title] = count.get(title, 0) + 1
-    best = max((int(quests[qid].get("xp") or 0) for qid in ids if qid in quests), default=0)
+    # Médiane plutôt que maximum : à Hache-Tripes, deux quêtes à 20 000 XP feraient passer les livres pour des intros.
+    xps = sorted(int(quests[qid]["xp"]) for qid in ids if qid in quests and quests[qid].get("xp"))
+    median = xps[len(xps) // 2] if xps else 0
     out: dict[int, str] = {}
     for qid in ids:
         q = quests.get(qid, {})
-        title = str(q.get("title") or "").strip().lower().replace("’", "'")
+        title = title_key(q.get("title"))
         if title and count[title] >= REPEAT_IDS:
             out[qid] = "repeat"
-        elif q.get("xp") and best and int(q["xp"]) < best * INTRO_SHARE:
+        elif q.get("xp") and median and int(q["xp"]) < median * INTRO_SHARE:
             out[qid] = "intro"
         elif not q.get("xp") and q.get("kind") not in ("Donjon", "Élite", "Raid"):  # ni type ni expérience : étape
             out[qid] = "intro"
@@ -381,6 +427,8 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
                 fields.append(f"{lua}={lua_string(str(q[key]))}")
         if q.get("x") is not None and q.get("y") is not None:
             fields.append(f"x={float(q['x']):.4f},y={float(q['y']):.4f}")
+        if qid in WINGS:  # aile(s) d'un donjon à ailes (sinon : commune à toutes)
+            fields.append("w={" + ",".join(lua_string(w) for w in sorted(WINGS[qid])) + "}")
         if role.get(qid):  # « i » quête d'introduction, « r » échange répétable
             fields.append(f"r={lua_string(role[qid][0])}")
         if q.get("npc_name") or q.get("x") is not None:

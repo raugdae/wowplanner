@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db import Database
-from .quests import GROUPS, QuestGroup, group_of_slug, listed, ordered_chain, roles
+from .quests import GROUPS, QuestGroup, group_of_slug, in_wing, listed, ordered_chain, roles, title_key
 from .webauction import money_html
 from .webui import esc
 
@@ -109,7 +109,10 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
     ids = sorted(qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group))
     if not ids:
         return 0, '<p class="empty">Quêtes pas encore lues dans l\'API Blizzard (synchro de nuit).</p>'
-    role = roles(rows, ids)
+    role = roles(rows, ids)  # sur tout le donjon (titres répétés, meilleure XP), avant de choisir l'aile
+    wings = len(group.slugs) > 1
+    if wings:  # les quêtes de cette aile, puis celles communes à toutes (in_wing None)
+        ids = ([qid for qid in ids if in_wing(qid, slug)] + [qid for qid in ids if in_wing(qid, slug) is None])
     chains, seen = [], set()
     for qid in ids:
         if qid in seen or qid in role:
@@ -120,12 +123,17 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
     extra: dict[str, list[int]] = {"intro": [], "repeat": []}
     titles: set[tuple[str, str]] = set()
     for qid in ids:  # une introduction déjà dans une suite y reste ; un échange répétable n'apparaît qu'une fois
-        title = str(rows[qid].get("title") or "").strip().lower()
+        title = title_key(rows[qid].get("title"))
         if qid in role and qid not in seen and (role[qid], title) not in titles:
             titles.add((role[qid], title))
             extra[role[qid]].append(qid)
     blocks = []
+    shared_shown = False
     for chain in chains:
+        if wings and not shared_shown and all(in_wing(qid, slug) is None for qid in chain):
+            shared_shown = True
+            blocks.append(f'<h3 class="qextra">Dans toutes les ailes</h3><p class="sub">Objets à ramasser partout dans '
+                          f"{esc(group.name)}, ou quête pas encore classée par aile.</p>")
         steps = "".join(  # une suite en escalier : chaque étape décalée sous la précédente (--d, plafonné)
             _step(qid, rows.get(qid, {}), i, len(chain), rows.get(qid, {}).get("area_id") in group.areas, show_names)
             .replace('<li class="step', f'<li style="--d:{min(i - 1, 4)}" class="step', 1)
@@ -144,7 +152,7 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
                           f'<div class="qchain"><ol class="route quests">{steps}</ol></div>')
     main = [qid for qid in ids if qid not in role]
     found = sum(1 for qid in main if rows[qid].get("npc_name") or rows[qid].get("x") is not None)
-    shared = (f" Quêtes communes aux {len(group.slugs)} ailes : {esc(group.name)}." if len(group.slugs) > 1 else "")
-    return len(chains), f"""<p class="sub">{len(chains)} quête(s) ou suite(s) liée(s) à ce donjon ; donneur repéré pour {found}/{len(main)}.{shared}
+    where = "cette aile" if wings else "ce donjon"
+    return len(chains), f"""<p class="sub">{len(chains)} quête(s) ou suite(s) pour {where} ; donneur repéré pour {found}/{len(main)}.
 Le niveau « dès » est le plus bas niveau auquel un membre s'est vu proposer la quête.</p>
 {"".join(blocks)}"""

@@ -133,7 +133,7 @@ local function questInfo(qid)
     npc = site.npc or mine.npc, zone = site.zone or mine.zone, map = site.map or mine.map,
     x = site.x or mine.x, y = site.y or mine.y, fac = site.fac, src = site.src or mine.kind,
     seen = site.sf or (mine.faction == "alliance" and "A") or (mine.faction == "horde" and "H") or nil,
-    role = site.r,
+    role = site.r, wings = site.w,
   }
 end
 

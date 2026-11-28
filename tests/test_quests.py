@@ -284,6 +284,45 @@ def test_intro_and_repeatable_quests(tmp_path):
     db.close()
 
 
+def test_quests_split_by_wing(tmp_path):
+    """Donjons à ailes : chaque aile montre ses quêtes, puis celles communes à toutes (objets ramassés partout, quêtes
+    pas classées) ; le menu compte le donjon entier une fois. Titres à espace insécable dédoublonnés."""
+    from wowplanner.db import Database
+    from wowplanner.quests import GROUPS, WINGS, in_wing, lua_data
+    from wowplanner.webquests import quests_section
+
+    slugs = {s for g in GROUPS for s in g.slugs}
+    assert all(w in slugs for wings in WINGS.values() for w in wings)  # la table ne pointe que vers des ailes connues
+    assert in_wing(1051, "scarlet-monastery-graveyard") and in_wing(1051, "scarlet-monastery-library") is False
+    assert in_wing(1113, "scarlet-monastery-library") is None  # cœurs écarlates : partout
+
+    def quest(qid, title, xp=8000):
+        return {"id": qid, "title": title, "area_id": 796, "kind": "Donjon", "faction": None, "description": None,
+                "xp": xp, "money": None, "items": None}
+
+    db = Database(tmp_path / "t.db")
+    db.upsert_quests([quest(1051, "La vengeance de Vorrel"), quest(1049, "Compendium des Déchus"),
+                      quest(1113, "Des cœurs zélés"), quest(96800, "Retard de retour"),
+                      quest(96801, "Retard de retour")], 1)
+    count, html = quests_section(db, "scarlet-monastery-graveyard", False)
+    assert "Vorrel" in html and "Compendium" not in html and "Dans toutes les ailes" in html
+    assert html.index("Vorrel") < html.index("Dans toutes les ailes") < html.index("cœurs zélés")
+
+    lua = run_addon(None, QUEST_API, data=lua_data({"ts": 1, "generated": 1, "items": []}, db.quest_rows(), []))
+    lua.execute("LEVEL = 34")
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.SlashCmdList.WOWPLANNER("quetes")
+    assert any("Monastère écarlate" in t and "30-46" in t for t in texts(lua))  # le donjon, tranche de ses ailes
+    click(find(lua, "Cimetière"))
+    shown = texts(lua)
+    assert any("Vorrel" in t for t in shown) and not any("Compendium" in t for t in shown)
+    assert any("Dans toutes les ailes" in t for t in shown) and sum("Retard" in t for t in shown) == 1
+    assert any("Faites :" in t and "0/3" in t for t in shown)
+    db.close()
+
+
 def test_quest_groups_and_parsing():
     from wowplanner import dungeons
     from wowplanner.quests import AREAS, GROUPS, GROUPS_SPEC, ordered_chain, parse_blizzard_quest
