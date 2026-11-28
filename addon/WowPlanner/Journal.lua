@@ -173,11 +173,13 @@ local function renderNav()
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", navContent, "TOPLEFT", 0, -y)
     r:SetPoint("RIGHT", navContent, "RIGHT", 0, 0)
-    r:SetHeight(height)
     r.text:ClearAllPoints()
     r.text:SetPoint("LEFT", r, "LEFT", 6 + (opts.indent or 0), 0)
     r.text:SetPoint("RIGHT", r, "RIGHT", -38, 0)
     r.text:SetText(text)
+    local textHeight = r.text.GetStringHeight and r.text:GetStringHeight()
+    if type(textHeight) == "number" and textHeight > 16 then height = math.max(height, textHeight + 10) end  -- nom sur deux lignes
+    r:SetHeight(height)
     r.right:SetText(right or "")
     setColor(r.bg, 1, 0.82, 0, opts.selected and 0.22 or (opts.header and 0.07 or 0))
     r.onClick, r.tip = opts.onClick, opts.tip
@@ -186,24 +188,58 @@ local function renderNav()
     y = y + height
   end
 
-  local byCategory = {}
+  -- Les ailes d'un donjon restent ensemble, sous son nom, dans la catégorie de son aile la plus à jour pour ce
+  -- perso (une aile à son niveau suffit pour « À ton niveau ») ; le donjon prend la place de sa première aile.
+  local rank = { now = 1, later = 2, past = 3, raid = 4 }
+  local wings, groupCat = {}, {}
   for _, d in ipairs(info()) do
-    local key = category(d)
+    if d.parent then
+      wings[d.parent] = wings[d.parent] or {}
+      table.insert(wings[d.parent], d)
+      local c = category(d)
+      if not groupCat[d.parent] or rank[c] < rank[groupCat[d.parent]] then groupCat[d.parent] = c end
+    end
+  end
+  local byCategory, placed = {}, {}
+  for _, d in ipairs(info()) do
+    local key = d.parent and groupCat[d.parent] or category(d)
     byCategory[key] = byCategory[key] or {}
-    table.insert(byCategory[key], d)
+    if not d.parent then
+      table.insert(byCategory[key], d)
+    elseif not placed[d.parent] then
+      placed[d.parent] = true
+      table.insert(byCategory[key], { wingsOf = d.parent })
+    end
   end
   for _, cat in ipairs(CATEGORIES) do
     local list = byCategory[cat.key]
     if list and #list > 0 then
       add(GOLD .. cat.label .. "|r", nil, { header = true, height = 22 })
-      local parentShown = {}
-      for _, d in ipairs(list) do
-        if d.parent and not parentShown[d.parent] then
-          parentShown[d.parent] = true
-          add(WHITE .. d.parent .. "|r", nil, { indent = 2 })
+      local flat = {}
+      for _, item in ipairs(list) do
+        if item.wingsOf then
+          local ws = wings[item.wingsOf]
+          table.sort(ws, function(a, b) return a.lo < b.lo or (a.lo == b.lo and a.hi < b.hi) end)
+          local lo, hi = ws[1].lo, ws[1].hi
+          for _, w in ipairs(ws) do hi = math.max(hi, w.hi) end
+          local done, total = progress(ws[1])  -- quêtes communes aux ailes : comptées une fois, sur le donjon
+          flat[#flat + 1] = { header = item.wingsOf, lo = lo, hi = hi, done = done, total = total, first = ws[1] }
+          for _, w in ipairs(ws) do flat[#flat + 1] = w end
+        else
+          flat[#flat + 1] = item
         end
+      end
+      for _, d in ipairs(flat) do
+        if d.header then
+          local first = d.first
+          add(rangeColor(d) .. d.lo .. "-" .. d.hi .. "|r  " .. WHITE .. d.header .. "|r",
+            d.total and (d.done .. "/" .. d.total) or "", {
+              indent = 2, onClick = function() selectDungeon(first.key) end,
+              tip = { d.header, first.zone, d.total and (d.done .. " quête(s) faite(s) sur " .. d.total .. ", communes aux ailes") or nil },
+            })
+        else
         local done, total = progress(d)
-        local count = total and (done .. "/" .. total) or ""
+        local count = (total and not d.parent) and (done .. "/" .. total) or ""
         local name = d.wing or d.n
         local side = otherSide(d) and (GREY .. " (" .. (d.side == "A" and "Alliance" or "Horde") .. ")|r") or ""
         local new = d.new and " |cff8ee6d8*|r" or ""
@@ -214,6 +250,7 @@ local function renderNav()
           tip = { d.n, d.zone, total and (done .. " quête(s) faite(s) sur " .. total) or "Quêtes pas encore chargées",
             d.new and "Nouveau dans WoW Forever" or nil },
         })
+        end
       end
     end
   end

@@ -156,6 +156,12 @@ def test_hunt_merge_data_file_and_window(tmp_path):
     # Menu : catégories selon le niveau (20), ailes sous leur donjon, côté de l'autre faction signalé.
     assert any("À TON NIVEAU" in t for t in shown) and any("PLUS TARD" in t for t in shown) and any("RAIDS" in t for t in shown)
     assert any("Monastère écarlate" in t for t in shown) and any("Cimetière" in t and "30-38" in t for t in shown)
+    names = [t for t in shown if "-" in t]
+    first = next(i for i, t in enumerate(names) if "Monastère écarlate" in t)
+    assert "30-46" in names[first]  # le donjon, avec la tranche de toutes ses ailes
+    wings = [names[first + k] for k in range(1, 5)]  # ses ailes juste dessous, dans l'ordre des niveaux
+    assert [w for w in ("Cimetière", "Bibliothèque", "Armurerie", "Cathédrale") if any(w in x for x in wings)] == \
+        ["Cimetière", "Bibliothèque", "Armurerie", "Cathédrale"]
     assert any("Ruines de Lordaeron" in t and "(Horde)" in t for t in shown)
     assert g.WowPlannerDB.settings.selected == "hall-of-thanes"  # premier donjon de son niveau et de sa faction
 
