@@ -155,18 +155,26 @@ def test_loot_hunt_boss_tab_and_group_search(tmp_path):
     click(find(lua, "Boss"))
     shown = texts(lua)
     assert any("Zor" in t and "2 objet(s)" in t for t in shown)  # « Rhahk’Zor » du guide = « Rhahk'Zor » relevé and not any("Bandeau" in t for t in shown)
-    assert any(t.endswith("Tissu|r") or "Tissu" in t for t in shown)  # filtres : types présents
+    assert any("Type d'objet" in t and "tous" in t for t in shown) and not any("Tous les types" in t for t in shown)
+    click(find(lua, "Type d'objet"))  # liste déroulante : les types présents dans le butin connu
+    shown = texts(lua)
+    assert all(any(o in t for t in shown) for o in ("Tous les types", "Tissu", "Maille", "Haches"))
+    click(find(lua, "Type d'objet"))  # second clic : refermée
+    assert not any("Tous les types" in t for t in texts(lua))
     click(find(lua, "Zor|r"))  # déplier son butin
     shown = texts(lua)
     assert any("Bandeau du forgeron" in t and "Tissu" in t for t in shown)
     assert any("Hache à manche de bois" in t for t in shown)
     hit(lua, "Bandeau du forgeron")  # survol : infobulle de l'objet et comparaison
     assert g.GameTooltip.link == "item:5195" and g.COMPARED == 1
-    click(find(lua, "Maille"))  # filtre : seulement la maille
+    click(find(lua, "Type d'objet"))
+    click(find(lua, "Maille|r"))  # filtre : seulement la maille
+    assert any("Type d'objet" in t and "Maille" in t for t in texts(lua))
     shown = texts(lua)
     assert any("Zor" in t and "0/2 objet(s)" in t for t in shown) and any("Rien de ce type" in t for t in shown)
     assert any("Edwin VanCleef" in t and "1/2 objet(s)" in t for t in shown)
-    click(find(lua, "Tout"))
+    click(find(lua, "Type d'objet"))
+    click(find(lua, "Tous les types"))
     click(find(lua, "Edwin VanCleef"))
     assert any("Objet 5193" in t for t in texts(lua))  # pas encore en cache : chargé, puis la fenêtre se redessine
 
@@ -253,7 +261,10 @@ C_Item = { DoesItemExistByID = function(id) return id ~= 7777 end }  -- 7777 : i
     click(find(lua, "Boss"))
     shown = texts(lua)
     assert any("Edwin VanCleef" in t and "2 objet(s)" in t for t in shown)  # 7777 caché
-    assert any("wiki" in t and "journal du jeu actuel" in t for t in shown)  # légende
+    assert not any("journal du jeu actuel" in t for t in shown)  # l'aide est dans le bouton « i »
+    help_button = g.WowPlannerJournalHelp
+    help_button.scripts.OnEnter(help_button)
+    assert any("journal du jeu actuel" in str(line) for line in g.GameTooltip.lines.values())
     click(find(lua, "VanCleef|r"))
     shown = texts(lua)
     assert any("Barbillon cruel" in t and "wiki" not in t for t in shown)  # vu en jeu : sans mention

@@ -21,18 +21,38 @@ local ICON_QUEST = "|TInterface\\GossipFrame\\AvailableQuestIcon:14|t"
 local ICON_HUNT = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t"
 local ICON_PIN = "|TInterface\\Icons\\INV_Misc_Map_01:14:14|t"
 local ICON_STEP = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12|t"  -- étape suivante d'une suite
+local ICON_DOWN = "|TInterface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up:14|t"  -- liste déroulante
 local CATEGORIES = {  -- en majuscules ici : string.upper ne connaît pas les lettres accentuées
   { key = "now", label = "À TON NIVEAU" },
   { key = "later", label = "PLUS TARD" },
   { key = "past", label = "DÉJÀ DÉPASSÉS" },
   { key = "raid", label = "RAIDS" },
 }
+-- Aide du bouton « i » (barre de titre) : tout ce que la fenêtre ne dit pas pour rester lisible.
+local HELP = {
+  "Donjons et quêtes",
+  "|cffffd100Menu|r : les donjons selon ton niveau ; niveaux en couleur (rouge trop dur, orange presque, vert ton "
+    .. "niveau, gris dépassé), quêtes faites (2/6). Les donjons à ailes ont une entrée par aile.",
+  "|cffffd100Quêtes|r : clique sur une quête pour un waypoint vers son donneur (TomTom, sinon une épingle sur la "
+    .. "carte). [+] / [-] déplie ou replie une suite. Coche verte : déjà faite.",
+  "|cffffd100Pour commencer|r : petites quêtes qui t'envoient vers un donneur. |cffffd100Échanges répétables|r : à "
+    .. "refaire à volonté. Ni l'un ni l'autre ne compte dans « Faites ». |cffffd100Dans toutes les ailes|r : objets "
+    .. "ramassés partout, ou quête pas encore classée par aile.",
+  "|cffffd100Boss|r : dans l'ordre habituel, * = optionnel. Clique sur un boss pour son butin ; survole un objet pour "
+    .. "le comparer à ton équipement ; Maj-clic : lien dans le chat ; Ctrl-clic : cabine d'essayage. Le type d'objet "
+    .. "se choisit en haut de l'onglet.",
+  "|cffffd100Sources du butin|r : sans mention, vu en jeu par la guilde ; |cff7f9fbfwiki|r (warcraft.wiki.gg, "
+    .. "CC BY-SA) et |cff7f9fbfjournal|r (journal du jeu actuel) sont à confirmer en jeu.",
+  "|cffffd100Chasse au trésor|r : les donneurs, suites et butins que tu croises sont notés par l'addon et partagés "
+    .. "avec la guilde (« à toi de le trouver ! » : personne ne l'a encore vu).",
+  "|cffffd100Chercher un groupe|r : clic = message tout prêt pour le canal Recherche de groupe (ou la guilde), "
+    .. "Entrée pour l'envoyer ; clic droit = outil de recherche de groupe du jeu.",
+}
 local TABS = { { key = "quests", label = "Quêtes" }, { key = "boss", label = "Boss" }, { key = "entry", label = "Entrée" } }
 
 local window, navScroll, navContent, detailScroll, detailContent
 local banner, shade, title, subtitle, badges, tabButtons, footer, who, lfgButton
-local navRows, linePool, cardPool, chipPool = {}, {}, {}, {}
-local usedChips = 0
+local navRows, linePool, cardPool = {}, {}, {}
 local usedLines, usedCards = 0, 0
 local selected
 
@@ -430,7 +450,7 @@ local function renderQuests(d)
     if q.shared and not sharedShown then  -- après les quêtes de l'aile : celles de tout le donjon
       sharedShown = true
       if n > 1 then y = y + 4 end
-      line(0, GOLD .. "Dans toutes les ailes|r  " .. GREY .. "objets à ramasser partout dans " .. d.parent .. ", ou quête pas encore classée|r", { wrap = true })
+      line(0, GOLD .. "Dans toutes les ailes|r")
       y = y + 2
     end
     local steps = ns.chain(q.id)
@@ -471,10 +491,10 @@ local function renderQuests(d)
   end
 
   -- À part : les petites quêtes qui envoient vers un donneur, et les échanges qu'on peut refaire.
-  local function extras(list, heading, help)
+  local function extras(list, heading)
     if #list == 0 then return end
     y = y + 4
-    line(0, GOLD .. heading .. "|r  " .. GREY .. help .. "|r", { wrap = true })
+    line(0, GOLD .. heading .. "|r")
     for _, q in ipairs(list) do
       local isDone = ns.isDone(q.id)
       local click = function() ns.setWaypoint(q) end
@@ -482,8 +502,8 @@ local function renderQuests(d)
       if q.npc or q.x then line(26, giverText(q), { onClick = click, tip = questTip(q) }) end
     end
   end
-  extras(intro, "Pour commencer", "quêtes d'introduction qui t'envoient vers un donneur, hors du compte")
-  extras(repeatable, "Échanges répétables", "à refaire autant que tu veux, hors du compte")
+  extras(intro, "Pour commencer")
+  extras(repeatable, "Échanges répétables")
 end
 
 -- ------------------------------------------------------------------ butin des boss
@@ -598,36 +618,56 @@ local function lootType(it)
   return it.sub or it.type or "Autre"
 end
 
--- Petits boutons de filtre posés côte à côte, à la ligne quand il n'y a plus de place.
-local function chip(x, text, active, onClick)
-  usedChips = usedChips + 1
-  local c = chipPool[usedChips]
-  if not c then
-    c = CreateFrame("Button", nil, detailContent)
-    c.bg = c:CreateTexture(nil, "BACKGROUND")
-    c.bg:SetAllPoints(c)
-    c.text = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    c.text:SetPoint("CENTER", c, "CENTER", 0, 0)
-    c:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-    c:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
-    chipPool[usedChips] = c
+-- Liste déroulante (type d'objet de l'onglet Boss) : ouverte sous sa ligne, fermée au choix ou au redessin.
+local dropList, dropRows = nil, {}
+
+local function closeDrop()
+  if not dropList then return end
+  dropList:Hide()
+  for _, r in ipairs(dropRows) do r:Hide() end
+end
+
+local function openDrop(anchor, options, current, onPick)
+  if dropList and dropList:IsShown() then
+    closeDrop()
+    return
   end
-  c.text:SetText((active and GOLD or WHITE) .. text .. "|r")
-  local width = (c.text.GetStringWidth and c.text:GetStringWidth() or 0)
-  width = (type(width) == "number" and width > 0 and width or (#text * 6)) + 16
-  local room = (detailContent.GetWidth and detailContent:GetWidth()) or 500
-  if type(room) ~= "number" or room <= 0 then room = 500 end
-  if x > 0 and x + width > room then
-    x = 0
-    y = y + 22
+  if not dropList then
+    dropList = CreateFrame("Frame", nil, window, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    dropList:SetFrameStrata("DIALOG")
+    if dropList.SetBackdrop then
+      dropList:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 12, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+      })
+      dropList:SetBackdropColor(0.05, 0.06, 0.12, 0.98)
+    end
   end
-  c:ClearAllPoints()
-  c:SetPoint("TOPLEFT", detailContent, "TOPLEFT", x, -y)
-  c:SetSize(width, 18)
-  setColor(c.bg, 1, 0.82, 0, active and 0.25 or 0.07)
-  c.onClick = onClick
-  c:Show()
-  return x + width + 6
+  dropList:ClearAllPoints()
+  dropList:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 8, 0)
+  for i, opt in ipairs(options) do
+    local r = dropRows[i] or makeLine(dropList)
+    dropRows[i] = r
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", dropList, "TOPLEFT", 4, -4 - (i - 1) * 18)
+    r:SetPoint("RIGHT", dropList, "RIGHT", -4, 0)
+    r:SetHeight(18)
+    r.text:ClearAllPoints()
+    r.text:SetPoint("LEFT", r, "LEFT", 6, 0)
+    r.text:SetText((opt.value == current and GOLD or WHITE) .. opt.label .. "|r")
+    r.right:SetText("")
+    setColor(r.bg, 1, 0.82, 0, opt.value == current and 0.2 or 0)
+    r.onClick = function()
+      closeDrop()
+      onPick(opt.value)
+    end
+    r.tip, r.item = nil, nil
+    if r.EnableMouse then r:EnableMouse(true) end
+    r:Show()
+  end
+  for i = #options + 1, #dropRows do dropRows[i]:Hide() end
+  dropList:SetSize(190, #options * 18 + 8)
+  dropList:Show()
 end
 
 local function bossCard(d, key, mark, b, loot, filter, settings)
@@ -656,7 +696,7 @@ local function bossCard(d, key, mark, b, loot, filter, settings)
   if b.where and b.where ~= "" then line(26, GREY .. b.where .. "|r", { wrap = true }) end
   if open then
     if not loot or #loot.items == 0 then
-      line(26, ORANGE .. "Butin pas encore relevé : loote ce boss avec l'addon, il le note pour toute la guilde.|r", { wrap = true })
+      line(26, ORANGE .. "Butin pas encore relevé.|r")
     elseif #items == 0 then
       line(26, GREY .. "Rien de ce type sur ce boss.|r")
     end
@@ -700,28 +740,24 @@ local function renderBoss(d)
   local filter = settings.lootFilter
   if filter and not types[filter] then filter = nil end
   if #typeList > 0 then
-    local x = chip(0, "Tout", not filter, function() settings.lootFilter = nil; refresh() end)
-    for _, t in ipairs(typeList) do
-      x = chip(x, t, filter == t, function() settings.lootFilter = t; refresh() end)
-    end
-    y = y + 26
+    local options = { { label = "Tous les types", value = nil } }
+    for _, t in ipairs(typeList) do options[#options + 1] = { label = t, value = t } end
+    local drop
+    drop = line(0, GREY .. "Type d'objet :|r " .. WHITE .. (filter or "tous") .. "|r  " .. ICON_DOWN, {
+      onClick = function()
+        openDrop(drop, options, filter, function(value)
+          settings.lootFilter = value
+          refresh()
+        end)
+      end,
+    })
+    y = y + 6
   end
 
   if (not d.boss or #d.boss == 0) and #order == 0 then
     line(0, GREY .. "Boss pas encore documentés pour ce donjon.|r")
     return
   end
-  local sourced = false
-  for _, key in ipairs(order) do
-    for _, entry in ipairs(loot[key].items) do sourced = sourced or entry.src ~= "c" end
-  end
-  line(0, GREY .. "Dans l'ordre habituel. Clique sur un boss pour son butin ; survole un objet pour le comparer à ton "
-    .. "équipement (Maj-clic : lien dans le chat).|r", { wrap = true })
-  if sourced then
-    line(0, GREY .. "Sans mention : vu en jeu par la guilde. |cff7f9fbfwiki|r|cff9a9a9a, |r|cff7f9fbfjournal|r|cff9a9a9a : "
-      .. "d'après warcraft.wiki.gg ou le journal du jeu actuel, à confirmer en jeu.|r", { wrap = true })
-  end
-  y = y + 4
   local n, used = 0, {}
   for i, b in ipairs(d.boss or {}) do
     local mark
@@ -747,7 +783,7 @@ local function renderBoss(d)
     if not used[key] then others[#others + 1] = key end
   end
   if #others > 0 then
-    line(0, GOLD .. "Autres boss relevés en jeu|r" .. (d.parent and (GREY .. "  (dans " .. d.parent .. ")|r") or ""))
+    line(0, GOLD .. "Autres boss relevés en jeu|r")
     y = y + 2
     for _, key in ipairs(others) do
       bossCard(d, "x" .. key, GOLD .. "*|r", { name = loot[key].name }, loot[key], filter, settings)
@@ -843,7 +879,8 @@ end
 -- ------------------------------------------------------------------ fiche du donjon
 
 local function renderDetail()
-  usedLines, usedCards, usedChips = 0, 0, 0
+  usedLines, usedCards = 0, 0
+  closeDrop()
   local d = dungeonByKey(selected)
   if not d then return end
 
@@ -879,7 +916,6 @@ local function renderDetail()
   lfgButton.dungeon = d
   for i = usedLines + 1, #linePool do linePool[i]:Hide() end
   for i = usedCards + 1, #cardPool do cardPool[i]:Hide() end
-  for i = usedChips + 1, #chipPool do chipPool[i]:Hide() end
   detailContent:SetHeight(math.max(y + 10, 1))
   if detailScroll.SetVerticalScroll then detailScroll:SetVerticalScroll(0) end
 end
@@ -961,10 +997,19 @@ local function createWindow()
   local head = window:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
   head:SetPoint("LEFT", logo, "RIGHT", 8, 0)
   head:SetText("|cffac7fd9WoW|r |cff7fc0e3Planner|r  " .. WHITE .. "· Donjons et quêtes|r")
-  who = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  who:SetPoint("TOPRIGHT", window, "TOPRIGHT", -44, -22)
   local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
   close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -6, -6)
+  local help = CreateFrame("Button", "WowPlannerJournalHelp", window)
+  help:SetSize(20, 20)
+  help:SetPoint("RIGHT", close, "LEFT", -4, 0)
+  local helpIcon = help:CreateTexture(nil, "ARTWORK")
+  helpIcon:SetAllPoints(help)
+  helpIcon:SetTexture("Interface\\FriendsFrame\\InformationIcon")
+  help:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
+  help:SetScript("OnEnter", function(self) tooltip(self, HELP) end)
+  help:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  who = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  who:SetPoint("RIGHT", help, "LEFT", -8, 0)
 
   -- Menu des donjons, à gauche.
   local navBox = CreateFrame("Frame", nil, window)
@@ -1049,9 +1094,6 @@ local function createWindow()
 
   footer = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   footer:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 14)
-  local hint = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  hint:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -18, 14)
-  hint:SetText("Clique sur une quête pour un waypoint vers son donneur")
 
   window:SetScript("OnShow", function() refresh() end)
   local pending
