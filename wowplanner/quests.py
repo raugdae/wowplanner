@@ -29,7 +29,7 @@ GROUPS_SPEC: tuple[tuple[str, tuple[str, ...], tuple[int, ...]], ...] = (
     ("Profondeurs de Brassenoire", ("blackfathom-deeps",), (719,)),
     ("La Prison", ("the-stockade",), (717,)),
     ("Site de fouilles des Paluns", ("excavation-site-wetlands",), (16732,)),
-    ("Cité de Dalaran", ("city-of-dalaran",), (279, 16544, 16560)),
+    ("Cité de Dalaran", ("city-of-dalaran",), (16544, 16560)),  # pas 279 : la ville (dons de tissu, Kirin Tor)
     ("Gnomeregan", ("gnomeregan",), (133, 721)),
     ("Kraal de Tranchebauge", ("razorfen-kraul",), (1717,)),
     ("Monastère écarlate", ("scarlet-monastery-graveyard", "scarlet-monastery-library", "scarlet-monastery-armory",

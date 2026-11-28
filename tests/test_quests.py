@@ -286,7 +286,9 @@ def test_intro_and_repeatable_quests(tmp_path):
 
 def test_quest_groups_and_parsing():
     from wowplanner import dungeons
-    from wowplanner.quests import GROUPS, GROUPS_SPEC, ordered_chain, parse_blizzard_quest
+    from wowplanner.quests import AREAS, GROUPS, GROUPS_SPEC, ordered_chain, parse_blizzard_quest
+
+    assert 279 not in AREAS and AREAS[16544].name == "Cité de Dalaran"  # la ville (dons de tissu) n'est pas le donjon
 
     known = {d.slug for d in dungeons.DUNGEONS} | {r.slug for r in dungeons.RAIDS}
     for _, slugs, _ in GROUPS_SPEC:
