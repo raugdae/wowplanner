@@ -1,4 +1,5 @@
--- WoW Planner : quêtes de donjon (fenêtre, bouton de la minimap, waypoints) et chasse au trésor.
+-- WoW Planner : quêtes de donjon (données, waypoints, bouton de la minimap) et chasse au trésor ; la fenêtre est
+-- dans Journal.lua.
 --
 -- Liste des quêtes : Data.lua (WowPlannerData.dungeons / .quests), préparé par le site à partir de l'API Blizzard et
 -- des relevés de la guilde. Chasse au trésor : quand un PNJ propose une quête, l'addon note son donneur, la position
@@ -13,7 +14,6 @@ local COLOR = "|cff9d8cff"
 local LOGO_PATH = "Interface\\AddOns\\WowPlanner\\logo"
 local LINK_SECONDS = 120   -- suite : nouvelle quête chez le même PNJ, au plus 2 minutes après en avoir rendu une
 local POPUP_SECONDS = 5    -- suite proposée d'office juste après le rendu (fenêtre de quête qui s'ouvre seule)
-local ROW_HEIGHT = 15
 
 local hunt, settings
 local lastTurnIn, pendingTurnIn
@@ -132,6 +132,7 @@ local function questInfo(qid)
     id = qid, title = site.t or mine.title, level = site.lvl or mine.level, min = site.min or mine.plevel,
     npc = site.npc or mine.npc, zone = site.zone or mine.zone, map = site.map or mine.map,
     x = site.x or mine.x, y = site.y or mine.y, fac = site.fac, src = site.src or mine.kind,
+    seen = site.sf or (mine.faction == "alliance" and "A") or (mine.faction == "horde" and "H") or nil,
   }
 end
 
@@ -207,198 +208,16 @@ local function setWaypoint(q)
   end
 end
 
--- ------------------------------------------------------------------ fenêtre
-
-local window, scroll, content, toggle, counter, header
-local rows = {}
-
-local function row(i)
-  local r = rows[i]
-  if r then return r end
-  r = CreateFrame("Button", nil, content)
-  r:SetHeight(ROW_HEIGHT)
-  r.text = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
-  r.text:SetJustifyH("LEFT")
-  if r.text.SetWordWrap then r.text:SetWordWrap(false) end
-  r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-  r.bg = r:CreateTexture(nil, "BACKGROUND")  -- bandeau des titres de donjon
-  r.bg:SetAllPoints(r)
-  if r.bg.SetColorTexture then r.bg:SetColorTexture(1, 0.82, 0, 0.12) else r.bg:SetTexture(1, 0.82, 0, 0.12) end
-  r:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
-  r:SetScript("OnEnter", function(self)
-    if not self.tip then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    for n, line in ipairs(self.tip) do
-      if n == 1 then GameTooltip:SetText(line, 1, 0.82, 0) else GameTooltip:AddLine(line, 1, 1, 1, true) end
-    end
-    GameTooltip:Show()
-  end)
-  r:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  rows[i] = r
-  return r
-end
-
-local function difficultyColor(level)
-  if level and GetQuestDifficultyColor then
-    local c = GetQuestDifficultyColor(level)
-    if c then return format("|cff%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255) end
-  end
-  return "|cffffd100"
-end
+-- ------------------------------------------------------------------ pour la fenêtre (Journal.lua)
 
 local function refresh()
-  if not window or not window:IsShown() then return end
-  local level = UnitLevel("player") or 1
-  local data = WowPlannerData and WowPlannerData.dungeons
-  local n = 0
-  local function add(indent, text, tip, onClick, band)
-    n = n + 1
-    local r = row(n)
-    if band then r.bg:Show() else r.bg:Hide() end
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -(n - 1) * ROW_HEIGHT)
-    r:SetPoint("RIGHT", content, "RIGHT", 0, 0)
-    r.text:ClearAllPoints()
-    r.text:SetPoint("LEFT", r, "LEFT", 4 + indent, 0)
-    r.text:SetPoint("RIGHT", r, "RIGHT", -2, 0)
-    r.text:SetText(text)
-    r.tip, r.onClick = tip, onClick
-    r:Show()
-  end
-
-  if not data then
-    -- Data.lua sans quêtes : écrit par un client trop ancien, ou pas encore retéléchargé.
-    add(0, "|cffffd100Les quêtes de donjon arrivent avec le client WoW Planner 1.3 ou plus.|r", nil, nil, true)
-    add(10, "1. Installe la dernière version du client (page Addon WoW du site).")
-    add(10, "2. Laisse-le tourner : son journal dit « Prix … quêtes de donjon : … ».")
-    add(10, "3. En jeu, tape /wp maj.")
-  else
-    local mine = playerFaction()
-    local shown = 0
-    for _, d in ipairs(data) do
-      local inRange = level >= d.lo - 3 and level <= d.hi
-      local otherSide = d.side and mine and ((d.side == "A") ~= (mine == "alliance"))
-      if settings.showAll or (inRange and not otherSide) then
-        shown = shown + 1
-        local collapsed = settings.collapsed[d.n]
-        local range = d.raid and "raid" or (d.lo .. "-" .. d.hi)
-        local side = d.side and (" |cff888888(côté " .. (d.side == "A" and "Alliance" or "Horde") .. ")|r") or ""
-        local count = #d.q > 0 and (" |cff888888· " .. #d.q .. " quête" .. (#d.q > 1 and "s" or "") .. "|r") or ""
-        add(0, (collapsed and "|cffffd100+|r " or "|cffffd100-|r ") .. "|cffffd100" .. d.n .. "|r  |cffaaaaaa" .. range
-          .. "|r" .. side .. count,
-          { d.n, "Clique pour " .. (collapsed and "déplier" or "replier") .. "." },
-          function() settings.collapsed[d.n] = not collapsed or nil; refresh() end, true)
-        if not collapsed and #d.q == 0 then
-          add(10, "|cff888888Quêtes pas encore chargées par le site (synchro des données).|r")
-        elseif not collapsed then
-          local listed = {}
-          for _, qid in ipairs(d.q) do
-            local steps = chain(qid)
-            local fresh = false
-            for _, st in ipairs(steps) do if not listed[st] then fresh = true end end
-            if fresh and not wrongFaction(questInfo(qid)) then
-              for i, st in ipairs(steps) do
-                listed[st] = true
-                local q = questInfo(st)
-                local done = isDone(st)
-                local mark = done and "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t " or "|TInterface\\GossipFrame\\AvailableQuestIcon:0|t "
-                local stepText = #steps > 1 and format("|cffaaaaaa%d/%d|r ", i, #steps) or ""
-                local finale = (#steps > 1 and i == #steps) and " |cffff8040(finale)|r" or ""
-                local lvl = q.level and ("[" .. q.level .. "] ") or ""
-                local title = done and ("|cff808080" .. lvl .. (q.title or ("Quête " .. st)) .. "|r")
-                  or (difficultyColor(q.level) .. lvl .. (q.title or ("Quête " .. st)) .. "|r")
-                local minText = q.min and ("  |cffaaaaaadès niv. " .. q.min .. "|r") or ""
-                local giver
-                if q.npc or q.x then
-                  local where = q.x and format("%s %.0f, %.0f", q.zone or "", q.x * 100, q.y * 100) or (q.zone or "")
-                  giver = "|cffcccccc" .. (q.npc or (q.src == "object" and "Objet" or "Donneur")) .. "|r |cff888888· " .. where .. "|r"
-                elseif q.src == "item" then
-                  giver = "|cffccccccCommence avec un objet|r"
-                else
-                  giver = "|cffff9933Donneur pas encore repéré : à toi de le trouver !|r"
-                end
-                local tip = { q.title or ("Quête " .. st) }
-                if q.level then tip[#tip + 1] = "Niveau de la quête : " .. q.level end
-                if q.min then tip[#tip + 1] = "Proposée dès le niveau " .. q.min .. " (plus bas niveau relevé)" end
-                if q.npc then tip[#tip + 1] = "Donneur : " .. q.npc end
-                if q.x then tip[#tip + 1] = "Clique pour un waypoint vers le donneur." end
-                if done then tip[#tip + 1] = "|cff40ff40Déjà faite par ce perso.|r" end
-                local click = function() setWaypoint(q) end
-                add(10, mark .. stepText .. title .. finale .. minText, tip, click)
-                add(30, giver, tip, click)
-              end
-            end
-          end
-        end
-      end
-    end
-    if shown == 0 then
-      add(0, "Aucun donjon de ton niveau.")
-      add(0, "Clique sur « Afficher tous les donjons » en haut.")
-    end
-  end
-  for i = n + 1, #rows do rows[i]:Hide() end
-  content:SetHeight(math.max(n * ROW_HEIGHT, 1))
-
-  local found = WowPlannerData and WowPlannerData.found
-  local total = WowPlannerData and WowPlannerData.total
-  counter:SetText(found and total and total > 0 and format("Chasse au trésor : %d/%d quêtes de donjon ont leur donneur repéré", found, total) or "")
-  header:SetText(settings.showAll and "Tous les donjons" or ("Donjons de ton niveau (" .. level .. ")"))
-  toggle:SetText(settings.showAll and "Seulement mon niveau" or "Afficher tous les donjons")
+  if ns.refreshJournal then ns.refreshJournal() end
 end
 
-local function createWindow()
-  window = CreateFrame("Frame", "WowPlannerQuestsFrame", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-  window:SetSize(470, 520)
-  window:SetPoint("CENTER")
-  window:SetFrameStrata("DIALOG")
-  window:SetMovable(true)
-  window:EnableMouse(true)
-  window:RegisterForDrag("LeftButton")
-  window:SetScript("OnDragStart", window.StartMoving)
-  window:SetScript("OnDragStop", window.StopMovingOrSizing)
-  if window.SetBackdrop then
-    window:SetBackdrop({
-      bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-      tile = true, tileSize = 32, edgeSize = 32, insets = { left = 11, right = 12, top = 12, bottom = 11 },
-    })
-  end
-  if UISpecialFrames then tinsert(UISpecialFrames, "WowPlannerQuestsFrame") end  -- Échap ferme la fenêtre
-
-  local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
-  close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -6, -6)
-  local icon = window:CreateTexture(nil, "ARTWORK")
-  icon:SetSize(22, 22)
-  icon:SetPoint("TOPLEFT", window, "TOPLEFT", 18, -16)
-  icon:SetTexture(LOGO_PATH)
-  local title = window:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-  title:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-  title:SetText("Quêtes de donjon")
-
-  header = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-  header:SetPoint("TOPLEFT", window, "TOPLEFT", 20, -46)
-  toggle = CreateFrame("Button", nil, window, "UIPanelButtonTemplate")
-  toggle:SetSize(170, 22)
-  toggle:SetPoint("TOPRIGHT", window, "TOPRIGHT", -20, -42)
-  toggle:SetScript("OnClick", function() settings.showAll = not settings.showAll; refresh() end)
-  counter = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-  counter:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 20, 16)
-
-  scroll = CreateFrame("ScrollFrame", "WowPlannerQuestsScroll", window, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", window, "TOPLEFT", 16, -72)
-  scroll:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -36, 34)
-  content = CreateFrame("Frame", nil, scroll)
-  content:SetSize(410, 1)
-  scroll:SetScrollChild(content)
-  window:SetScript("OnShow", refresh)
-  window:Hide()
-end
-
-function ns.toggleQuests()
-  if not window then createWindow() end
-  if window:IsShown() then window:Hide() else window:Show(); refresh() end
-end
+ns.say, ns.questInfo, ns.chain, ns.isDone = say, questInfo, chain, isDone
+ns.wrongFaction, ns.playerFaction, ns.setWaypoint = wrongFaction, playerFaction, setWaypoint
+function ns.settings() return settings end
+function ns.hunt() return hunt end
 
 -- ------------------------------------------------------------------ bouton de la minimap
 
@@ -447,7 +266,7 @@ local function createButton()
   button:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("WoW Planner", 0.62, 0.55, 1)
-    GameTooltip:AddLine("Clic : quêtes de donjon", 1, 1, 1)
+    GameTooltip:AddLine("Clic : donjons et quêtes", 1, 1, 1)
     GameTooltip:AddLine("Glisser : déplacer le bouton", 0.7, 0.7, 0.7)
     GameTooltip:Show()
   end)
@@ -478,7 +297,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
     hunt.links = hunt.links or {}
     WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
     settings = WowPlannerDB.settings
-    settings.collapsed = settings.collapsed or {}
+    settings.expanded = settings.expanded or {}
     for _, e in ipairs({ "PLAYER_LOGIN", "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_COMPLETE", "PLAYER_LEVEL_UP",
       "QUEST_ACCEPTED" }) do
       frame:RegisterEvent(e)

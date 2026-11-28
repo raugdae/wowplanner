@@ -418,7 +418,7 @@ GUIDES: dict[str, Guide] = {
                 B("Zevrim Thornhoof", "Sa mort ouvre la porte du Conservatoire"),
                 B("Alzzin the Wildshaper", "Dernière salle, derrière la porte du Conservatoire"),
                 B("Isalien", "Invoquée dans la salle d'Alzzin (Brasero d'appel)", True)),
-        guide="dire-maul-east", tile="dire-maul---warpwood-quarter"),
+        guide="dire-maul-east", tile="dire-maul"),
     "blackmaw-hold": Guide(
         "Un tunnel de furbolgs s'ouvre en Azshara (38.7, 33.4) ; le portail est tout au fond, déjà sur la carte du "
         "Berceau-de-l'Hiver.", "Berceau-de-l'Hiver", (66.6, 84.4),
@@ -447,7 +447,7 @@ GUIDES: dict[str, Guide] = {
                 B("Guard Slip'kik", "Passerelle sous les rampes", True),
                 B("Captain Kromcrush", "Salle avant le roi", True),
                 B("King Gordok", "Salle finale, avec Cho'Rush l'Observateur")),
-        guide="dire-maul-north", tile="dire-maul---gordok-commons",
+        guide="dire-maul-north", tile="dire-maul",
         notes=("En « tribut », on évite les gardes pour un meilleur butin chez le roi.",)),
     "dire-maul-west": Guide(
         DIRE_MAUL + " Hache-Tripes Ouest : porte du mur ouest de la cour, avec la clé en croissant (Pusillin, "
@@ -459,7 +459,7 @@ GUIDES: dict[str, Guide] = {
                 B("Immol'thar", "Prison d'Immol'thar : couper d'abord les cinq pylônes"),
                 B("Lord Hel'nurath", "Invoqué dans la prison d'Immol'thar", True),
                 B("Prince Tortheldrin", "L'Athénaeum, par le tunnel depuis la prison")),
-        guide="dire-maul-west", tile="dire-maul---capital-gardens"),
+        guide="dire-maul-west", tile="dire-maul"),
     "scholomance": Guide(
         "Sur l'île de Caer Darrow, au sud-est des Maleterres de l'Ouest : Alliance depuis le camp du Noroît, Horde "
         "depuis Tirisfal. La porte s'ouvre avec la clé squelette (longue chaîne de quêtes).",
@@ -494,7 +494,7 @@ GUIDES: dict[str, Guide] = {
                 B("Cannon Master Willey", "Petite armurerie du domaine écarlate"),
                 B("Archivist Galford", "Sa bibliothèque, face à la dernière salle"),
                 B("Balnazzar", "Dernière salle (grand croisé Dathrohan)")),
-        guide="stratholme-living", tile="stratholme---main-gate"),
+        guide="stratholme-living", tile="stratholme"),
     "stratholme-service-gate": Guide(
         "Par la porte du Mur-de-l'Est, à l'est de l'entrée principale (clé de la ville, sur le magistrat Barthilas), "
         "ou en traversant le côté vivant.",
@@ -504,7 +504,7 @@ GUIDES: dict[str, Guide] = {
                 B("Maleki the Pallid", "Sommet de la troisième ziggourat"),
                 B("Ramstein the Gorger", "Place de l'Abattoir"),
                 B("Baron Rivendare", "L'Abattoir, au fond de la place")),
-        guide="stratholme-undead", tile="stratholme---service-entrance"),
+        guide="stratholme-undead", tile="stratholme"),
     "upper-blackrock-spire": Guide(
         BLACKROCK + " Même accès que le bas du Pic Rochenoire ; il faut le sceau d'ascension.",
         bosses=(B("Pyroguard Emberseer", "Salle de l'autel Rochenoire (3 joueurs l'activent)"),

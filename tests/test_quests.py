@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from test_addon import client, lua_to_python, run_addon, to_lua
+from test_addon import ADDON, ROOT, client, lua_to_python, run_addon, to_lua
 from wowplanner.quests import parse_hunt
 
 QUEST_API = r"""
@@ -27,6 +27,7 @@ C_Map = {
   GetPlayerMapPosition = function() return { GetXY = function() return 0.56412, 0.47123 end } end,
   GetMapInfo = function() return { name = "Marche de l'Ouest" } end,
   SetUserWaypoint = function(point) WAYPOINT = point end,
+  GetMapChildrenInfo = function(root) return { { name = "Marche de l'Ouest", mapID = 1436 } } end,
 }
 UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { m = m, x = x, y = y } end }
 DONE = { [65] = true }
@@ -44,6 +45,18 @@ end
 
 def rows_of(lua):
     return [(r[1], r[2]) for r in lua.globals().shownRows().values()]
+
+
+def texts(lua):
+    return [t for t, _ in rows_of(lua)]
+
+
+def find(lua, text):
+    """Première ligne affichée (menu, onglet, contenu) qui contient ce texte."""
+    for label, frame in rows_of(lua):
+        if text in label:
+            return frame
+    raise AssertionError(f"« {text} » introuvable dans : {texts(lua)}")
 
 
 def click(frame):
@@ -98,17 +111,21 @@ def test_hunt_recording_in_game():
 
 def test_hunt_merge_data_file_and_window(tmp_path):
     """Le site fusionne les relevés de la guilde (premier donneur gardé, plus bas niveau, factions) et prépare
-    Data.lua ; la fenêtre de l'addon montre la suite de quêtes, les donneurs repérés ou non, et pose le waypoint."""
+    Data.lua ; la fenêtre de l'addon : menu des donjons (ailes regroupées), fiche avec onglets Quêtes / Boss /
+    Entrée, quêtes dédoublonnées, suite dépliable, waypoints vers le donneur et l'entrée."""
     from wowplanner.db import Database
     from wowplanner.quests import Sighting, lua_data
+
+    def quest(qid, title, area=1581, kind="Donjon", faction=None):
+        return {"id": qid, "title": title, "area_id": area, "kind": kind, "faction": faction, "description": None,
+                "xp": None, "money": None, "items": None}
 
     db = Database(tmp_path / "t.db")
     now = 1_800_000_000
     db.upsert_quests([
-        {"id": 166, "title": "La Confrérie défias", "area_id": 1581, "kind": "Donjon", "faction": None,
-         "description": "x", "xp": 3000, "money": 100, "items": None},
-        {"id": 214, "title": "Les masques rouges en soie", "area_id": 1581, "kind": "Donjon", "faction": "horde",
-         "description": None, "xp": None, "money": None, "items": None},
+        quest(166, "La Confrérie défias"), quest(214, "Les masques rouges en soie", faction="horde"),
+        quest(300, "Héritage"), quest(301, "Héritage"), quest(302, "INUTILISÉ"),
+        quest(400, "Le Recycle-o-Matic", area=133, kind="Raid"), quest(401, "Sauver Techbot", area=133),
     ], now)
     first = Sighting(65, "La Confrérie défias", 234, "Gryan Stoutmantle", "npc", 1436, "Marche de l'Ouest", 0.56, 0.47,
                      14, 20, "alliance", "Elwyn", now)
@@ -121,56 +138,59 @@ def test_hunt_merge_data_file_and_window(tmp_path):
     assert (row["npc_name"], row["map_id"], row["min_level"], row["factions"]) == ("Gryan Stoutmantle", 1436, 12, ["alliance", "horde"])
     assert row["found_by"] == "Elwyn"
     version = db.quests_version()
-    db.store_hunt([Sighting(132, "Suite", player_level=15, character="Elwyn", seen_at=now)], [], now + 9)
+    db.store_hunt([Sighting(132, "Suite", player_level=15, character="Elwyn", seen_at=now),
+                   Sighting(301, "Héritage", faction="alliance", character="Elwyn", seen_at=now)], [], now + 9)
     assert db.quests_version() != version
-    assert db.quests_to_fetch({166, 214, 300}) == [65, 132, 300]  # suites relevées et nouvelles quêtes de donjon
+    assert db.quests_to_fetch({166, 214, 300, 500}) == [65, 132, 500]  # suites relevées et nouvelles quêtes
 
     text = lua_data({"ts": now, "generated": now, "items": [[2589, 1200, 1500, 30]]}, db.quest_rows(), db.quest_links())
-    assert "found = 0, total = 2" in text  # les 2 quêtes des Mortemines : donneurs pas encore repérés
+    assert "INUTILISÉ" not in text and "Recycle-o-Matic" not in text and "Sauver Techbot" in text  # bruit filtré
+    assert 'sf="A"' in text
     lua = run_addon(None, QUEST_API, data=text)
     g = lua.globals()
     assert g.WowPlannerData["items"][2589][1] == 1200  # les prix restent au même endroit
     g.fire("ADDON_LOADED", "WowPlanner")
     g.fire("PLAYER_LOGIN")
     g.SlashCmdList.WOWPLANNER("quetes")
-    shown = [t for t, _ in rows_of(lua)]
-    # Niveau 20, Alliance : les donjons de la tranche, même sans quête connue ; pas ceux en territoire Horde.
-    heads = [t for t in shown if "|cffffd100-|r" in t]
-    assert any("La Salle des Thanes" in t and "côté Alliance" in t for t in heads)
-    assert not any("Ruines de Lordaeron" in t for t in shown)
-    wc = next(i for i, t in enumerate(shown) if "Cavernes des lamentations" in t)
-    assert "pas encore chargées" in shown[wc + 1]
-    dm = next(i for i, t in enumerate(shown) if "Les Mortemines" in t)
-    assert "17-26" in shown[dm] and "2 quêtes" in shown[dm]
-    steps = shown[dm + 1:dm + 7]
-    assert "1/3" in steps[0] and "La Confrérie défias" in steps[0] and "ReadyCheck-Ready" in steps[0]  # déjà faite
-    assert "Gryan Stoutmantle" in steps[1] and "Marche de l'Ouest 56, 47" in steps[1]
-    assert "2/3" in steps[2] and "dès niv. 15" in steps[2] and "pas encore repéré" in steps[3]
-    assert "3/3" in steps[4] and "(finale)" in steps[4] and "pas encore repéré" in steps[5]
-    assert "Donjon d'Ombrecroc" in shown[dm + 7]
+    shown = texts(lua)
+    # Menu : catégories selon le niveau (20), ailes sous leur donjon, côté de l'autre faction signalé.
+    assert any("À TON NIVEAU" in t for t in shown) and any("PLUS TARD" in t for t in shown) and any("RAIDS" in t for t in shown)
+    assert any("Monastère écarlate" in t for t in shown) and any("Cimetière" in t and "30-38" in t for t in shown)
+    assert any("Ruines de Lordaeron" in t and "(Horde)" in t for t in shown)
+    assert g.WowPlannerDB.settings.selected == "hall-of-thanes"  # premier donjon de son niveau et de sa faction
+
+    click(find(lua, "Les Mortemines"))
+    assert g.WowPlannerDB.settings.selected == "the-deadmines"
+    shown = texts(lua)
+    assert any("Faites :" in t and "0/2" in t and "Donneurs repérés" in t for t in shown)
+    assert sum("Héritage" in t for t in shown) == 1  # doublon Alliance / Horde : une seule carte
     assert not any("masques rouges" in t for t in shown)  # quête Horde, joueur Alliance
-
-    click(rows_of(lua)[dm + 2][1])  # clic sur le donneur : épingle sur la carte du jeu
+    assert any("Suite de 3 quêtes" in t and "1 faite" in t for t in shown) and not any("(finale)" in t for t in shown)
+    click(find(lua, "Suite de 3 quêtes"))  # déplier la suite
+    shown = texts(lua)
+    assert any("(finale)" in t and "La Confrérie défias" in t for t in shown)
+    assert any("(dans le donjon)" in t for t in shown) and any("ReadyCheck-Ready" in t for t in shown)
+    click(find(lua, "Gryan Stoutmantle"))  # waypoint vers le donneur de la première étape
     assert (g.WAYPOINT.m, g.WAYPOINT.x) == (1436, 0.56)
-    lua.execute("TomTom = { AddWaypoint = function(self, m, x, y, opts) TT = { m, x, y, opts.title } end }")
-    click(rows_of(lua)[dm + 1][1])  # avec TomTom : sa flèche
-    assert g.TT[1] == 1436 and "Gryan Stoutmantle" in g.TT[4]
-    click(rows_of(lua)[dm + 4][1])  # donneur inconnu : un message, pas de waypoint
+    click(find(lua, "pas encore repéré"))  # donneur inconnu : un message, pas de waypoint
     assert "toi de le trouver" in printed(lua)[-1]
-    click(rows_of(lua)[dm][1])  # replier les Mortemines
-    assert "Donjon d'Ombrecroc" in rows_of(lua)[dm + 1][0]
 
-    lua.execute("LEVEL = 70")  # aucun donjon à ce niveau : tout s'affiche à la demande
-    g.SlashCmdList.WOWPLANNER("quetes")
-    g.SlashCmdList.WOWPLANNER("quetes")
-    assert "Aucun donjon de ton niveau" in rows_of(lua)[0][0]
-    lua.execute("WowPlannerDB.settings.showAll = true")
-    g.SlashCmdList.WOWPLANNER("quetes")
-    g.SlashCmdList.WOWPLANNER("quetes")
-    shown = [t for t, _ in rows_of(lua)]
-    assert "Gouffre de Ragefeu" in shown[0] and any("Ruines de Lordaeron" in t and "côté Horde" in t for t in shown)
+    click(find(lua, "Boss"))  # onglet Boss : le parcours du guide
+    shown = texts(lua)
+    assert any("1." in t and "Rhahk" in t for t in shown) and any("optionnel" in t for t in shown)
+    click(find(lua, "Entrée"))  # onglet Entrée : comment y aller, repère sur la carte
+    assert any("/way Marche de l'Ouest 42, 72" in t for t in texts(lua))
+    lua.execute("WAYPOINT = nil")
+    click(find(lua, "Poser un repère"))
+    assert (g.WAYPOINT.m, g.WAYPOINT.x, g.WAYPOINT.y) == (1436, 0.42, 0.72)
+
+    click(find(lua, "Quêtes"))
+    lua.execute("LEVEL = 30")  # en montant de niveau, les catégories suivent
+    g.fire("PLAYER_LEVEL_UP")
+    assert any("Mortemines" in t and "17-26" in t for t in texts(lua))
     g.SlashCmdList.WOWPLANNER("")
-    assert any("quêtes de donjon : 2 connues, donneur repéré pour 0" in t for t in printed(lua))
+    assert any("quêtes de donjon : 5 connues, donneur repéré pour 0" in t for t in printed(lua))
+    assert not any("erreur dans la fenêtre" in t for t in printed(lua))
     db.close()
 
 
@@ -180,11 +200,33 @@ def test_quests_window_without_data():
     g.fire("ADDON_LOADED", "WowPlanner")
     g.fire("PLAYER_LOGIN")
     g.SlashCmdList.WOWPLANNER("quetes")
-    assert "client WoW Planner 1.3 ou plus" in rows_of(lua)[0][0]
+    shown = texts(lua)
+    assert any("client WoW Planner 1.3 ou plus" in t for t in shown) and any("Les Mortemines" in t for t in shown)
+    click(find(lua, "Boss"))  # les boss et l'entrée viennent de l'addon : ils s'affichent sans les données du site
+    assert any("1." in t for t in texts(lua))
     g.SlashCmdList.WOWPLANNER("")
     assert any("pas de quêtes de donjon dans les données" in t for t in printed(lua))
     g.SlashCmdList.WOWPLANNER("bouton")
     assert "masqué" in printed(lua)[-1] and g.WowPlannerDB.settings.hideButton
+    assert not any("erreur dans la fenêtre" in t for t in printed(lua))
+
+
+def test_addon_dungeon_file_and_images():
+    """Dungeons.lua correspond aux données du site (régénérer avec tools/addon_dungeons.py) ; ses images existent,
+    et l'addon reste sous la taille que les clients acceptent en mise à jour."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("addon_dungeons", ROOT / "tools" / "addon_dungeons.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    current = (ADDON / "Dungeons.lua").read_text(encoding="utf-8")
+    assert current == tool.lua(), "Dungeons.lua pas à jour : python tools/addon_dungeons.py"
+    for entry in tool.entries():
+        image = ADDON / f"{entry['img']}.tga"
+        assert image.exists(), image
+        assert image.read_bytes()[12:16] == bytes([0, 1, 128, 0])  # TGA 256 x 128
+    total = sum(p.stat().st_size for p in ADDON.iterdir() if p.is_file())
+    assert total < client.MAX_ADDON_SIZE
 
 
 def test_quest_groups_and_parsing():

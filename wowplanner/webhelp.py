@@ -685,12 +685,18 @@ Quand le client annonce de nouveaux prix, <code>/wp maj</code> les prend (ça re
 {tip("Ouvre une fois ta <b>banque</b> et chacune de tes <b>fenêtres de métier</b> (et la fenêtre d'enchantement) : "
      "l'addon ne peut lire leur contenu que quand elles sont ouvertes.")}"""),
         Section("quetes", "Quêtes de donjon et chasse au trésor", f"""
-<p>Clique sur le bouton <b>WoW Planner</b> de la minimap (ou tape <code>/wp quetes</code>) : la fenêtre liste les
-donjons de ton niveau et leurs quêtes. {ui('Afficher tous les donjons')} montre aussi les autres.</p>
+<p>Clique sur le bouton <b>WoW Planner</b> de la minimap (ou tape <code>/wp quetes</code>) : la fenêtre
+<b>Donjons et quêtes</b> s'ouvre.</p>
 <ul class="hlist">
-<li>Chaque quête donne son niveau entre crochets, le niveau à partir duquel elle est proposée, et dessous <b>qui la
-donne et où</b>. Les suites sont numérotées (1/3, 2/3…) jusqu'à la <b>finale</b>.</li>
-<li>✔ vert : quête déjà faite par ce perso. Les quêtes de l'autre faction sont masquées.</li>
+<li><b>À gauche, le menu</b> : les donjons rangés par rapport au niveau de ton perso (<b>À ton niveau</b>, <b>Plus
+tard</b>, <b>Déjà dépassés</b>, <b>Raids</b>), avec leur tranche de niveaux en couleur et tes quêtes faites (2/6).
+Les donjons à <b>ailes</b> (Monastère écarlate, Hache-Tripes, Stratholme, Pic de Rochenoire) ont une entrée par
+aile.</li>
+<li><b>À droite, la fiche</b> : l'image du donjon, ses niveaux, et trois onglets. <b>Quêtes</b> : une carte par
+quête, avec qui la donne et où ; « Suite de 3 quêtes » se déplie pour voir les étapes jusqu'à la <b>finale</b>.
+<b>Boss</b> : le parcours dans l'ordre. <b>Entrée</b> : comment y aller, avec un repère à poser sur la carte.</li>
+<li>✔ vert : quête déjà faite par ce perso. Les quêtes de l'autre faction sont masquées, et une quête qui existe en
+version Alliance et Horde n'apparaît qu'une fois.</li>
 <li><b>Clique sur une quête</b> : une flèche TomTom si tu as cet addon, sinon une épingle sur la carte du jeu, vers
 son donneur.</li>
 <li>« <b>Donneur pas encore repéré</b> » : personne de la guilde ne l'a encore croisé. À toi de jouer !</li>

@@ -493,11 +493,15 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   valeur de la pile, prix marchand à l'unité, bénéfice ou perte à l'HdV au plus bas moins 5 % par rapport au marchand,
   ventes estimées par jour ; le prix médian, encore envoyé par le site, n'est plus affiché), lus dans `Data.lua` à la connexion ou au `/reload` (`/wp maj`).
   Il note aussi sacs, banque (à son ouverture), argent, niveau, métiers et recettes (fenêtres de métier ouvertes)
-  dans `WowPlannerDB`, que le jeu enregistre à la déconnexion ou au `/reload`. `Quests.lua` : bouton de la minimap
-  et fenêtre des quêtes de donjon (donjons du niveau du perso ou tous, suites numérotées jusqu'à la finale, quêtes
-  faites cochées, waypoint TomTom ou épingle de la carte vers le donneur) et relevés de la chasse au trésor
+  dans `WowPlannerDB`, que le jeu enregistre à la déconnexion ou au `/reload`. `Quests.lua` : bouton de la minimap,
+  waypoints (TomTom ou épingle de la carte) et relevés de la chasse au trésor
   (`WowPlannerDB.hunt` : quête proposée par un PNJ → PNJ, position du joueur, niveaux, faction ; quête rendue puis
-  nouvelle quête chez le même PNJ → suite).
+  nouvelle quête chez le même PNJ → suite). `Journal.lua` : la fenêtre « Donjons et quêtes » (menu des donjons
+  par rapport au niveau du perso, ailes séparées ; fiche avec image, onglets Quêtes / Boss / Entrée ; une carte par
+  quête, suite dépliable, doublons Alliance / Horde fusionnés). `Dungeons.lua` et les images `zone-*.tga` (vignettes
+  Blizzard du site en 256 × 128, hors licence MIT) sont générés par `tools/addon_dungeons.py --images` à partir des
+  données du site ; un test vérifie qu'ils sont à jour. Le site écarte des listes les quêtes de travail
+  (« INUTILISÉ »…) et, pour un donjon, les quêtes de type Raid de la même zone (`quests.listed`).
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu

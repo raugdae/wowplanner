@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from .db import Database
-from .quests import AREAS, QuestGroup, group_of_slug, ordered_chain
+from .quests import AREAS, QuestGroup, group_of_slug, listed, ordered_chain
 from .webauction import money_html
 from .webui import esc
 
@@ -18,7 +18,7 @@ FACTIONS = {"alliance": "Alliance", "horde": "Horde"}
 def hunt_counts(db: Database) -> tuple[int, int]:
     """(quêtes de donjon dont le donneur est repéré, quêtes de donjon connues)."""
     rows = db.quest_rows()
-    dungeon = [q for q in rows.values() if q.get("area_id") in AREAS]
+    dungeon = [q for q in rows.values() if q.get("area_id") in AREAS and listed(q, AREAS[q["area_id"]])]
     return sum(1 for q in dungeon if q.get("npc_name") or q.get("x") is not None), len(dungeon)
 
 
@@ -102,15 +102,15 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
         return None
     rows = db.quest_rows()
     links = db.quest_links()
-    ids = sorted(qid for qid, q in rows.items() if q.get("area_id") in group.areas)
+    ids = sorted(qid for qid, q in rows.items() if q.get("area_id") in group.areas and listed(q, group))
     if not ids:
         return 0, '<p class="empty">Quêtes pas encore lues dans l\'API Blizzard (synchro de nuit).</p>'
-    chains, listed = [], set()
+    chains, seen = [], set()
     for qid in ids:
-        if qid in listed:
+        if qid in seen:
             continue
         chain = ordered_chain(qid, links)
-        listed.update(chain)
+        seen.update(chain)
         chains.append(chain)
     blocks = []
     for chain in chains:

@@ -97,6 +97,21 @@ def group_of_slug(slug: str) -> QuestGroup | None:
     return next((g for g in GROUPS if slug in g.slugs), None)
 
 
+# Quêtes de travail laissées dans les données de Blizzard (titres « INUTILISÉ », « <TXT> … », « zzOLD… »).
+_PLACEHOLDER = ("inutilis", "unused", "<", "zzold", "[deprecated", "test ")
+
+
+def listed(q: dict[str, Any], group: QuestGroup) -> bool:
+    """La quête a-t-elle sa place dans la liste du donjon ? Pas les quêtes de travail jamais finies, ni, pour un
+    donjon, les quêtes de type « Raid » rangées dans la même zone (Gnomeregan a sa version raid)."""
+    title = str(q.get("title") or "").strip()
+    if not title and not q.get("npc_name"):
+        return False
+    if title.lower().startswith(_PLACEHOLDER) or "inutilisé" in title.lower():
+        return False
+    return group.raid or q.get("kind") != "Raid"
+
+
 # ============================================================ API Blizzard
 
 
@@ -278,7 +293,7 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
 
     by_area: dict[int, list[int]] = {}
     for qid, q in quests.items():
-        if q.get("area_id") in AREAS:
+        if q.get("area_id") in AREAS and listed(q, AREAS[q["area_id"]]):
             by_area.setdefault(q["area_id"], []).append(qid)
     lines.append("dungeons = {")
     shown: set[int] = set()
@@ -311,6 +326,9 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
                 fields.append(f"{lua}={int(q[key])}")
         if q.get("faction") in ("alliance", "horde"):
             fields.append(f"fac={lua_string(q['faction'][0].upper())}")
+        seen = "".join(f[0].upper() for f in ("alliance", "horde") if f in (q.get("factions") or []))
+        if seen:  # factions des joueurs à qui elle a été proposée (doublons Alliance / Horde d'un même titre)
+            fields.append(f"sf={lua_string(seen)}")
         for key, lua in (("npc_name", "npc"), ("zone", "zone"), ("source", "src")):
             if q.get(key):
                 fields.append(f"{lua}={lua_string(str(q[key]))}")

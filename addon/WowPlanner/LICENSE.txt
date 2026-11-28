@@ -16,6 +16,7 @@ En bref (le texte qui fait foi est la licence MIT plus bas)
 - Projet de fans, sans lien avec Blizzard Entertainment ni WoW Forever. World of Warcraft et Blizzard sont des
   marques de Blizzard Entertainment, Inc.
 - Logo créé par ideapub (https://ideapub.ch/). La licence MIT couvre le code, pas le logo.
+- Images des donjons (zone-*.tga) : vignettes de Blizzard Entertainment, hors licence MIT.
 - Développé avec l'aide de l'IA : Claude Code, l'assistant de programmation d'Anthropic (https://claude.com/claude-code).
 
 

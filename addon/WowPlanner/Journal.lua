@@ -1,0 +1,658 @@
+-- WoW Planner : la fenêtre « Donjons et quêtes » (bouton de la minimap ou /wp quetes).
+--
+-- À gauche, le menu des donjons rangés par rapport au niveau du perso (à ton niveau, plus tard, déjà dépassés,
+-- raids), les ailes regroupées sous leur donjon. À droite, le donjon choisi : son image, ses niveaux, et trois
+-- onglets : les quêtes (une carte par quête, sa suite dépliable, le donneur et son waypoint), les boss dans l'ordre,
+-- et l'entrée (avec un repère sur la carte).
+-- Données : Dungeons.lua (fixe, livré avec l'addon) et Data.lua (quêtes, écrit par le client WoW Planner).
+
+local _, ns = ...
+ns = ns or {}
+
+local PATH = "Interface\\AddOns\\WowPlanner\\"
+local WIDTH, HEIGHT = 840, 560
+local NAV_WIDTH = 230
+local BANNER_HEIGHT = 168
+local LINE = 16
+local GOLD, GREY, WHITE, ORANGE = "|cffffd100", "|cff9a9a9a", "|cffffffff", "|cffff9933"
+local ICON_DONE = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
+local ICON_QUEST = "|TInterface\\GossipFrame\\AvailableQuestIcon:14|t"
+local ICON_HUNT = "|TInterface\\RaidFrame\\ReadyCheck-Waiting:14|t"
+local ICON_PIN = "|TInterface\\Icons\\INV_Misc_Map_01:14:14|t"
+local CATEGORIES = {  -- en majuscules ici : string.upper ne connaît pas les lettres accentuées
+  { key = "now", label = "À TON NIVEAU" },
+  { key = "later", label = "PLUS TARD" },
+  { key = "past", label = "DÉJÀ DÉPASSÉS" },
+  { key = "raid", label = "RAIDS" },
+}
+local TABS = { { key = "quests", label = "Quêtes" }, { key = "boss", label = "Boss" }, { key = "entry", label = "Entrée" } }
+
+local window, navScroll, navContent, detailScroll, detailContent
+local banner, shade, title, subtitle, badges, tabButtons, footer, who
+local navRows, linePool, cardPool = {}, {}, {}
+local usedLines, usedCards = 0, 0
+local selected
+
+-- ------------------------------------------------------------------ données
+
+local function info() return WowPlannerDungeonInfo or {} end
+local function level() return UnitLevel("player") or 1 end
+
+local function dungeonByKey(key)
+  for _, d in ipairs(info()) do
+    if d.key == key then return d end
+  end
+end
+
+local function category(d)
+  if d.raid then return "raid" end
+  local lvl = level()
+  if lvl > d.hi then return "past" end
+  if lvl < d.lo - 3 then return "later" end
+  return "now"
+end
+
+local function otherSide(d)
+  local mine = ns.playerFaction and ns.playerFaction()
+  return d.side and mine and ((d.side == "A") ~= (mine == "alliance"))
+end
+
+-- Couleur du niveau d'un donjon pour ce perso (trop haut, un peu haut, bon niveau, dépassé).
+local function rangeColor(d)
+  local lvl = level()
+  if lvl > d.hi then return GREY end
+  if lvl < d.lo - 3 then return "|cffff4040" end
+  if lvl < d.lo then return ORANGE end
+  return "|cff40ff40"
+end
+
+local function norm(text)
+  return (text or ""):lower():gsub("’", "'"):gsub("%s+", " ")
+end
+
+-- Quêtes du donjon (Data.lua : par groupe de quêtes, commun aux ailes), sans celles de l'autre faction, et une seule
+-- par titre (une quête Alliance et une Horde portent souvent le même nom) : celle vue par sa faction de préférence.
+local function dungeonQuests(d)
+  local ids
+  for _, g in ipairs(WowPlannerData and WowPlannerData.dungeons or {}) do
+    if g.n == (d.group or d.n) then ids = g.q end
+  end
+  if not ids then return nil end
+  local mine = ns.playerFaction and ns.playerFaction()
+  local letter = mine == "alliance" and "A" or (mine == "horde" and "H") or nil
+  local byTitle, order = {}, {}
+  for _, qid in ipairs(ids) do
+    local q = ns.questInfo(qid)
+    if not ns.wrongFaction(q) then
+      local key = norm(q.title or tostring(qid))
+      local best = byTitle[key]
+      local function score(x)
+        return ((letter and x.seen and x.seen:find(letter, 1, true)) and 4 or 0) + ((x.npc or x.x) and 2 or 0)
+      end
+      if not best then
+        byTitle[key] = q
+        order[#order + 1] = key
+      elseif score(q) > score(best) then
+        byTitle[key] = q
+      end
+    end
+  end
+  local list = {}
+  for _, key in ipairs(order) do list[#list + 1] = byTitle[key] end
+  return list
+end
+
+local function progress(d)
+  local quests = dungeonQuests(d)
+  if not quests or #quests == 0 then return nil end
+  local done = 0
+  for _, q in ipairs(quests) do
+    if ns.isDone(q.id) then done = done + 1 end
+  end
+  return done, #quests
+end
+
+-- ------------------------------------------------------------------ outils d'interface
+
+local function setColor(texture, r, g, b, a)
+  if texture.SetColorTexture then texture:SetColorTexture(r, g, b, a) else texture:SetTexture(r, g, b, a) end
+end
+
+-- Dégradé vertical (du transparent au sombre), selon l'API du client.
+local function setGradient(texture, alphaTop, alphaBottom)
+  setColor(texture, 1, 1, 1, 1)
+  if CreateColor then
+    local ok = pcall(texture.SetGradient, texture, "VERTICAL", CreateColor(0, 0, 0, alphaBottom), CreateColor(0, 0, 0, alphaTop))
+    if ok then return end
+  end
+  if texture.SetGradientAlpha then
+    texture:SetGradientAlpha("VERTICAL", 0, 0, 0, alphaBottom, 0, 0, 0, alphaTop)
+  else
+    setColor(texture, 0, 0, 0, (alphaTop + alphaBottom) / 2)
+  end
+end
+
+local function tooltip(owner, tip)
+  if not tip then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  for n, text in ipairs(tip) do
+    if n == 1 then GameTooltip:SetText(text, 1, 0.82, 0) else GameTooltip:AddLine(text, 1, 1, 1, true) end
+  end
+  GameTooltip:Show()
+end
+
+-- Ligne cliquable réutilisable (menu ou contenu) : un texte, un fond pour la sélection, une infobulle.
+local function makeLine(parent, font)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetHeight(LINE)
+  b.bg = b:CreateTexture(nil, "BACKGROUND")
+  b.bg:SetAllPoints(b)
+  b.text = b:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+  b.text:SetJustifyH("LEFT")
+  b.text:SetJustifyV("TOP")
+  b.right = b:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  b.right:SetPoint("RIGHT", b, "RIGHT", -6, 0)
+  b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+  b:SetScript("OnClick", function(self) if self.onClick then self.onClick() end end)
+  b:SetScript("OnEnter", function(self) tooltip(self, self.tip) end)
+  b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  return b
+end
+
+-- ------------------------------------------------------------------ menu des donjons
+
+local selectDungeon, refresh
+
+local function renderNav()
+  local n, y = 0, 0
+  local function add(text, right, opts)
+    n = n + 1
+    local r = navRows[n] or makeLine(navContent)
+    navRows[n] = r
+    local height = opts.height or 20
+    r:ClearAllPoints()
+    r:SetPoint("TOPLEFT", navContent, "TOPLEFT", 0, -y)
+    r:SetPoint("RIGHT", navContent, "RIGHT", 0, 0)
+    r:SetHeight(height)
+    r.text:ClearAllPoints()
+    r.text:SetPoint("LEFT", r, "LEFT", 6 + (opts.indent or 0), 0)
+    r.text:SetPoint("RIGHT", r, "RIGHT", -38, 0)
+    r.text:SetText(text)
+    r.right:SetText(right or "")
+    setColor(r.bg, 1, 0.82, 0, opts.selected and 0.22 or (opts.header and 0.07 or 0))
+    r.onClick, r.tip = opts.onClick, opts.tip
+    if r.EnableMouse then r:EnableMouse(opts.onClick ~= nil) end
+    r:Show()
+    y = y + height
+  end
+
+  local byCategory = {}
+  for _, d in ipairs(info()) do
+    local key = category(d)
+    byCategory[key] = byCategory[key] or {}
+    table.insert(byCategory[key], d)
+  end
+  for _, cat in ipairs(CATEGORIES) do
+    local list = byCategory[cat.key]
+    if list and #list > 0 then
+      add(GOLD .. cat.label .. "|r", nil, { header = true, height = 22 })
+      local parentShown = {}
+      for _, d in ipairs(list) do
+        if d.parent and not parentShown[d.parent] then
+          parentShown[d.parent] = true
+          add(WHITE .. d.parent .. "|r", nil, { indent = 2 })
+        end
+        local done, total = progress(d)
+        local count = total and (done .. "/" .. total) or ""
+        local name = d.wing or d.n
+        local side = otherSide(d) and (GREY .. " (" .. (d.side == "A" and "Alliance" or "Horde") .. ")|r") or ""
+        local new = d.new and " |cff8ee6d8*|r" or ""
+        local lvl = d.raid and (GREY .. "raid|r") or (rangeColor(d) .. d.lo .. "-" .. d.hi .. "|r")
+        add(lvl .. "  " .. (otherSide(d) and GREY or WHITE) .. name .. "|r" .. new .. side, count, {
+          indent = d.parent and 16 or 2, selected = selected == d.key,
+          onClick = function() selectDungeon(d.key) end,
+          tip = { d.n, d.zone, total and (done .. " quête(s) faite(s) sur " .. total) or "Quêtes pas encore chargées",
+            d.new and "Nouveau dans WoW Forever" or nil },
+        })
+      end
+    end
+  end
+  for i = n + 1, #navRows do navRows[i]:Hide() end
+  navContent:SetHeight(math.max(y, 1))
+end
+
+-- ------------------------------------------------------------------ contenu (onglets)
+
+local y
+
+local function line(indent, text, opts)
+  opts = opts or {}
+  usedLines = usedLines + 1
+  local r = linePool[usedLines] or makeLine(detailContent)
+  linePool[usedLines] = r
+  local font = _G[opts.font or "GameFontHighlightSmall"]
+  if font and r.text.SetFontObject then r.text:SetFontObject(font) end
+  local base = detailContent.GetFrameLevel and detailContent:GetFrameLevel()
+  if base then r:SetFrameLevel(base + 2) end  -- au-dessus des cartes
+  r:ClearAllPoints()
+  r:SetPoint("TOPLEFT", detailContent, "TOPLEFT", 0, -y)
+  r:SetPoint("RIGHT", detailContent, "RIGHT", 0, 0)
+  r.text:ClearAllPoints()
+  r.text:SetPoint("TOPLEFT", r, "TOPLEFT", 10 + indent, -2)
+  r.text:SetPoint("RIGHT", r, "RIGHT", -10 - (opts.rightWidth or 0), 0)
+  if r.text.SetWordWrap then r.text:SetWordWrap(opts.wrap or false) end
+  r.text:SetText(text)
+  r.right:SetText(opts.right or "")
+  setColor(r.bg, 0, 0, 0, 0)
+  local height = LINE
+  if opts.wrap then
+    height = math.max(LINE, (r.text:GetStringHeight() or 0) + 6)
+  end
+  r:SetHeight(height)
+  r.onClick, r.tip = opts.onClick, opts.tip
+  if r.EnableMouse then r:EnableMouse(opts.onClick ~= nil or opts.tip ~= nil) end
+  r:Show()
+  y = y + height
+  return r
+end
+
+-- Fond d'une carte (une quête et sa suite), posé derrière ses lignes.
+local function card(top, bottom, done)
+  usedCards = usedCards + 1
+  local c = cardPool[usedCards]
+  if not c then
+    c = CreateFrame("Frame", nil, detailContent)
+    c.bg = c:CreateTexture(nil, "BACKGROUND")
+    c.bg:SetAllPoints(c)
+    c.edge = c:CreateTexture(nil, "BORDER")
+    c.edge:SetPoint("TOPLEFT", c, "TOPLEFT", 0, 0)
+    c.edge:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", 0, 0)
+    c.edge:SetWidth(3)
+    cardPool[usedCards] = c
+  end
+  c:ClearAllPoints()
+  local base = detailContent.GetFrameLevel and detailContent:GetFrameLevel()
+  if base then c:SetFrameLevel(base) end  -- sous les lignes
+  c:SetPoint("TOPLEFT", detailContent, "TOPLEFT", 2, -top + 2)
+  c:SetPoint("RIGHT", detailContent, "RIGHT", -2, 0)
+  c:SetHeight(bottom - top + 4)
+  setColor(c.bg, 1, 1, 1, done and 0.03 or 0.06)
+  if done then setColor(c.edge, 0.3, 0.8, 0.3, 0.9) else setColor(c.edge, 1, 0.82, 0, 0.9) end
+  c:Show()
+end
+
+local function giverText(q)
+  if q.npc or q.x then
+    local where = q.x and format("%s %.0f, %.0f", q.zone or "", q.x * 100, q.y * 100) or (q.zone or "")
+    return ICON_PIN .. " " .. WHITE .. (q.npc or (q.src == "object" and "Objet" or "Donneur")) .. "|r " .. GREY .. "· " .. where .. "|r"
+  elseif q.src == "item" then
+    return GREY .. "Commence avec un objet|r"
+  end
+  return ORANGE .. "Donneur pas encore repéré : à toi de le trouver !|r"
+end
+
+local function questTip(q)
+  local tip = { q.title or ("Quête " .. q.id) }
+  if q.level then tip[#tip + 1] = "Niveau de la quête : " .. q.level end
+  if q.min then tip[#tip + 1] = "Proposée dès le niveau " .. q.min .. " (plus bas niveau relevé par la guilde)" end
+  if q.npc then tip[#tip + 1] = "Donneur : " .. q.npc .. (q.zone and (" (" .. q.zone .. ")") or "") end
+  if q.x then tip[#tip + 1] = "|cff40ff40Clique : waypoint vers le donneur.|r" end
+  if not (q.npc or q.x) and q.src ~= "item" then
+    tip[#tip + 1] = "|cffff9933Personne n'a encore repéré son donneur. Si tu le croises, l'addon le note pour toute la guilde.|r"
+  end
+  if ns.isDone(q.id) then tip[#tip + 1] = "|cff40ff40Déjà faite par ce perso.|r" end
+  return tip
+end
+
+local function titleText(q, done)
+  local lvl = q.level and ("[" .. q.level .. "] ") or ""
+  local color = GOLD
+  if done then
+    color = GREY
+  elseif q.level and GetQuestDifficultyColor then
+    local c = GetQuestDifficultyColor(q.level)
+    if c then color = format("|cff%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255) end
+  end
+  return color .. lvl .. (q.title or ("Quête " .. q.id)) .. "|r"
+end
+
+local function renderQuests(d)
+  local quests = dungeonQuests(d)
+  if not WowPlannerData or not WowPlannerData.dungeons then
+    line(0, GOLD .. "Les quêtes arrivent avec le client WoW Planner 1.3 ou plus.|r")
+    line(0, "1. Installe la dernière version du client (page Addon WoW du site).", { wrap = true })
+    line(0, "2. Laisse-le tourner : son journal dit « Prix ... quêtes de donjon : ... ».", { wrap = true })
+    line(0, "3. En jeu, tape /wp maj.")
+    return
+  end
+  if not quests or #quests == 0 then
+    line(0, GREY .. "Pas encore de quêtes pour ce donjon : le site les charge avec la synchro des données.|r", { wrap = true })
+    return
+  end
+  local done, found = 0, 0
+  for _, q in ipairs(quests) do
+    if ns.isDone(q.id) then done = done + 1 end
+    if q.npc or q.x then found = found + 1 end
+  end
+  local shared = d.parent and (GREY .. "  · communes aux ailes de " .. d.parent .. "|r") or ""
+  line(0, format("%sFaites :|r %d/%d   %sDonneurs repérés :|r %d/%d%s", GOLD, done, #quests, GOLD, found, #quests, shared))
+  y = y + 6
+
+  local settings = ns.settings()
+  for _, q in ipairs(quests) do
+    local steps = ns.chain(q.id)
+    local isDone = ns.isDone(q.id)
+    local top = y
+    local click = function() ns.setWaypoint(q) end
+    local minText = q.min and ("dès niv. " .. q.min) or ""
+    line(4, (isDone and ICON_DONE or ((q.npc or q.x) and ICON_QUEST or ICON_HUNT)) .. " " .. titleText(q, isDone),
+      { font = "GameFontNormal", right = minText, rightWidth = 70, onClick = click, tip = questTip(q) })
+    line(26, giverText(q), { onClick = click, tip = questTip(q) })
+    if #steps > 1 then
+      local made = 0
+      for _, s in ipairs(steps) do if ns.isDone(s) then made = made + 1 end end
+      local open = settings.expanded[q.id]
+      line(26, (open and "|cffffd100[-]|r " or "|cffffd100[+]|r ") .. format("Suite de %d quêtes%s", #steps,
+        made > 0 and (" · " .. made .. " faite(s)") or ""), {
+        onClick = function() settings.expanded[q.id] = not open or nil; refresh() end,
+        tip = { "Suite de quêtes", "Clique pour " .. (open and "replier" or "voir les étapes, de la première à la finale") .. "." },
+      })
+      if open then
+        for i, s in ipairs(steps) do
+          local step = ns.questInfo(s)
+          local stepDone = ns.isDone(s)
+          local mark = stepDone and ICON_DONE or (s == q.id and ICON_QUEST or GREY .. i .. ".|r")
+          local finale = (i == #steps) and " |cffff8040(finale)|r" or ""
+          local here = s == q.id and (GREY .. "  (dans le donjon)|r") or ""
+          local stepClick = function() ns.setWaypoint(step) end
+          line(40, mark .. " " .. titleText(step, stepDone) .. finale .. here, { onClick = stepClick, tip = questTip(step) })
+          line(58, giverText(step), { onClick = stepClick, tip = questTip(step) })
+        end
+      end
+    end
+    card(top, y, isDone)
+    y = y + 8
+  end
+end
+
+local function renderBoss(d)
+  if not d.boss or #d.boss == 0 then
+    line(0, GREY .. "Boss pas encore documentés pour ce donjon.|r")
+    return
+  end
+  line(0, GREY .. "Dans l'ordre habituel ; les boss optionnels (rares, invoqués ou pas nécessaires pour finir) sont signalés.|r", { wrap = true })
+  y = y + 4
+  local n = 0
+  for _, b in ipairs(d.boss) do
+    local optional = b[3]
+    local mark
+    if optional then
+      mark = GOLD .. "*|r"
+    else
+      n = n + 1
+      mark = GOLD .. n .. ".|r"
+    end
+    local top = y
+    line(4, mark .. " " .. WHITE .. b[1] .. "|r" .. (optional and (GREY .. "  optionnel|r") or ""), { font = "GameFontNormal" })
+    if b[2] and b[2] ~= "" then line(26, GREY .. b[2] .. "|r", { wrap = true }) end
+    card(top, y, false)
+    y = y + 6
+  end
+end
+
+-- Carte du jeu (UiMapID) d'une zone, d'après son nom : pour poser un repère sur l'entrée.
+local mapIndex
+local function mapByName(name)
+  if not (name and C_Map and C_Map.GetMapChildrenInfo) then return nil end
+  if not mapIndex then
+    mapIndex = {}
+    for _, root in ipairs({ 947, 1414, 1415 }) do
+      local ok, children = pcall(C_Map.GetMapChildrenInfo, root, nil, true)
+      if ok and type(children) == "table" then
+        for _, m in ipairs(children) do
+          if m.name and m.mapID then mapIndex[norm(m.name)] = mapIndex[norm(m.name)] or m.mapID end
+        end
+      end
+    end
+  end
+  return mapIndex[norm(name)]
+end
+ns.mapByName = mapByName
+
+local function renderEntry(d)
+  if d.raid and d.opens then line(0, GOLD .. "Ouverture :|r " .. d.opens) end
+  if d.how then
+    line(0, d.how, { wrap = true })
+    y = y + 6
+  end
+  if d.x and d.map then
+    local where = format("%s %g, %g", d.map, d.x, d.y)
+    local top = y
+    line(4, ICON_PIN .. " " .. WHITE .. where .. "|r", { font = "GameFontNormal" })
+    line(26, GREY .. "/way " .. where .. "|r")
+    local point = { id = 0, title = d.n, npc = "Entrée : " .. d.n, zone = d.map, x = d.x / 100, y = d.y / 100 }
+    line(26, GOLD .. "> Poser un repère sur l'entrée|r", {
+      onClick = function()
+        point.map = mapByName(d.map)
+        if point.map then ns.setWaypoint(point) else ns.say(d.n .. " : entrée en " .. where .. ".") end
+      end,
+      tip = { "Repère sur l'entrée", "Flèche TomTom si tu l'as, sinon une épingle sur la carte du jeu." },
+    })
+    card(top, y, false)
+  elseif not d.how then
+    line(0, GREY .. "Entrée pas encore relevée pour ce donjon.|r")
+  end
+end
+
+-- ------------------------------------------------------------------ fiche du donjon
+
+local function renderDetail()
+  usedLines, usedCards = 0, 0
+  local d = dungeonByKey(selected)
+  if not d then return end
+
+  banner:SetTexture(PATH .. (d.img or "zone-default"))
+  title:SetText(d.n)
+  local players = d.players .. " joueurs"
+  local levels = d.raid and ("Raid · niveau " .. d.lo) or ("Niveaux " .. d.lo .. "-" .. d.hi)
+  subtitle:SetText(d.zone .. "  ·  " .. levels .. "  ·  " .. players)
+  local tags = {}
+  if d.new then tags[#tags + 1] = "|cff8ee6d8Nouveau dans Forever|r" end
+  if d.side then tags[#tags + 1] = (d.side == "A" and "|cff4f9bffCôté Alliance|r" or "|cffff4f4fCôté Horde|r") end
+  if d.parent then tags[#tags + 1] = GREY .. d.parent .. "|r" end
+  badges:SetText(table.concat(tags, "   "))
+
+  local settings = ns.settings()
+  local tab = settings.tab or "quests"
+  for _, t in ipairs(TABS) do
+    local b = tabButtons[t.key]
+    local label = t.label
+    if t.key == "quests" then
+      local quests = dungeonQuests(d)
+      if quests and #quests > 0 then label = label .. "  " .. GREY .. #quests .. "|r" end
+    elseif t.key == "boss" and d.boss and #d.boss > 0 then
+      label = label .. "  " .. GREY .. #d.boss .. "|r"
+    end
+    b.text:SetText((t.key == tab and GOLD or WHITE) .. label .. "|r")
+    setColor(b.bg, 1, 0.82, 0, t.key == tab and 0.18 or 0.05)
+    setColor(b.underline, 1, 0.82, 0, t.key == tab and 1 or 0)
+  end
+
+  y = 8
+  if tab == "boss" then renderBoss(d) elseif tab == "entry" then renderEntry(d) else renderQuests(d) end
+  for i = usedLines + 1, #linePool do linePool[i]:Hide() end
+  for i = usedCards + 1, #cardPool do cardPool[i]:Hide() end
+  detailContent:SetHeight(math.max(y + 10, 1))
+  if detailScroll.SetVerticalScroll then detailScroll:SetVerticalScroll(0) end
+end
+
+local function redraw()
+  renderNav()
+  renderDetail()
+  local data = WowPlannerData
+  local hunted = data and data.total and data.total > 0
+    and format("Chasse au trésor : %d/%d quêtes de donjon ont leur donneur repéré", data.found or 0, data.total) or ""
+  footer:SetText(hunted)
+  local faction = ns.playerFaction and ns.playerFaction()
+  who:SetText(format("%s · niveau %d%s", UnitName("player") or "", level(),
+    faction and (" · " .. (faction == "alliance" and "Alliance" or "Horde")) or ""))
+end
+
+local lastError
+refresh = function()
+  if not window or not window:IsShown() then return end
+  -- Une API du jeu différente de celle prévue ne doit pas laisser une fenêtre vide sans explication.
+  local ok, err = pcall(redraw)
+  if not ok and tostring(err) ~= lastError then
+    lastError = tostring(err)
+    ns.say("erreur dans la fenêtre des donjons (à signaler) : " .. lastError)
+  end
+end
+ns.refreshJournal = refresh
+
+selectDungeon = function(key)
+  selected = key
+  ns.settings().selected = key
+  refresh()
+end
+ns.selectDungeon = selectDungeon
+
+function ns.showTab(key)
+  ns.settings().tab = key
+  refresh()
+end
+
+-- Premier choix : le dernier donjon ouvert, sinon le premier à ton niveau (de ta faction), sinon le premier.
+local function defaultSelection()
+  local saved = ns.settings().selected
+  if saved and dungeonByKey(saved) then return saved end
+  for _, d in ipairs(info()) do
+    if category(d) == "now" and not otherSide(d) then return d.key end
+  end
+  return info()[1] and info()[1].key
+end
+
+-- ------------------------------------------------------------------ construction de la fenêtre
+
+local function createWindow()
+  window = CreateFrame("Frame", "WowPlannerJournal", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+  window:SetSize(WIDTH, HEIGHT)
+  window:SetPoint("CENTER")
+  window:SetFrameStrata("HIGH")
+  window:SetToplevel(true)
+  window:SetMovable(true)
+  window:SetClampedToScreen(true)
+  window:EnableMouse(true)
+  window:RegisterForDrag("LeftButton")
+  window:SetScript("OnDragStart", window.StartMoving)
+  window:SetScript("OnDragStop", window.StopMovingOrSizing)
+  if window.SetBackdrop then
+    window:SetBackdrop({
+      bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+      tile = true, tileSize = 16, edgeSize = 32, insets = { left = 8, right = 8, top = 8, bottom = 8 },
+    })
+    window:SetBackdropColor(0.05, 0.06, 0.12, 0.97)
+  end
+  if UISpecialFrames then tinsert(UISpecialFrames, "WowPlannerJournal") end  -- Échap ferme la fenêtre
+
+  -- En-tête : logo, titre, perso, fermeture.
+  local logo = window:CreateTexture(nil, "ARTWORK")
+  logo:SetSize(26, 26)
+  logo:SetPoint("TOPLEFT", window, "TOPLEFT", 18, -14)
+  logo:SetTexture(PATH .. "logo")
+  local head = window:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+  head:SetPoint("LEFT", logo, "RIGHT", 8, 0)
+  head:SetText("|cffac7fd9WoW|r |cff7fc0e3Planner|r  " .. WHITE .. "· Donjons et quêtes|r")
+  who = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  who:SetPoint("TOPRIGHT", window, "TOPRIGHT", -44, -22)
+  local close = CreateFrame("Button", nil, window, "UIPanelCloseButton")
+  close:SetPoint("TOPRIGHT", window, "TOPRIGHT", -6, -6)
+
+  -- Menu des donjons, à gauche.
+  local navBox = CreateFrame("Frame", nil, window)
+  navBox:SetPoint("TOPLEFT", window, "TOPLEFT", 14, -48)
+  navBox:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 14, 34)
+  navBox:SetWidth(NAV_WIDTH)
+  local navBg = navBox:CreateTexture(nil, "BACKGROUND")
+  navBg:SetAllPoints(navBox)
+  setColor(navBg, 0, 0, 0, 0.35)
+  navScroll = CreateFrame("ScrollFrame", "WowPlannerJournalNav", navBox, "UIPanelScrollFrameTemplate")
+  navScroll:SetPoint("TOPLEFT", navBox, "TOPLEFT", 4, -4)
+  navScroll:SetPoint("BOTTOMRIGHT", navBox, "BOTTOMRIGHT", -24, 4)
+  navContent = CreateFrame("Frame", nil, navScroll)
+  navContent:SetSize(NAV_WIDTH - 30, 1)
+  navScroll:SetScrollChild(navContent)
+
+  -- Fiche du donjon, à droite : image, titre, onglets, contenu.
+  local left = 14 + NAV_WIDTH + 12
+  local detailWidth = WIDTH - left - 14
+  banner = window:CreateTexture(nil, "ARTWORK")
+  banner:SetPoint("TOPLEFT", window, "TOPLEFT", left, -48)
+  banner:SetSize(detailWidth, BANNER_HEIGHT)
+  -- Image 2:1 affichée en bandeau : on n'en garde que la bande du milieu.
+  local keep = (detailWidth / BANNER_HEIGHT) > 2 and (2 * BANNER_HEIGHT / detailWidth) or 1
+  banner:SetTexCoord(0, 1, (1 - keep) / 2, 1 - (1 - keep) / 2)
+  shade = window:CreateTexture(nil, "OVERLAY")
+  shade:SetPoint("BOTTOMLEFT", banner, "BOTTOMLEFT", 0, 0)
+  shade:SetPoint("BOTTOMRIGHT", banner, "BOTTOMRIGHT", 0, 0)
+  shade:SetHeight(BANNER_HEIGHT * 0.7)
+  setGradient(shade, 0, 0.9)
+  title = window:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+  title:SetPoint("BOTTOMLEFT", banner, "BOTTOMLEFT", 14, 34)
+  title:SetJustifyH("LEFT")
+  subtitle = window:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+  subtitle:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -4)
+  badges = window:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  badges:SetPoint("TOPRIGHT", banner, "TOPRIGHT", -10, -8)
+
+  tabButtons = {}
+  local tabWidth = 110
+  for i, t in ipairs(TABS) do
+    local b = CreateFrame("Button", nil, window)
+    b:SetSize(tabWidth, 24)
+    b:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", (i - 1) * (tabWidth + 4), -6)
+    b.bg = b:CreateTexture(nil, "BACKGROUND")
+    b.bg:SetAllPoints(b)
+    b.underline = b:CreateTexture(nil, "ARTWORK")
+    b.underline:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
+    b.underline:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+    b.underline:SetHeight(2)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.text:SetPoint("CENTER", b, "CENTER", 0, 0)
+    b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    b:SetScript("OnClick", function() ns.showTab(t.key) end)
+    tabButtons[t.key] = b
+  end
+  local rule = window:CreateTexture(nil, "ARTWORK")
+  rule:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -30)
+  rule:SetSize(detailWidth, 1)
+  setColor(rule, 1, 0.82, 0, 0.35)
+
+  detailScroll = CreateFrame("ScrollFrame", "WowPlannerJournalDetail", window, "UIPanelScrollFrameTemplate")
+  detailScroll:SetPoint("TOPLEFT", banner, "BOTTOMLEFT", 0, -34)
+  detailScroll:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -36, 34)
+  detailContent = CreateFrame("Frame", nil, detailScroll)
+  detailContent:SetSize(detailWidth - 24, 1)
+  detailScroll:SetScrollChild(detailContent)
+
+  footer = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  footer:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 14)
+  local hint = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  hint:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", -18, 14)
+  hint:SetText("Clique sur une quête pour un waypoint vers son donneur")
+
+  window:SetScript("OnShow", function() refresh() end)
+  window:Hide()
+end
+
+function ns.toggleQuests()
+  if not window then createWindow() end
+  if window:IsShown() then
+    window:Hide()
+  else
+    selected = selected or defaultSelection()
+    ns.settings().selected = selected
+    window:Show()
+    refresh()
+  end
+end
