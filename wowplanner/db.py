@@ -199,6 +199,14 @@ CREATE TABLE IF NOT EXISTS addon_tokens (
     last_used_at INTEGER,
     checked_at   INTEGER  -- dernière vérification que le joueur est toujours membre du serveur
 );
+-- Assistant IA (serveur MCP du site) : jeton personnel, en lecture seule, distinct de celui de l'addon.
+CREATE TABLE IF NOT EXISTS assistant_tokens (
+    user_id      INTEGER PRIMARY KEY,
+    token_hash   TEXT    NOT NULL UNIQUE,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    checked_at   INTEGER  -- dernière vérification que le joueur est toujours membre du serveur
+);
 -- Addon WoW : sacs et banque vus en jeu (la banque n'est relevée qu'à son ouverture).
 CREATE TABLE IF NOT EXISTS game_inventory (
     character_id INTEGER PRIMARY KEY REFERENCES characters (id) ON DELETE CASCADE,
@@ -1338,6 +1346,59 @@ class Database:
                 "WHERE user_id = ?",
                 (now, int(checked), now, user_id),
             )
+
+    # ------------------------------------------------------------ assistant IA (MCP)
+
+    def set_assistant_token(self, user_id: int, token_hash: str, now: int) -> None:
+        """Nouveau jeton de l'assistant IA du joueur (l'ancien ne marche plus)."""
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO assistant_tokens (user_id, token_hash, created_at, checked_at) VALUES (?, ?, ?, ?)",
+                (user_id, token_hash, now, now),
+            )
+
+    def delete_assistant_token(self, user_id: int) -> bool:
+        with self.conn:
+            return self.conn.execute("DELETE FROM assistant_tokens WHERE user_id = ?", (user_id,)).rowcount > 0
+
+    def assistant_token(self, user_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM assistant_tokens WHERE user_id = ?", (user_id,)).fetchone()
+
+    def assistant_token_owner(self, token_hash: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM assistant_tokens WHERE token_hash = ?", (token_hash,)).fetchone()
+
+    def touch_assistant_token(self, user_id: int, now: int, checked: bool = False) -> None:
+        with self.conn:
+            self.conn.execute(
+                "UPDATE assistant_tokens SET last_used_at = ?, checked_at = CASE WHEN ? THEN ? ELSE checked_at END "
+                "WHERE user_id = ?",
+                (now, int(checked), now, user_id),
+            )
+
+    def search_items(self, query: str, limit: int = 10) -> list[sqlite3.Row]:
+        """Objets du catalogue dont le nom contient la recherche (déjà normalisée), en vente d'abord, avec leur
+        dernier prix à l'HdV s'ils sont en vente."""
+        return self.conn.execute(
+            """SELECT i.id, i.name, i.quality, i.class_name, i.subclass_name, i.required_level, i.sell_price,
+                      l.min_price, l.median_price, l.quantity, l.listings, l.ts
+               FROM ah_items i LEFT JOIN ah_latest l ON l.item_id = i.id
+               WHERE i.search LIKE ?
+               ORDER BY l.item_id IS NULL, length(i.name), i.name LIMIT ?""",
+            (f"%{query}%", limit),
+        ).fetchall()
+
+    def ah_sold_since(self, item_ids: list[int], since: int) -> dict[int, int]:
+        """Ventes estimées par objet depuis `since`."""
+        out: dict[int, int] = {}
+        for start in range(0, len(item_ids), 500):
+            chunk = item_ids[start:start + 500]
+            for item, sold in self.conn.execute(
+                f"""SELECT item_id, SUM(sold) FROM ah_sales WHERE ts >= ? AND item_id IN ({','.join('?' * len(chunk))})
+                    GROUP BY item_id""",
+                [since, *chunk],
+            ):
+                out[item] = sold or 0
+        return out
 
     def addon_prices(self, now: int) -> list[tuple[int, int, int, int]]:
         """[(objet, prix le plus bas, prix médian, ventes estimées sur 24 h)] du dernier relevé de l'HdV."""

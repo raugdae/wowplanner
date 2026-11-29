@@ -1,0 +1,169 @@
+"""Conseiller IA : serveur MCP du site (protocole, jeton, limites) et ses outils (données réelles, dates des relevés,
+seulement les persos du membre)."""
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+
+import pytest
+
+UID, OTHER, TOKEN = 77, 88, "wpia_test"
+
+
+def seeded(tmp_path):
+    """Base avec un HdV (deux relevés, des ventes), un perso avec inventaire, métiers et une recette, et le perso
+    d'un autre membre."""
+    from wowplanner.auctions import ItemRecord, PricePoint
+    from wowplanner.db import Database
+    from wowplanner.webassistant import hash_token
+
+    db = Database(tmp_path / "t.db")
+    now = int(time.time()) // 3600 * 3600
+    db.upsert_ah_items([
+        ItemRecord(2589, "Étoffe de lin", "COMMON", 7, "Artisanat", 5, "Tissu", 5, 0, 13, True),
+        ItemRecord(4306, "Étoffe de soie", "COMMON", 7, "Artisanat", 5, "Tissu", 25, 0, 150, True),
+        ItemRecord(785, "Mage royal", "COMMON", 7, "Artisanat", 9, "Herbe", 15, 0, 25, True),
+        ItemRecord(2996, "Rouleau d'étoffe de lin", "COMMON", 7, "Artisanat", 5, "Tissu", 5, 0, 40, True),
+    ])
+    db.store_ah_snapshot(now - 86400 - 60, {2589: PricePoint(40, 45, 100, 3), 4306: PricePoint(1500, 1600, 50, 4)})
+    db.store_ah_snapshot(now, {2589: PricePoint(30, 35, 200, 5), 4306: PricePoint(1200, 1300, 80, 6),
+                               785: PricePoint(400, 450, 30, 2), 2996: PricePoint(300, 320, 40, 3)})
+    db.store_ah_sales(now - 3600, {2589: 12, 4306: 7})
+    for uid, name in ((UID, "Elwyn Tétine"), (OTHER, "Grom")):
+        db.conn.execute("INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (?, ?, 'mage', "
+                        "'humain', 0)", (uid, name))
+        db.conn.execute("INSERT INTO guild_members (guild_id, user_id) VALUES (1, ?)", (uid,))
+    elwyn = db.get_characters(UID)[0]
+    grom = db.get_characters(OTHER)[0]
+    db.replace_professions(elwyn.id, {"herboristerie": 75, "couture": 120})
+    db.conn.execute("INSERT INTO recipes (id, profession, name_en, name, reagents, crafted_item_id, crafted_qty) "
+                    "VALUES (2963, 'couture', 'Bolt of Linen Cloth', 'Rouleau d''étoffe de lin', ?, 2996, 1)",
+                    (json.dumps([[2, "Étoffe de lin", 2589]]),))
+    db.conn.execute("INSERT INTO character_recipes (character_id, recipe_id) VALUES (?, 2963)", (elwyn.id,))
+    db.conn.commit()
+    db.store_game_character(elwyn.id, level=20, money=123456, updated_at=now - 600, bags={2589: 40, 4306: 5},
+                            bank=None, bank_at=None, professions=None, recipe_ids=None)
+    db.store_game_character(grom.id, level=30, money=1, updated_at=now, bags={4306: 99}, bank=None, bank_at=None,
+                            professions=None, recipe_ids=None)
+    db.set_assistant_token(UID, hash_token(TOKEN), now)
+    return db, now
+
+
+def test_assistant_tools(tmp_path):
+    """Les outils lisent les vraies données, avec la date du relevé ; un membre ne voit que ses persos."""
+    from zoneinfo import ZoneInfo
+
+    from wowplanner import assistant
+
+    db, now = seeded(tmp_path)
+    ctx = assistant.Context(db, UID, 1, 2034, ZoneInfo("Europe/Paris"), now=now + 300)
+
+    def run(name, **args):
+        return assistant.plain(assistant.call(ctx, name, args))
+
+    status = run("etat_du_site")
+    assert status["hdv"]["numero"] == 2034 and status["hdv"]["releve"]["il_y_a"] == "5 min"
+    assert status["tes_donnees_de_jeu"][0]["perso"] == "Elwyn Tétine"
+
+    found = run("chercher_objet", nom="etoffe")  # sans accent, un bout suffit
+    names = [o["nom"] for o in found["objets"]]
+    assert names[:2] == ["Étoffe de lin", "Étoffe de soie"] and found["objets"][0]["ventes_24h"] == 12
+
+    price = run("prix_objet", objet_id=4306)
+    assert price["prix_le_plus_bas"] == "12 pa" and price["il_y_a_24h"] == "15 pa"
+    assert price["tendance_24h_pct"] == -20 and price["ventes_estimees"]["24h"] == 7
+    assert price["net_apres_commission"] == "11 pa 40 pc" and price["meilleure_vente"] == "hdv"
+
+    persos = run("mes_persos")["persos"]
+    assert [p["nom"] for p in persos] == ["Elwyn Tétine"]  # pas Grom
+    assert persos[0]["argent"] == "12 po 34 pa 56 pc" and persos[0]["metiers"]["Couture"] == 120
+
+    bag = run("inventaire", perso="elwyn")  # premier mot du nom, sans majuscule
+    assert bag["objets"][0]["nom"] == "Étoffe de soie" and bag["objets"][0]["valeur_totale"] == "57 pa"
+    assert bag["valeur_totale_des_objets"] == "68 pa 20 pc"  # 5 × 1140 + 40 × 28 (net de commission)
+    with pytest.raises(assistant.ToolError, match="introuvable"):
+        run("inventaire", perso="Grom")  # le perso d'un autre membre
+
+    jobs = run("metiers_rentables", perso="Elwyn")
+    by_job = {m["metier"]: m for m in jobs["metiers"]}
+    craft = by_job["Couture"]["fabrication"][0]
+    assert craft["recette"] == "Rouleau d'étoffe de lin" and craft["benefice"] == "2 pa 25 pc"  # 285 - 2 × 30
+    assert by_job["Herboristerie"]["recolte"][0]["nom"] == "Mage royal"
+    with pytest.raises(assistant.ToolError, match="inconnu"):
+        run("metiers_rentables", perso="Elwyn", metier="Astrologie")
+
+    loot = run("butin_donjon", donjon="mortemines")
+    assert loot["donjon"] == "Les Mortemines" and any(b["boss"] == "Edwin VanCleef" for b in loot["boss"])
+    with pytest.raises(assistant.ToolError, match="Donjon inconnu"):
+        run("butin_donjon", donjon="Atlantide")
+    db.close()
+
+
+def test_mcp_endpoint(tmp_path, monkeypatch):
+    """Protocole MCP sur POST /mcp : jeton obligatoire, initialize (consignes), liste et appel d'outils, erreurs,
+    notifications, pas de flux GET, limite d'appels ; page Conseiller IA."""
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner import webassistant
+    from wowplanner.web import WebSite
+
+    db, now = seeded(tmp_path)
+    site = WebSite(db, lambda: 1)
+    monkeypatch.setattr(webassistant, "CALLS_PER_HOUR", 3)
+    got = {}
+
+    def rpc(method, msg_id=1, **params):
+        return {"jsonrpc": "2.0", "id": msg_id, "method": method, "params": params}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        url = f"http://127.0.0.1:{port}/mcp"
+        auth = {"Authorization": f"Bearer {TOKEN}"}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(url, json=rpc("initialize")) as r:
+                got["anon"] = (r.status, await r.json())
+            async with s.post(url, headers={"Authorization": "Bearer wpia_faux"}, json=rpc("ping")) as r:
+                got["bad"] = r.status
+            async with s.post(url, headers=auth, json=rpc("initialize", protocolVersion="2025-06-18",
+                                                          capabilities={}, clientInfo={"name": "test"})) as r:
+                got["init"] = await r.json()
+            async with s.post(url, headers=auth, json={"jsonrpc": "2.0", "method": "notifications/initialized"}) as r:
+                got["notif"] = r.status
+            async with s.post(url, headers=auth, json=rpc("tools/list", 2)) as r:
+                got["list"] = await r.json()
+            for i, (name, args) in enumerate([("prix_objet", {"objet_id": 2589}), ("inventaire", {"perso": "Grom"}),
+                                               ("etat_du_site", {}), ("mes_persos", {})]):
+                async with s.post(url, headers=auth, json=rpc("tools/call", 10 + i, name=name, arguments=args)) as r:
+                    got[f"call{i}"] = await r.json()
+            async with s.post(url, headers=auth, json=rpc("resources/list", 20)) as r:
+                got["unknown"] = await r.json()
+            async with s.post(url, headers=auth, data="{pas du json") as r:
+                got["parse"] = r.status
+            async with s.get(url, headers=auth) as r:
+                got["get"] = r.status
+            async with s.get(f"http://127.0.0.1:{port}/assistant") as r:
+                got["page"] = await r.text()
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert got["anon"][0] == 401 and "Conseiller IA" in got["anon"][1]["error"]["message"] and got["bad"] == 401
+    init = got["init"]["result"]
+    assert init["protocolVersion"] == "2025-06-18" and init["serverInfo"]["name"] == "wowplanner"
+    assert "Ne cite que des prix" in init["instructions"] and init["capabilities"]["tools"]
+    assert got["notif"] == 202
+    tools = {t["name"]: t for t in got["list"]["result"]["tools"]}
+    assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "mes_persos", "inventaire",
+                          "metiers_rentables", "butin_donjon"}
+    assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
+    price = got["call0"]["result"]
+    assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"
+    assert json.loads(price["content"][0]["text"])["prix_le_plus_bas"] == "30 pc"
+    assert got["call1"]["result"]["isError"] and "introuvable" in got["call1"]["result"]["content"][0]["text"]
+    assert not got["call2"]["result"]["isError"]
+    limited = got["call3"]["result"]  # 4e appel avec une limite de 3 par heure
+    assert limited["isError"] and "Trop de demandes" in limited["content"][0]["text"]
+    assert got["unknown"]["error"]["code"] == -32601 and got["parse"] == 400 and got["get"] == 405
+    assert "Conseiller IA" in got["page"]
+    assert db.assistant_token(UID)["last_used_at"] is not None
+    db.close()

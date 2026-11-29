@@ -224,7 +224,7 @@ appuie sur {k("Échap")}).</p>
     ("chars", "Tes persos : clique sur un nom pour ouvrir sa fiche. Ton perso préféré ⭐ est en premier."),
     ("gerer", "<b>Gérer mes persos</b> : ajouter, supprimer, choisir le rôle et le préféré."),
     ("rentab", "<b>Rentabilité de mes métiers</b> : ce que tes métiers rapportent."),
-    ("calc", "<b>Calculatrice HdV</b> : vendre tel quel ou fabriquer ?"),
+    ("calc", "<b>Calculatrice HdV</b> : vendre tel quel ou fabriquer ?  Juste dessous : <b>Addon WoW</b> et <b>Conseiller IA</b>."),
     ("theme", "<b>Thème</b> : les couleurs du site (Alliance, Hurlevent, Forgefer, Darnassus, Gnomeregan)."),
     ("admin", "<b>Administration</b> : pour les modérateurs du Discord et les membres à qui ils ont confié des droits."),
     ("logout", "<b>Déconnexion</b> : pour quitter le site sur cet appareil (utile sur un ordinateur partagé)."),
@@ -754,6 +754,57 @@ l'armurerie (page Métiers, atelier, rentabilité).</li>
         ])),
     ])
 
+    ia = Chapter("ia", "✨", "Conseiller IA", "Brancher ton assistant IA sur le site pour des conseils farm, craft et HdV.", [
+        Section("principe", "Le conseiller IA en deux mots", f"""
+<p>Tu peux brancher <b>ton propre assistant IA</b> (Claude, ou un autre compatible MCP) sur WoW Planner. Tu lui
+poses tes questions comme à un ami (« qu'est-ce que je farme ce soir ? », « je vends quoi dans mes sacs ? ») et il va
+chercher les <b>vraies données du site</b> pour te répondre : prix et tendances de l'hôtel des ventes, ventes estimées,
+rentabilité de tes métiers, inventaire de tes persos, butin des boss.</p>
+<ul class="hlist">
+<li>Les questions passent par <b>ton abonnement</b> à ton IA (même la formule gratuite de Claude suffit) : rien à
+payer en plus, pour toi comme pour la guilde.</li>
+<li>Ton IA ne peut que <b>lire</b> : elle ne peut rien modifier sur le site, ni voir les persos des autres membres.</li>
+<li>Chaque réponse du site porte la <b>date du relevé</b> : ton IA te dit de quand datent les prix.</li>
+</ul>
+{go("/assistant", "Ouvrir la page Conseiller IA")}"""),
+        Section("brancher", "Brancher Claude", f"""
+<ol class="hlist">
+<li>Sur le site, menu en haut à droite → {ui('🤖 Conseiller IA')} → {ui('Créer mon jeton')}. Copie le jeton tout
+de suite : il n'est affiché qu'une fois.</li>
+<li>Dans Claude (claude.ai, appli de bureau ou mobile) : Réglages → {ui('Connecteurs')} →
+{ui('Ajouter un connecteur personnalisé')}.</li>
+<li>Nom : <code>WoW Planner</code>. Adresse : celle donnée sur la page Conseiller IA (elle finit par
+<code>/mcp</code>).</li>
+<li>Authentification : {ui('Pas de connexion')}. Dans les en-têtes de requête, ajoute <code>Authorization</code>
+avec la valeur <code>Bearer</code>, une espace, puis ton jeton.</li>
+<li>Dans une conversation, active le connecteur <b>WoW Planner</b> et pose ta question.</li>
+</ol>
+{note("Sur les formules Team ou Enterprise de Claude, seul un administrateur de l'organisation peut ajouter un connecteur. "
+      "Et un jeton est personnel : ne le mets pas dans un connecteur partagé, sinon tout le monde verrait tes persos.")}
+{tip("Ton jeton fuit ou tu ne t'en sers plus ? Sur la page Conseiller IA, recrée-le (l'ancien ne marche plus) ou supprime-le.")}"""),
+        Section("questions", "Quelles questions poser", f"""
+<ul class="hlist">
+<li>« J'ai une heure ce soir avec mon mage 60, qu'est-ce que je farme pour gagner de l'or ? »</li>
+<li>« Dans les sacs de mon perso, qu'est-ce que je vends à l'HdV et qu'est-ce que je vends au marchand ? »</li>
+<li>« Quelles recettes de couture me rapportent le plus en ce moment ? »</li>
+<li>« L'étoffe runique, c'est le bon moment pour vendre ou j'attends ? »</li>
+<li>« Qu'est-ce qui tombe sur les boss des Profondeurs de Rochenoire et qui se revend bien ? »</li>
+</ul>
+{tip("Donne le nom de ton perso : l'IA peut alors regarder ses métiers, son niveau et son inventaire. L'inventaire est "
+     "celui vu par l'addon à ta dernière déconnexion (ou au dernier /reload).")}"""),
+        Section("limites", "Ce qu'il sait, et ses limites", f"""
+<ul class="hlist">
+<li>Ton IA ne connaît que ce que le site sait : les prix de l'HdV (relevés environ toutes les 20 minutes), les ventes
+<b>estimées</b> (un ordre de grandeur), tes persos et leurs données de l'addon, le butin connu des boss.</li>
+<li>Elle peut se tromper ou mal interpréter : ses conseils sont <b>indicatifs</b>, vérifie en jeu avant de dépenser
+ton or.</li>
+<li>Au plus 120 lectures par heure et par membre, pour ne pas surcharger le site.</li>
+</ul>
+{note("Ce que ton IA lit sur le site part chez le fournisseur de ton IA (Anthropic pour Claude), sous ses propres "
+      "conditions. Le site ne voit pas tes conversations : seulement les données que ton IA lui demande. Détails : page "
+      "Confidentialité.")}"""),
+    ])
+
     discord = Chapter("discord", "🤖", "Le bot Discord", "Ce qu'on peut faire directement sur Discord.", [
         Section("commandes", "Les commandes du bot", f"""
 <p>Sur Discord, tape <code>/</code> dans un salon du serveur : la liste des commandes apparaît. Les principales :</p>
@@ -875,7 +926,7 @@ réservé à l'organisateur et aux modérateurs).</li>
 disparaissent.</p>"""),
     ], admin=True)
 
-    return [debut, sorties, guilde, persos, metiers, hdv, argent, donjons, addon, discord, faq_ch, admin]
+    return [debut, sorties, guilde, persos, metiers, hdv, argent, donjons, addon, ia, discord, faq_ch, admin]
 
 
 HELP_SCRIPT = """

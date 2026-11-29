@@ -523,6 +523,16 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   jeu ») ; métiers et recettes vus en jeu complètent ceux de l'armurerie (les recettes du jeu restent après chaque
   synchro de l'armurerie).
 
+**Conseiller IA (serveur MCP)** (`wowplanner/assistant.py`, `webassistant.py`) : chaque membre branche son
+propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
+jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,
+table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
+`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Sept outils
+en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet`, `mes_persos`, `inventaire`, `metiers_rentables`,
+`butin_donjon` ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
+site ne paie rien.
+
 **Quêtes de donjon et chasse au trésor** (`wowplanner/quests.py`, `webquests.py`, étape « Quêtes de donjon » de la
 synchro) : l'API Blizzard (namespace `static-forever`) liste les quêtes par zone, dont les zones de donjon
 (`GROUPS_SPEC` : zone de quêtes → donjons du site), avec titre, texte, récompenses et parfois la faction, mais ni

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .web import WebSite
 
 EDITOR = "Raugdae"
-UPDATED = "28 novembre 2026"
+UPDATED = "29 novembre 2026"
 REPO = "https://github.com/raugdae/wowplanner"
 
 
@@ -72,7 +72,11 @@ officiers de la guilde), pas avec WoW Planner.</p>"""),
     ("infos", "7. Les informations affichées", """
 <p>Les prix de l'hôtel des ventes, les fiches de l'armurerie, les guides de donjons et les calculs de rentabilité
 sont donnés <b>à titre indicatif</b>. Ils viennent de sources extérieures (Blizzard, guides de la communauté) et
-peuvent être en retard ou inexacts. Vérifie en jeu avant de dépenser ton or !</p>"""),
+peuvent être en retard ou inexacts. Vérifie en jeu avant de dépenser ton or !</p>
+<p>Si tu branches ton <b>assistant IA</b> sur le site (page Conseiller IA), c'est ton IA qui rédige les réponses, à
+partir des données du site : ses conseils peuvent être faux ou mal interprétés et n'engagent pas WoW Planner. Ton
+utilisation de cette IA reste soumise aux conditions de son fournisseur. Ton jeton est personnel : ne le partage
+pas.</p>"""),
     ("dispo", "8. Disponibilité", """
 <p>Le site est maintenu bénévolement. Il peut être en panne, en maintenance, changer ou s'arrêter à tout moment,
 sans préavis. Aucune garantie n'est donnée et l'éditeur ne peut pas être tenu responsable d'une perte (de données,
@@ -151,6 +155,10 @@ perso qui les a repérés</td>
 <td>Le client WoW Planner, avec l'inventaire</td>
 <td>La chasse au trésor : donneurs, waypoints et suites des quêtes de donjon, et butin des boss, partagés avec la
 guilde ; le nom du perso qui a repéré une quête n'est visible que des membres connectés</td></tr>
+<tr><td>Si tu branches ton <b>assistant IA</b> : l'empreinte de ton jeton (pas le jeton lui-même), sa date de
+création et de dernière utilisation</td><td>Toi (page Conseiller IA)</td>
+<td>Laisser ton IA lire, pour toi seulement : prix de l'HdV, rentabilité de tes métiers, tes persos et leur
+inventaire, butin des boss. Le site ne voit pas tes conversations et ne garde pas le détail de ce que ton IA a lu</td></tr>
 <tr><td>Les <b>droits d'administration</b> qu'un admin du serveur t'a confiés sur le site, qui te les a confiés et
 quand</td><td>Un admin du serveur (page Administration)</td>
 <td>Te donner accès aux outils correspondants ; visible des admins du serveur seulement</td></tr>
@@ -178,6 +186,9 @@ données du site dans ton navigateur.</p>
 (Union européenne). Comme tout serveur web, il peut garder brièvement des journaux techniques (adresse IP,
 page demandée) pour la sécurité et le dépannage.</li>
 <li><b>Discord</b> sert à la connexion et au bot ; il applique sa propre politique de confidentialité.</li>
+<li><b>Ton assistant IA</b> (si tu le branches, page Conseiller IA) : les données que ton IA demande au site
+(prix, tes persos, ton inventaire) partent chez son fournisseur (Anthropic pour Claude), qui les traite sous sa propre
+politique de confidentialité. C'est toi qui choisis de le brancher, et tu peux le couper à tout moment.</li>
 <li><b>GitHub</b> : si tu utilises le client WoW Planner, il y vérifie toutes les 6 heures s'il existe une nouvelle version, et la télécharge (GitHub voit ton adresse IP, comme pour tout téléchargement ; rien d'autre ne lui est envoyé).</li>
 <li><b>Blizzard</b> : le site lit l'armurerie et l'hôtel des ventes via l'API officielle. Les images du jeu
 (icônes, portraits) sont chargées directement depuis les serveurs de Blizzard : ton navigateur s'y connecte donc
@@ -197,6 +208,7 @@ gardée sur le même genre de serveur et remplacée au fil des sauvegardes.</p>"
 <code>/supprimer battletag</code>) ;</li>
 <li>couper l'addon : supprime ton jeton sur la page <b>Addon WoW</b> du site, le client ne peut plus rien
 envoyer ;</li>
+<li>couper ton assistant IA : supprime ton jeton sur la page <b>Conseiller IA</b>, ton IA n'a plus accès au site ;</li>
 <li>demander à <b>tout effacer</b> : persos, inscriptions, commandes, favoris, BattleTag, inventaire. Un message à l'éditeur
 suffit, sans avoir à te justifier.</li>
 </ul>
