@@ -60,7 +60,9 @@ log = logging.getLogger(__name__)
 
 # Pages visibles sans connexion (sans les persos du serveur) ; l'aide ne montre que des données d'exemple.
 PUBLIC_PATHS = ("/donjons", "/donjon/", "/aide", "/conditions", "/confidentialite", "/auth/", "/static/", "/favicon.ico",
-                "/api/addon/", "/mcp")  # /api/addon/ et /mcp : protégés par le jeton du membre, pas par le cookie
+                "/api/addon/", "/mcp", "/.well-known/")
+# /api/addon/ et /mcp : protégés par le jeton du membre, pas par le cookie. /.well-known/ : un vrai 404 (pas la page de
+# connexion) quand un client MCP y cherche une configuration OAuth, pour qu'il passe à l'en-tête Authorization.
 
 # Accès invité : au-delà de 10 mots de passe faux en 15 minutes (tous visiteurs confondus), on refuse.
 GUEST_MAX_FAILURES = 10

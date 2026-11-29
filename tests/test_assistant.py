@@ -100,15 +100,26 @@ def test_assistant_tools(tmp_path):
     db.close()
 
 
-def test_mcp_endpoint(tmp_path, monkeypatch):
+def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     """Protocole MCP sur POST /mcp : jeton obligatoire, initialize (consignes), liste et appel d'outils, erreurs,
-    notifications, pas de flux GET, limite d'appels ; page Conseiller IA."""
+    notifications, pas de flux GET, limite d'appels ; avec la connexion Discord activée comme en production : /mcp
+    sans cookie, et un vrai 404 sur /.well-known/ (découverte OAuth du client MCP), pas la page de connexion."""
+    import logging
+
     aiohttp = pytest.importorskip("aiohttp")
     from wowplanner import webassistant
     from wowplanner.web import WebSite
+    from wowplanner.webauth import DiscordOAuth
 
     db, now = seeded(tmp_path)
     site = WebSite(db, lambda: 1)
+
+    async def is_member(user_id):
+        return True
+
+    site.enable_auth(DiscordOAuth(None, "1", "s", "https://wow.fr/auth/callback"), b"k" * 32, is_member,
+                     secure_cookies=False)
+    caplog.set_level(logging.INFO, logger="wowplanner.webassistant")
     monkeypatch.setattr(webassistant, "CALLS_PER_HOUR", 3)
     got = {}
 
@@ -123,6 +134,9 @@ def test_mcp_endpoint(tmp_path, monkeypatch):
         async with aiohttp.ClientSession() as s:
             async with s.post(url, json=rpc("initialize")) as r:
                 got["anon"] = (r.status, await r.json())
+            for path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"):
+                async with s.get(f"http://127.0.0.1:{port}{path}") as r:
+                    got.setdefault("wellknown", []).append((r.status, "connexion" in (await r.text()).lower()))
             async with s.post(url, headers={"Authorization": "Bearer wpia_faux"}, json=rpc("ping")) as r:
                 got["bad"] = r.status
             async with s.post(url, headers=auth, json=rpc("initialize", protocolVersion="2025-06-18",
@@ -164,6 +178,12 @@ def test_mcp_endpoint(tmp_path, monkeypatch):
     limited = got["call3"]["result"]  # 4e appel avec une limite de 3 par heure
     assert limited["isError"] and "Trop de demandes" in limited["content"][0]["text"]
     assert got["unknown"]["error"]["code"] == -32601 and got["parse"] == 400 and got["get"] == 405
-    assert "Conseiller IA" in got["page"]
+    assert "Conseiller IA" in got["page"] or "Discord" in got["page"]  # sans cookie : page de connexion
+    assert got["wellknown"] == [(404, False), (404, False)]
+    logged = [r.getMessage() for r in caplog.records]
+    assert any("MCP refusé : pas d'en-tête Authorization" in m for m in logged)
+    assert any("MCP refusé : jeton inconnu" in m for m in logged)
+    assert any(m.startswith("MCP : initialize (membre 77") for m in logged)
+    assert not any(TOKEN in m for m in logged)  # jamais le jeton dans les logs
     assert db.assistant_token(UID)["last_used_at"] is not None
     db.close()

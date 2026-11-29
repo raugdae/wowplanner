@@ -180,6 +180,8 @@ les vrais relevés du site, avec leur date.</p>
     # ============================================================ serveur MCP
 
     async def mcp_no_stream(self, request: web.Request) -> web.Response:
+        log.info("MCP : %s refusé (pas de flux, POST uniquement ; client : %s)", request.method,
+                 request.headers.get("User-Agent", "?")[:80])
         return web.Response(status=405, headers={"Allow": "POST"}, text="Pas de flux : POST uniquement.")
 
     async def _owner(self, request: web.Request) -> int | web.Response:
@@ -187,6 +189,16 @@ les vrais relevés du site, avec leur date.</p>
         token = header[7:].strip() if header.lower().startswith("bearer ") else ""
         row = self.site.db.assistant_token_owner(hash_token(token)) if token else None
         if row is None:
+            # Pour le dépannage d'un connecteur : jamais le jeton, seulement ce qui cloche.
+            if not header:
+                why = "pas d'en-tête Authorization"
+            elif not token:
+                why = "en-tête Authorization sans « Bearer »"
+            elif not token.startswith(TOKEN_PREFIX):
+                why = f"jeton qui ne commence pas par {TOKEN_PREFIX} ({len(token)} caractères)"
+            else:
+                why = "jeton inconnu (recréé ou supprimé ?)"
+            log.info("MCP refusé : %s (client : %s)", why, request.headers.get("User-Agent", "?")[:80])
             return web.json_response(
                 _rpc_error(None, -32001, "Jeton inconnu : crée-en un sur la page Conseiller IA du site."), status=401)
         user_id, now = int(row["user_id"]), int(time.time())
@@ -221,6 +233,9 @@ les vrais relevés du site, avec leur date.</p>
         except (UnicodeDecodeError, ValueError):
             return web.json_response(_rpc_error(None, -32700, "JSON illisible."), status=400)
         batch = isinstance(message, list)
+        methods = [m.get("method") for m in (message if batch else [message]) if isinstance(m, dict)]
+        log.info("MCP : %s (membre %s, client : %s)", ", ".join(map(str, methods)) or "?", owner,
+                 request.headers.get("User-Agent", "?")[:80])
         replies = [r for r in (self._handle(owner, m) for m in (message if batch else [message])) if r is not None]
         if not replies:
             return web.Response(status=202)  # que des notifications
