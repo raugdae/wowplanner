@@ -157,6 +157,11 @@ details.fold.big > .fold-body { padding:6px 0 0; }
 .prof-table .split { border-left:3px double var(--line); }
 .bar { height:5px; margin-top:5px; background:var(--panel2); border-radius:3px; overflow:hidden; }
 .bar span { display:block; height:100%; background:var(--accent); border-radius:3px; }
+/* Fiche perso, onglet Réputation : rang en pastille colorée, barre de progression dans le rang. */
+.rep-rank { display:inline-block; padding:1px 8px; border:1px solid; border-radius:10px; font-size:12px; font-weight:600; white-space:nowrap; }
+td.rep-bar { min-width:160px; }
+td.rep-bar .bar { height:7px; margin:0 0 2px; }
+td.rep-bar small { color:var(--muted); font-size:11px; }
 /* Liste des persos : 2 colonnes de métiers principaux, puis une colonne fixe par métier secondaire (alignées). */
 td.prof { min-width:112px; white-space:nowrap; line-height:1.15; }
 td.prof small { display:block; font-size:11px; color:var(--muted); }

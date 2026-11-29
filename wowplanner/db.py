@@ -361,6 +361,8 @@ class Character:
     # Caractéristiques et objets portés, voir gear.parse_stats / gear.parse_equipment.
     stats: dict | None = None
     equipment: list | None = None
+    # Réputations, voir ArmorySheet.reputation_list.
+    reputations: list | None = None
     # Où le perso a été déclaré : « web » (vérifié dans l'armurerie à l'ajout), sinon Discord.
     source: str | None = None
     created_at: int | None = None
@@ -467,6 +469,7 @@ class Database:
             "level INTEGER", "avatar_url TEXT", "render_url TEXT", "talents TEXT", "stats TEXT", "equipment TEXT",
             "source TEXT",  # v1.13 → v1.14 : persos ajoutés depuis le site
             "favorite INTEGER NOT NULL DEFAULT 0",  # v1.14 → v1.15 : perso préféré
+            "reputations TEXT",  # v1.35 → v1.36 : réputations de l'armurerie
         ):
             if column.split()[0] not in columns:
                 self.conn.execute(f"ALTER TABLE characters ADD COLUMN {column}")
@@ -646,6 +649,7 @@ class Database:
                 talents=json.loads(r["talents"]) if r["talents"] else None,
                 stats=json.loads(r["stats"]) if r["stats"] else None,
                 equipment=json.loads(r["equipment"]) if r["equipment"] else None,
+                reputations=json.loads(r["reputations"]) if r["reputations"] else None,
                 source=r["source"], created_at=r["created_at"], favorite=bool(r["favorite"]),
             )
             for r in rows
@@ -784,17 +788,20 @@ class Database:
         talents: list | None = None,
         stats: dict | None = None,
         equipment: list | None = None,
+        reputations: list | None = None,
     ) -> None:
-        """Niveau, images, talents, stats et équipement lus dans l'armurerie (on garde l'ancien si l'armurerie
-        n'en donne pas)."""
+        """Niveau, images, talents, stats, équipement et réputations lus dans l'armurerie (on garde l'ancien si
+        l'armurerie n'en donne pas)."""
         dump = lambda v: json.dumps(v, ensure_ascii=False) if v is not None else None  # noqa: E731
         with self.conn:
             self.conn.execute(
                 """UPDATE characters SET level = COALESCE(?, level), avatar_url = COALESCE(?, avatar_url),
                                          render_url = COALESCE(?, render_url), talents = COALESCE(?, talents),
-                                         stats = COALESCE(?, stats), equipment = COALESCE(?, equipment)
+                                         stats = COALESCE(?, stats), equipment = COALESCE(?, equipment),
+                                         reputations = COALESCE(?, reputations)
                    WHERE id = ?""",
-                (level, avatar_url, render_url, dump(talents), dump(stats), dump(equipment), character_id),
+                (level, avatar_url, render_url, dump(talents), dump(stats), dump(equipment), dump(reputations),
+                 character_id),
             )
 
     # ------------------------------------------------------------ item icons

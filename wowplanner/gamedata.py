@@ -97,3 +97,10 @@ BLIZZARD_PROFESSION_IDS: dict[int, str] = {
     185: "cuisine", 186: "minage", 197: "couture", 202: "ingenierie", 333: "enchantement",
     356: "peche", 393: "depecage",
 }
+
+
+# Rangs de réputation (tier de l'armurerie) : nom français et couleur.
+REPUTATION_TIERS = [
+    ("Détesté", "#c0392b"), ("Hostile", "#e74c3c"), ("Inamical", "#e67e22"), ("Neutre", "#c9a227"),
+    ("Amical", "#27ae60"), ("Honoré", "#16a085"), ("Révéré", "#2e86c1"), ("Exalté", "#8e44ad"),
+]

@@ -104,7 +104,7 @@ Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.p
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
-4. tous les persos déclarés : métiers, recettes, équipement, stats, talents, images (armurerie) ;
+4. tous les persos déclarés : métiers, recettes, équipement, stats, talents, réputations, images (armurerie) ;
 5. le **nettoyage** des persos ajoutés depuis Discord et toujours introuvables dans l'armurerie (voir plus bas) ;
 6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard).
 

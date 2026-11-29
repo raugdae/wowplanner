@@ -11,6 +11,7 @@ from .db import Character, Crafter, GuildRecipe
 from .gamedata import (
     MAX_PROFESSION_SKILL,
     PROFESSIONS,
+    REPUTATION_TIERS,
     class_label,
     is_primary,
     profession_label,
@@ -501,3 +502,38 @@ s'apprennent au niveau 40 ; certaines armes chez un maître d'armes.</p>
 <div class="gear-groups">{"".join(html_groups)}</div></div></details>"""
 
 
+
+
+
+def reputations_html(c: Character) -> str:
+    """Réputations lues dans l'armurerie, du meilleur rang au pire, avec la progression dans le rang en cours."""
+    reps = [r for r in c.reputations or [] if isinstance(r, dict) and r.get("name")]
+    if not reps:
+        return ""
+
+    def progress(r: dict) -> float:
+        value, top = r.get("value"), r.get("max")
+        ok = isinstance(value, int) and isinstance(top, int) and top > 0
+        return min(1.0, max(0.0, value / top)) if ok else 0.0
+
+    tier_of = lambda r: r["tier"] if isinstance(r.get("tier"), int) and 0 <= r["tier"] < 8 else None  # noqa: E731
+    rows = []
+    for r in sorted(reps, key=lambda r: (-(tier_of(r) if tier_of(r) is not None else 3), -progress(r),
+                                         normalize(r["name"]))):
+        tier = tier_of(r)
+        label, color = REPUTATION_TIERS[tier] if tier is not None else (r.get("rank") or "?", "#888")
+        pct = 100 if tier == 7 else round(100 * progress(r))
+        numbers = (f'{r["value"]} / {r["max"]}' if isinstance(r.get("value"), int) and isinstance(r.get("max"), int)
+                   and tier != 7 else "")
+        rows.append(
+            f'<tr><td><b>{esc(r["name"])}</b></td>'
+            f'<td><span class="rep-rank" style="color:{color};border-color:{color}">{esc(label)}</span></td>'
+            f'<td class="rep-bar"><div class="bar"><span style="width:{pct}%;background:{color}"></span></div>'
+            f'<small>{esc(numbers)}</small></td></tr>'
+        )
+    return (
+        '<div class="table-wrap" style="max-width:720px"><table class="rep-table"><thead><tr><th>Faction</th>'
+        f'<th>Rang</th><th>Progression dans le rang</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+        '<p class="sub">Lues dans l\'armurerie Blizzard, à la dernière synchro du perso (après une déconnexion en '
+        'jeu, parfois avec quelques heures de retard).</p>'
+    )

@@ -42,6 +42,7 @@ CHARACTER_ENDPOINTS = (
     "/professions",
     "/specializations",
     "/character-media",
+    "/reputations",
 )
 
 
@@ -214,11 +215,11 @@ class ArmoryClient:
             except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
                 return None
 
-        profile, statistics, equipment, professions, specializations, media = await asyncio.gather(
+        profile, statistics, equipment, professions, specializations, media, reputations = await asyncio.gather(
             self.character(name), part("/statistics"), part("/equipment"),
-            part("/professions"), part("/specializations"), part("/character-media"),
+            part("/professions"), part("/specializations"), part("/character-media"), part("/reputations"),
         )
-        result = ArmorySheet(profile, statistics, equipment, professions, specializations, media)
+        result = ArmorySheet(profile, statistics, equipment, professions, specializations, media, reputations)
         self._cache[slug] = (time.monotonic(), result)
         return result
 
@@ -233,6 +234,7 @@ class ArmorySheet:
     professions: dict[str, Any] | None = None
     specializations: dict[str, Any] | None = None
     media: dict[str, Any] | None = None
+    reputations: dict[str, Any] | None = None
 
     @property
     def full_name(self) -> str:
@@ -283,6 +285,25 @@ class ArmorySheet:
                 })
             groups.append({"active": bool(group.get("is_active")), "specs": specs})
         return groups
+
+    @property
+    def reputation_list(self) -> list[dict[str, Any]] | None:
+        """Réputations : [{"id", "name", "tier" (0 Détesté … 7 Exalté), "rank" (nom du rang), "value", "max"}],
+        valeur et plafond dans le rang en cours. None si la ressource n'a pas pu être lue."""
+        if self.reputations is None:
+            return None
+        out = []
+        for r in self.reputations.get("reputations") or []:
+            faction, standing = r.get("faction") or {}, r.get("standing") or {}
+            if not isinstance(faction.get("id"), int) or not faction.get("name"):
+                continue
+            tier = standing.get("tier")
+            out.append({
+                "id": faction["id"], "name": str(faction["name"]),
+                "tier": tier if isinstance(tier, int) else None, "rank": standing.get("name"),
+                "value": standing.get("value"), "max": standing.get("max"),
+            })
+        return out
 
     @property
     def avatar_url(self) -> str | None:

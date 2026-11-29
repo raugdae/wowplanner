@@ -368,7 +368,9 @@ Les infos viennent de l'<b>armurerie Blizzard</b> et sont relues chaque nuit.</p
 ])}
 {note("« synchronisé avec l'armurerie le … » indique la date des infos. Si ton perso a changé (nouveau stuff, niveau), "
       "attends la synchro de la nuit : l'armurerie de Blizzard met elle-même un peu de temps à se mettre à jour, "
-      "et il faut s'être déconnecté du jeu.")}"""),
+      "et il faut s'être déconnecté du jeu.")}
+<p>L'onglet <b>🏅 Réputation</b> liste les factions que le perso a rencontrées, du meilleur rang (Exalté) au pire
+(Détesté), avec la progression dans le rang en cours. Elles viennent aussi de l'armurerie, relues chaque nuit.</p>"""),
         Section("infobulles", "Les infobulles", f"""
 <p>Beaucoup d'éléments ont une explication cachée qui apparaît quand tu poses la souris dessus (sur téléphone : touche
 l'élément).</p>

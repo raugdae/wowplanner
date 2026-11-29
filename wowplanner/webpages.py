@@ -30,6 +30,7 @@ from .webcharacter import (
     crafted_gear_html,
     professions_cells,
     professions_table,
+    reputations_html,
     roles_html,
     talents_html,
 )
@@ -180,6 +181,10 @@ class GuildPages:
         recipe_count = len(known)
         tabs.append(("metiers", "🛠️ Métiers et recettes" + (f'<span class="n">{recipe_count}</span>' if recipe_count else ""),
                      professions_block + recipes_html))
+        reputations = reputations_html(character)
+        if reputations:
+            tabs.append(("reputation", f'🏅 Réputation<span class="n">{len(character.reputations or [])}</span>',
+                         reputations))
         body = f"""
 {top}
 {page_tabs(tabs, "Fiche du perso")}"""

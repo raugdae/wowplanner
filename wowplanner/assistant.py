@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 from .auctions import money_text
 from .db import Character, Database
-from .gamedata import PROFESSIONS, profession_label
+from .gamedata import PROFESSIONS, REPUTATION_TIERS, profession_label
 from .profit import AH_CUT, GATHERING, best_channel, gathering_rows, raw_unit, recipe_profits
 from .quests import GROUPS, merge_loot, wiki_loot
 from .recipes import normalize
@@ -196,6 +196,15 @@ def item_price(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in result.items() if v is not None}
 
 
+def _rep_text(r: dict[str, Any]) -> str:
+    """« Honoré 1200/12000 » (rang et progression dans le rang, lus dans l'armurerie)."""
+    tier = r.get("tier")
+    rank = REPUTATION_TIERS[tier][0] if isinstance(tier, int) and 0 <= tier < 8 else (r.get("rank") or "?")
+    if isinstance(r.get("value"), int) and isinstance(r.get("max"), int) and tier != 7:
+        return f"{rank} {r['value']}/{r['max']}"
+    return rank
+
+
 def my_characters(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     out = []
     for c in ctx.db.get_characters(ctx.user_id):
@@ -206,6 +215,7 @@ def my_characters(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
             "argent": _money(meta["money"]) if meta and meta["money"] is not None else None,
             "objets_vus_par_l_addon": len(items) if meta else None,
             "addon": _when(ctx, meta["updated_at"]) if meta else None,
+            "reputations": {r["name"]: _rep_text(r) for r in c.reputations or [] if r.get("name")} or None,
         }.items() if v is not None})
     return {"persos": out, "note": None if out else "Aucun perso déclaré sur le site (page Mes persos)."}
 
@@ -342,7 +352,8 @@ TOOLS: list[Tool] = [
          _schema({"objet_id": {"type": "integer", "description": "Identifiant (voir chercher_objet)."}}, ["objet_id"]),
          item_price),
     Tool("mes_persos", "Mes persos",
-         "Les persos du joueur : classe, race, niveau, métiers et leur niveau, argent et date des données de l'addon.",
+         "Les persos du joueur : classe, race, niveau, métiers et leur niveau, réputations (rang et progression), argent "
+         "et date des données de l'addon.",
          _schema(), my_characters),
     Tool("inventaire", "Inventaire d'un perso",
          "Sacs et banque d'un perso du joueur (vus par l'addon), les objets les plus précieux d'abord : quantité, "

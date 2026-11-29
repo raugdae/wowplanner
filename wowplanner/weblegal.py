@@ -135,7 +135,8 @@ ton pseudo dans les listes d'inscrits et les commandes</td></tr>
 <tr><td>Tes <b>persos</b> : nom, classe, race, rôle préféré, métiers et niveaux, recettes connues</td>
 <td>Toi (commande <code>/ajouter perso</code> ou le site)</td>
 <td>Les listes de la guilde, la recherche d'artisans, les commandes</td></tr>
-<tr><td>La <b>fiche publique</b> de tes persos : niveau, équipement, talents, statistiques, apparence</td>
+<tr><td>La <b>fiche publique</b> de tes persos : niveau, équipement, talents, statistiques, réputations,
+apparence</td>
 <td>L'armurerie publique de Blizzard (API officielle)</td>
 <td>Les fiches persos du site</td></tr>
 <tr><td>Tes <b>inscriptions aux sorties</b> et les sorties que tu crées</td><td>Toi</td>

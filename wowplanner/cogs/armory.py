@@ -109,7 +109,7 @@ class ArmoryCog(commands.Cog):
         result = SyncResult(found=True, sheet=sheet)
         self.db.set_armory_look(
             character.id, sheet.level, sheet.avatar_url, sheet.render_url, sheet.talents,
-            parse_stats(sheet.statistics), parse_equipment(sheet.equipment),
+            parse_stats(sheet.statistics), parse_equipment(sheet.equipment), sheet.reputation_list,
         )
         skills = sheet.profession_skills()
         if skills is not None:
