@@ -669,7 +669,9 @@ bas).</li>
 {note("<b>Mises à jour</b> : le client se met à jour tout seul. Toutes les 6 heures, il regarde s'il existe une "
       "nouvelle version, la télécharge, la vérifie et redémarre dessus (quelques secondes). Il vérifie aussi, avec les "
       "prix, si le site a une version plus récente de l'addon, et l'installe (tes prix sont gardés) : en jeu, un "
-      "<code>/reload</code> suffit pour la prendre. Plus besoin de retélécharger quoi que ce soit.")}
+      "<code>/reload</code> suffit pour la prendre. Plus besoin de retélécharger quoi que ce soit. À chaque nouvelle "
+      "version, une petite fenêtre en bas à droite du site résume les nouveautés (toutes sont dans l'onglet "
+      "<b>✨ Nouveautés</b> de la page Addon WoW) : « Ne plus afficher » la cache jusqu'à la version suivante.")}
 {warn("Ton jeton, c'est ta clé : ne le partage pas. Si tu penses qu'il a fuité, crée-en un nouveau sur la page "
       "Addon WoW : l'ancien ne marche plus.")}"""),
         Section("jeu", "Dans le jeu", f"""

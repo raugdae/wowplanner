@@ -1,0 +1,72 @@
+"""Nouveautés du client et de l'addon WoW Planner : le toaster du site (dans un coin, « Ne plus afficher ») et la
+liste de la page Addon WoW.
+
+À chaque nouvelle version de l'addon (## Version du .toc) ou du client (VERSION de client/wowplanner_client.py),
+ajouter une entrée EN TÊTE de NEWS : un test vérifie que la plus récente correspond aux versions du dépôt.
+"""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+from datetime import date
+
+# Au-delà, le toaster ne s'affiche plus (la nouveauté reste listée sur la page Addon WoW).
+SHOW_DAYS = 30
+
+
+@dataclass(frozen=True)
+class News:
+    day: date
+    addon: str | None  # version de l'addon sortie avec cette nouveauté
+    client: str | None  # version du client
+    items: tuple[str, ...]  # résumé, une ligne par nouveauté (HTML simple autorisé)
+
+    @property
+    def key(self) -> str:
+        """Identifiant gardé dans le navigateur par « Ne plus afficher »."""
+        return "-".join(p for p in (f"addon{self.addon}" if self.addon else "",
+                                     f"client{self.client}" if self.client else "") if p)
+
+    @property
+    def title(self) -> str:
+        parts = [f"addon {self.addon}" if self.addon else "", f"client {self.client}" if self.client else ""]
+        return " · ".join(p for p in parts if p)
+
+
+NEWS: list[News] = [
+    News(date(2026, 12, 3), "1.5.0", "1.7.0", (
+        "<b>Journaux de combat</b> : coche la case dans le client, il envoie tes logs de donjon et de raid au site "
+        "(page <a href=\"/journaux\">Journaux</a> : dégâts et soins dans le temps, détail des sorts par perso).",
+        "Addon : <b>page de réglages</b> (Options → AddOns, ou <code>/wp reglages</code>), journal de combat lancé "
+        "tout seul en donjon et en raid.",
+        "<code>/wp sorts</code> : l'addon lit le texte des sorts en jeu pour les bulles du site.",
+    )),
+    News(date(2026, 11, 28), "1.3.3", "1.5.0", (
+        "Onglet <b>Boss</b> : clique sur un boss pour voir son butin, survole un objet pour le comparer à ton "
+        "équipement, filtre par type (tissu, cuir, bâton…).",
+        "<b>Chasse au butin</b> : ce que tu lootes sur les boss complète la liste pour toute la guilde.",
+        "Bouton <b>Chercher un groupe</b> pour le donjon ouvert.",
+        "Quêtes rangées par aile, suites de quêtes en escalier.",
+        "Fenêtre épurée : l'aide est dans le bouton <b>i</b> de la barre de titre.",
+    )),
+]
+
+
+def latest() -> News | None:
+    return NEWS[0] if NEWS else None
+
+
+def current(now: float | None = None) -> News | None:
+    """La nouveauté à annoncer dans le toaster : la plus récente, si elle a moins de SHOW_DAYS jours."""
+    news = latest()
+    if news is None:
+        return None
+    age = (now if now is not None else time.time()) - time.mktime(news.day.timetuple())
+    return news if age < SHOW_DAYS * 86400 else None
+
+
+def newest_versions() -> tuple[str | None, str | None]:
+    """(addon, client) : versions les plus récentes annoncées."""
+    addon = next((n.addon for n in NEWS if n.addon), None)
+    client = next((n.client for n in NEWS if n.client), None)
+    return addon, client

@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
+from . import news
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
 from .quests import AREAS, lua_data, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
@@ -55,6 +56,16 @@ def addon_version() -> str | None:
         return None
     match = re.search(r"^## Version:\s*(\S+)", text, re.MULTILINE)
     return match.group(1) if match else None
+
+
+def news_html() -> str:
+    """Les nouveautés du client et de l'addon, de la plus récente à la plus ancienne."""
+    blocks = []
+    for item in news.NEWS:
+        lines = "".join(f"<li>{line}</li>" for line in item.items)
+        blocks.append(f'<section class="card admin-sec"><h3>{esc(item.title)} <small class="muted">· '
+                      f'{item.day.strftime("%d/%m/%Y")}</small></h3><ul>{lines}</ul></section>')
+    return "".join(blocks) or '<p class="muted">Pas encore de nouveautés.</p>'
 
 
 def addon_zip() -> bytes | None:
@@ -191,6 +202,7 @@ l'envoie au site juste après.</p>
             ("jeton", "2. Ton jeton", key),
             ("jeu", "3. En jeu", in_game),
             ("recu", "📦 Reçu du jeu", f'<section class="card admin-sec">{received}</section>'),
+            ("nouveautes", "✨ Nouveautés", news_html()),
         ]
         # Jeton tout juste créé (affiché une seule fois) : cet onglet ; déjà en route : ce que le site a reçu.
         default = "jeton" if token else ("recu" if lines else None)

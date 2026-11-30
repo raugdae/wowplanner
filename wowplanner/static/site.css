@@ -757,3 +757,18 @@ form.inline { display:inline; }
 .token-line code { word-break:break-all; user-select:all; padding:4px 8px; }
 .game-stock { margin:6px 0 10px; }
 .sell-sum { margin:4px 0 8px; display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+
+/* Toaster des nouveautés du client et de l'addon (bas à droite ; en bas de l'écran sur mobile). */
+.news-toast { position:fixed; right:16px; bottom:16px; z-index:60; max-width:380px; padding:14px 16px 12px;
+  background:var(--panel); color:var(--text); border:1px solid var(--accent); border-radius:12px;
+  box-shadow:0 10px 30px rgba(0,0,0,.45); font-size:14px; }
+.news-toast[hidden] { display:none; }
+.news-title { display:block; padding-right:24px; color:var(--accent); }
+.news-toast ul { margin:8px 0 10px; padding-left:18px; }
+.news-toast li { margin:3px 0; }
+.news-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.news-actions a.act { text-decoration:none; }
+.news-x { position:absolute; top:6px; right:8px; background:none; border:0; color:var(--muted); font-size:20px;
+  line-height:1; cursor:pointer; padding:4px; }
+.news-x:hover { color:var(--text); }
+@media (max-width:600px) { .news-toast { left:16px; right:16px; bottom:12px; max-width:none; } }

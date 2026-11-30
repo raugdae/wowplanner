@@ -554,6 +554,11 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   jeu ») ; métiers et recettes vus en jeu complètent ceux de l'armurerie (les recettes du jeu restent après chaque
   synchro de l'armurerie).
 
+**Nouveautés du client et de l'addon** (`wowplanner/news.py`) : à chaque nouvelle version, ajouter une entrée en
+tête de `NEWS` (un test vérifie qu'elle annonce les versions du dépôt). Le site l'affiche 30 jours dans un toaster
+(bas à droite, « Ne plus afficher » gardé dans le navigateur, par version) et toutes les entrées dans l'onglet
+« Nouveautés » de la page Addon WoW.
+
 **Conseiller IA (serveur MCP)** (`wowplanner/assistant.py`, `webassistant.py`) : chaque membre branche son
 propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
 jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,

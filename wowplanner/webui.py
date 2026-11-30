@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
-from . import __version__
+from . import __version__, news
 from .db import Character
 from .gamedata import (
     class_label,
@@ -375,6 +375,48 @@ FOLD_BUTTONS = (
 )
 
 
+def news_toast_html() -> str:
+    """Toaster des nouveautés du client et de l'addon, en bas à droite, pour les membres connectés. Caché au départ :
+    le script l'affiche sauf si « Ne plus afficher » a été choisi pour cette version (navigateur) ou s'il a été
+    fermé pendant la visite."""
+    viewer = _VIEWER.get()
+    if viewer is not None and not viewer.user:
+        return ""
+    item = news.current()
+    if item is None:
+        return ""
+    lines = "".join(f"<li>{line}</li>" for line in item.items)
+    return f"""<aside class="news-toast" id="news-toast" data-news="{esc(item.key)}" role="status" aria-label="Nouveautés" hidden>
+<button type="button" class="news-x" data-news-close aria-label="Fermer pour cette visite">×</button>
+<b class="news-title">🧩 Nouvelle version : {esc(item.title)}</b>
+<ul>{lines}</ul>
+<div class="news-actions"><a class="act primary" href="/addon#nouveautes">Page du client et de l'addon</a>
+<button type="button" class="act" data-news-never>Ne plus afficher</button></div>
+</aside>"""
+
+
+NEWS_SCRIPT = """
+<script>
+(() => {
+  const toast = document.getElementById("news-toast");
+  if (!toast) return;
+  const key = toast.dataset.news;
+  const get = (store, k) => { try { return store.getItem(k); } catch (e) { return null; } };
+  const set = (store, k, v) => { try { store.setItem(k, v); } catch (e) {} };
+  if (get(localStorage, "wp-news-never") === key || get(sessionStorage, "wp-news-closed") === key) return;
+  toast.hidden = false;
+  toast.querySelector("[data-news-close]").addEventListener("click", () => {
+    set(sessionStorage, "wp-news-closed", key);
+    toast.hidden = true;
+  });
+  toast.querySelector("[data-news-never]").addEventListener("click", () => {
+    set(localStorage, "wp-news-never", key);
+    toast.hidden = true;
+  });
+})();
+</script>"""
+
+
 def page(title: str, active: str, body: str, scripts: str = "") -> web.Response:
     links = [("sorties", "/sorties", "Sorties"), ("persos", "/", "Guilde"), ("metiers", "/metiers", "Métiers"),
              ("atelier", "/atelier", "Atelier"), ("hdv", "/hdv", "Hôtel des ventes"),
@@ -394,7 +436,8 @@ def page(title: str, active: str, body: str, scripts: str = "") -> web.Response:
 <p class="foot-brand"><img src="/static/logo.svg" alt="" width="14" height="15"> Logo créé par
 <a href="https://ideapub.ch/" target="_blank" rel="noopener">ideapub</a> · Développé avec l'IA
 <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a></p></footer>
-{THEME_SCRIPT}{MENU_SCRIPT}{scripts}</body></html>"""
+{news_toast_html()}
+{THEME_SCRIPT}{MENU_SCRIPT}{NEWS_SCRIPT}{scripts}</body></html>"""
     return web.Response(text=document, content_type="text/html")
 
 
