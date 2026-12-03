@@ -238,6 +238,8 @@ def test_addon_combat_log_settings():
     fire, wp = g.fire, g.SlashCmdList.WOWPLANNER
     fire("ADDON_LOADED", "WowPlanner")
     fire("PLAYER_ENTERING_WORLD")
+    while g.runTimers():  # lecture des sorts après la connexion (rien à lire ici)
+        pass
     assert g.logging is False and g.WowPlannerDB.settings.combatLog == "off"
     g.logging = True  # /combatlog tapé à la main : l'addon n'y touche pas en mode « off »
     fire("ZONE_CHANGED_NEW_AREA")
@@ -566,6 +568,18 @@ def test_client_addon_update_safety(tmp_path):
 
 SPELL_API = """
 function GetLocale() return "frFR" end
+bit = { band = function(a, b)
+  local r, p = 0, 1
+  while a > 0 and b > 0 do
+    if a % 2 == 1 and b % 2 == 1 then r = r + p end
+    a, b, p = math.floor(a / 2), math.floor(b / 2), p * 2
+  end
+  return r
+end }
+CLEU = {}
+function CombatLogGetCurrentEventInfo() return table.unpack(CLEU) end
+combat = false
+function InCombatLockdown() return combat end
 GAME_SPELLS = { [116] = { "Éclair de givre", "Inflige 515 à 555 points de dégâts de Givre." } }
 loads = 0
 Spell = {}
@@ -581,8 +595,9 @@ end
 
 
 def test_spell_texts_from_game_to_site(tmp_path):
-    """Sorts des journaux : le site les demande dans Data.lua, l'addon ne les lit qu'au clic (bouton ou /wp sorts), par
-    paquets, le client envoie ce que le jeu a enregistré, le site garde le texte de Forever pour ses bulles."""
+    """Sorts des journaux : le site les demande dans Data.lua ; l'addon les lit au clic (bouton ou /wp sorts), par
+    paquets, et note tout seul ceux vus en combat (lus hors combat) ; le client envoie ce que le jeu a enregistré, le
+    site garde le texte de Forever pour ses bulles, même d'un sort qu'aucun journal n'a encore montré."""
     aiohttp = pytest.importorskip("aiohttp")
     from wowplanner.db import Database
     from wowplanner.quests import lua_data
@@ -610,9 +625,26 @@ def test_spell_texts_from_game_to_site(tmp_path):
     printed = " | ".join(g.printed.values())
     assert "lecture de 2 sort(s)" in printed and "1 sort(s) inconnu(s)" in printed and "déjà lus" in printed
 
+    # Tout seul : les sorts vus en combat par moi ou mon groupe, lus une fois sorti du combat, sans message.
+    g.GAME_SPELLS[133] = lua.table_from({1: "Boule de feu", 2: "Inflige des dégâts de Feu."})
+    g.combat = True
+    for spell_id, flags in ((133, 0x511), (999, 0x548)):  # le mien ; celui d'un passant : ignoré
+        g.CLEU = lua.table_from({1: 0, 2: "SPELL_DAMAGE", 3: False, 4: "Player-1", 5: "x", 6: flags, 7: 0,
+                                 8: "Creature-1", 9: "y", 10: 0xa48, 11: 0, 12: spell_id, 13: "z", 14: 4})
+        g.fire("COMBAT_LOG_EVENT_UNFILTERED")
+    while g.runTimers():
+        pass
+    assert g.WowPlannerDB.spells[133] is None  # pas pendant le combat
+    g.combat = False
+    g.fire("PLAYER_REGEN_ENABLED")
+    while g.runTimers():
+        pass
+    assert g.WowPlannerDB.spells[133].n == "Boule de feu" and g.WowPlannerDB.spells[999] is None
+    assert " | ".join(g.printed.values()) == printed
+
     saved = "WowPlannerDB = " + to_lua(lua_to_python(g.WowPlannerDB)) + "\n"
     payload = client.spells_payload(client.parse_lua_assignments(saved))
-    assert payload["locale"] == "frFR" and sorted(s["id"] for s in payload["spells"]) == [116, 99999]
+    assert payload["locale"] == "frFR" and sorted(s["id"] for s in payload["spells"]) == [116, 133, 99999]
 
     db.conn.execute("INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (5, 'Elwyn', 'mage', "
                     "'humain', 0)")
@@ -638,6 +670,7 @@ def test_spell_texts_from_game_to_site(tmp_path):
 
     asyncio.run(scenario())
     assert got["post"][0] == 401 and got["nolocale"] == 400
-    assert got["ok"] == (200, {"stored": 2, "received": 2})
+    assert got["ok"] == (200, {"stored": 3, "received": 3})  # 133 : vu en combat, encore dans aucun journal
     assert db.spell_descriptions([116, 172]) == {116: ("Inflige 515 à 555 points de dégâts de Givre.", True)}
+    assert db.spell_descriptions([133]) == {133: ("Inflige des dégâts de Feu.", True)}
     assert db.spells_to_read() == [172] and "spells = {172}," in got["data"]

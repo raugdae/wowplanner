@@ -137,7 +137,8 @@ def test_damage_healing_and_taken_from_a_real_forever_log():
     assert d["healing"][boss["key"]][HOLLIE] == [[19277, "Peste dévorante", 7, 1, 0, 7]]  # 69 dont 62 en trop
     assert d["taken"][boss["key"]][HOLLIE] == [["Ours Griffeglace", "Attaque", 14, 2]]
     assert d["deaths"] == [{"guid": HOLLIE, "ts": d["deaths"][0]["ts"], "by": "Ours Griffeglace"}]
-    assert d["spell_info"]["19277"] == {"name": "Peste dévorante", "school": "shadow", "target": "ally"}
+    # Sort offensif qui soigne aussi son lanceur : rangé avec les sorts offensifs.
+    assert d["spell_info"]["19277"] == {"name": "Peste dévorante", "school": "shadow", "target": "enemy"}
     assert sum(d["timeline"]["damage"][HOLLIE][boss["key"]]) == 95 + 69
     assert sum(d["timeline"]["healing"][HOLLIE][boss["key"]]) == 7
 

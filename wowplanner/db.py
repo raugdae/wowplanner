@@ -1932,11 +1932,15 @@ class Database:
 
     def set_game_spells(self, spells: list[tuple[int, str | None, str | None]], locale: str, now: int) -> int:
         """Textes lus en jeu par l'addon : (id, nom, description), nom et description vides pour un sort que le jeu
-        ne connaît pas. Seuls les sorts vus dans un journal sont gardés ; un texte en français n'est pas remplacé par
-        un texte d'une autre langue. Renvoie le nombre de sorts mis à jour."""
+        ne connaît pas. Un sort pas encore vu dans un journal est gardé aussi (l'addon note tout seul ceux qu'il voit
+        en combat) : son icône sera demandée la nuit. Un texte en français n'est pas remplacé par un texte d'une autre
+        langue. Renvoie le nombre de sorts mis à jour."""
         done = 0
         with self.conn:
             for spell_id, name, description in spells:
+                if name:
+                    self.conn.execute("INSERT OR IGNORE INTO spell_icons (spell_id, name) VALUES (?, ?)",
+                                      (int(spell_id), name[:200]))
                 cur = self.conn.execute(
                     """UPDATE spell_icons SET game_name = ?, game_description = ?, game_locale = ?, game_read_at = ?
                        WHERE spell_id = ? AND NOT (game_locale = 'frFR' AND ? != 'frFR' AND game_description IS NOT NULL)""",

@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 3), "1.5.1", None, (
+        "Textes des sorts lus <b>tout seuls</b> : l'addon note les sorts vus en combat (toi et ton groupe) et lit leur "
+        "texte une fois sorti du combat, plus besoin du bouton.",
+        "Journaux de combat : vrais dégâts, soins, dégâts subis et morts de chaque combat, familiers comptés avec leur "
+        "maître.",
+    )),
     News(date(2026, 12, 3), "1.5.0", "1.7.0", (
         "<b>Journaux de combat</b> : coche la case dans le client, il envoie tes logs de donjon et de raid au site "
         "(page <a href=\"/journaux\">Journaux</a> : dégâts et soins dans le temps, détail des sorts par perso).",

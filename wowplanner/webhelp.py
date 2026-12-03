@@ -765,10 +765,10 @@ le dossier du jeu) ; tu peux en choisir un autre.</li>
 </ol>
 <p>Les journaux grossissent vite : coche <b>Archiver les journaux envoyés</b> pour que le client les range, une fois
 envoyés, dans <code>Logs/Archives</code> (un zip par jour, bien plus léger) à la place des fichiers d'origine.</p>
-<p>Au survol d'un sort, le site affiche son texte. Blizzard ne publie pas ceux de Forever : de temps en temps, ouvre
-<code>/wp reglages</code> et clique sur <b>Lire les descriptions des sorts</b> (ou tape <code>/wp sorts</code>), puis
-<code>/reload</code>. L'addon lit dans le jeu les sorts que le site lui demande, le client les envoie, et tout le
-monde en profite.</p>
+<p>Au survol d'un sort, le site affiche son texte. Blizzard ne publie pas ceux de Forever : l'addon note tout seul
+les sorts vus en combat (les tiens et ceux de ton groupe), lit leur texte une fois sorti du combat, et le client les
+envoie à ta déconnexion ou au <code>/reload</code>. Tout le monde en profite. Le bouton <b>Lire les descriptions des
+sorts</b> de <code>/wp reglages</code> (ou <code>/wp sorts</code>) lit tout de suite ceux que le site demande encore.</p>
 {note("Le journal contient aussi les joueurs autour de toi, même hors guilde : la page n'est visible que des membres "
       "connectés, et le fichier est supprimé du site après 90 jours (le résumé du run reste). Niveau d'objet et talents "
       "arrivent bientôt.")}"""),

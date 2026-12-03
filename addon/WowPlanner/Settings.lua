@@ -131,7 +131,7 @@ local function refresh()
     local n = #ns.spellsToRead()
     widgets.spellsState:SetText(ns.spellsReading() and "Lecture en cours…"
       or n > 0 and ("%d sort(s) demandé(s) par le site."):format(n)
-      or "Rien à lire : le site a déjà le texte de tous les sorts vus dans les journaux.")
+      or "Rien à lire pour l'instant : les sorts vus en combat sont lus tout seuls.")
     if widgets.spells.SetEnabled then widgets.spells:SetEnabled(n > 0 and not ns.spellsReading()) end
   end
   if widgets.state then
@@ -174,22 +174,23 @@ local function build()
   end)
 
   label(panel, "Sorts des journaux de combat", "GameFontNormal", 16, -334)
-  label(panel, "Le site affiche le texte des sorts au survol. Blizzard ne publie pas ceux de Forever : l'addon les lit "
-    .. "dans le jeu quand tu cliques, puis le client les envoie (après /reload ou à la déconnexion).",
+  label(panel, "Le site affiche le texte des sorts au survol. Blizzard ne publie pas ceux de Forever : l'addon note "
+    .. "tout seul les sorts vus en combat et lit leur texte hors combat ; le bouton lit tout de suite ceux que le site "
+    .. "demande. Le client les envoie après /reload ou à la déconnexion.",
     "GameFontDisableSmall", 16, -352)
   widgets.spells = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
-  widgets.spells:SetPoint("TOPLEFT", 16, -384)
+  widgets.spells:SetPoint("TOPLEFT", 16, -398)
   widgets.spells:SetSize(240, 24)
   widgets.spells:SetText("Lire les descriptions des sorts")
   widgets.spells:SetScript("OnClick", function()
     if ns.readSpells then ns.readSpells(refresh) end
     refresh()
   end)
-  widgets.spellsState = label(panel, "", "GameFontHighlightSmall", 270, -390)
+  widgets.spellsState = label(panel, "", "GameFontHighlightSmall", 270, -404)
   if widgets.spellsState.SetWidth then widgets.spellsState:SetWidth(320) end
 
   label(panel, "Commandes : /wp (aide), /wp quetes, /wp reglages, /wp sorts, /wp maj (prendre les derniers prix).",
-    "GameFontDisableSmall", 16, -426)
+    "GameFontDisableSmall", 16, -440)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then

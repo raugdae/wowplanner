@@ -81,6 +81,7 @@ class Details:
         self.timeline: dict[str, dict[str, dict[str, list[float]]]] = {"damage": {}, "healing": {}}
         self.deaths: list[dict[str, Any]] = []
         self.spell_info: dict[str, dict[str, Any]] = {}
+        self.offensive: set[int] = set()  # sorts qui ont infligé des dégâts (offensifs, même s'ils soignent aussi)
         self.owners: dict[str, str] = {}  # familier → maître
         self.pending: dict[tuple[str, int], float] = {}  # incantation commencée : (joueur, sort) → heure
         self.last_cast: dict[tuple[str, int], tuple[float, list[Any], dict[str, Any]]] = {}
@@ -223,6 +224,7 @@ class Details:
                 spell_id = PET_MELEE_ID if spell_id == MELEE_ID else spell_id
                 spell_name = f"Familier : {spell_name}"
             self._spell(spell_id, spell_name, school)
+            self.offensive.add(spell_id)
             self._add(seg, "damage", actor, spell_id, spell_name, dealt, crit, ts)
         if dst in self.players and src not in self.players:
             seg = self._segment(ts, True)
@@ -353,6 +355,10 @@ class Details:
                 for row in rows.values():
                     row[3] = max(1, row[3])
                     row[4] = round(row[4])
+        for spell_id in self.offensive:  # Peste dévorante : dégâts, et un soin pour le lanceur
+            info = self.spell_info.get(str(spell_id))
+            if info and info.get("target") == "ally":
+                info["target"] = "enemy"
         keys = {s["key"] for s in segments}
         out: dict[str, Any] = {
             "segments": [{**s, "start": round(s["start"], 3), "end": round(s["end"], 3)} for s in segments],
