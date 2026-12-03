@@ -20,8 +20,8 @@ local RECEIPT, RECEIPT_REP, RECEIPT_FAVOR = 262902, 50, 15
 local WRIT_PREFIX = "Commission d’artisan"
 local HELP = {
   "Réputation Commerce",
-  "Les façons les moins chères de monter la réputation, aux prix de l'hôtel des ventes. Coût pour |cffffd1001 000|r "
-    .. "points de réputation.",
+  "Les façons les moins chères de monter la réputation, aux prix de l'hôtel des ventes : la plus rentable en haut "
+    .. "(le moins d'or par point de réputation). À droite, ce que coûte une commission (commission + objet demandé).",
   "|cffffd100Commissions|r : prends-la à l'HdV, apporte l'objet demandé au client (une fois par jour chacune). "
     .. "« fab. » : l'objet coûte moins cher fabriqué par la guilde.",
   "|cffffd100Faux reçu|r (Amical, 15 Faveurs) : posé sur une caisse vide, 50 de réputation, sans limite.",
@@ -129,8 +129,8 @@ function ns.commerceLines(tooltip, id)
     line(tooltip, tag, (RANK_COLORS[w[1]] or WHITE) .. (RANKS[w[1]] or "?") .. "|r · " .. w[2] .. " de réputation")
     line(tooltip, "Demande", (w[4] or 1) .. " × " .. need .. (w[6] == "f" and " (fab.)" or ""))
     if w[5] then
-      line(tooltip, "Coût total", money(w[5]))
-      line(tooltip, "Pour 1 000 de réputation", money(w[5] * 1000 / w[2]))
+      line(tooltip, "Coût de la commission", money(w[5]))
+      if w[7] then line(tooltip, "dont la commission à l'HdV", money(w[7])) end
     end
     if doneToday(w[8]) then tooltip:AddLine("Déjà rendue aujourd'hui", 1, 0.5, 0.5) end
   elseif c then
@@ -275,7 +275,8 @@ local function renderRep()
       .. "/wp maj.|r")
     return
   end
-  row(GOLD .. "Le moins cher pour 1 000 de réputation|r", GOLD .. "pour 1 000|r", { header = true, height = 22 })
+  row(GOLD .. "Les plus rentables d'abord (le moins d'or par point de réputation)|r", GOLD .. "coût|r",
+    { header = true, height = 22 })
   for n, o in ipairs(list) do
     if n > 60 then break end
     local rank = (RANK_COLORS[o.rank] or WHITE) .. (RANKS[o.rank] or "") .. "|r"
@@ -296,7 +297,7 @@ local function renderRep()
         .. " · " .. o.rep .. " réput. · en moyenne|r"
       item = o.id
     end
-    row(text, money(o.per), { item = item })
+    row(text, money(o.total), { item = item })  -- une commission (ou un reçu), pas 1 000 de réputation
   end
 end
 

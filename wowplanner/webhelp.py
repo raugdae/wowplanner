@@ -596,7 +596,7 @@ lui-même.</li>
         Section("commerce", "Réputation Commerce", f"""
 <p>La page {ui('Commerce')} (menu du haut) cherche la façon la moins chère de monter la réputation
 <b>Administration commerciale d'Azeroth</b> (<b>Transports logistiques Durotar</b> côté Horde), aux prix actuels de
-l'HdV. Les coûts sont donnés pour <b>1 000 points de réputation</b>.</p>
+l'HdV : le coût d'<b>une</b> remise, la plus rentable (le moins d'or par point de réputation) en premier.</p>
 <ul class="hlist">
 <li><b>Commissions d'artisan</b> : la commission (achetée à l'HdV) plus l'objet demandé, acheté ou fabriqué par la
 guilde si c'est moins cher. Chaque commission se rend une fois par jour.</li>

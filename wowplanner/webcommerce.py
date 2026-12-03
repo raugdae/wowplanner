@@ -41,11 +41,6 @@ def gold(copper: float | int | None) -> str:
     return '<span class="muted">—</span>' if copper is None else esc(money_text(int(round(copper))))
 
 
-def per_thousand(per_rep: float | None) -> str:
-    """Coût de 1 000 points de réputation (plus parlant que le coût d'un point)."""
-    return gold(None if per_rep is None else per_rep * 1000)
-
-
 def item_label(row: Any, item_id: int | None, fallback: str = "") -> str:
     if row is None:
         return esc(fallback or (f"Objet n° {item_id}" if item_id else "?"))
@@ -93,8 +88,8 @@ class CommercePages:
         body = f"""{STYLE}<div class="commerce">
 <h1 class="title">🏛️ Réputation Commerce</h1>
 <p class="sub"><b>Administration commerciale d'Azeroth</b> (Alliance) et <b>Transports logistiques Durotar</b> (Horde) :
-la réputation au meilleur prix d'après l'<a href="/hdv">hôtel des ventes</a> (prix de {when}). Coûts donnés pour
-<b>1 000 points de réputation</b>. Aussi en jeu : <code>/wp commerce</code> dans l'addon.</p>
+la réputation au meilleur prix d'après l'<a href="/hdv">hôtel des ventes</a> (prix de {when}). Coût d'<b>une</b> remise (commission +
+objet demandé, ou reçu + caisse vide) ; la plus rentable (le moins d'or par point de réputation) en premier. Aussi en jeu : <code>/wp commerce</code> dans l'addon.</p>
 {self._standings()}
 {self._best(c, items)}
 {page_tabs(tabs, "Réputation Commerce")}</div>"""
@@ -127,27 +122,27 @@ la réputation au meilleur prix d'après l'<a href="/hdv">hôtel des ventes</a> 
         for w in c.best_writs(3):
             target = items.get(w.target_id) if w.target_id else None
             cards.append((w.per_rep, f"""<h3>📜 {esc(w.name.split(":", 1)[1].strip())} {rank_tag(w.rank)}</h3>
-<div class="big">{per_thousand(w.per_rep)}</div><small class="muted">pour 1 000 · une fois par jour ·
-{w.rep} de réputation pour {gold(w.total)} ({w.target_qty} × {esc(target["name"]) if target else "?"}
-{"fabriqué" if w.target.source == "fabrication" else "à l'HdV"} + la commission)</small>"""))
+<div class="big">{gold(w.total)}</div><small class="muted"><b>{w.rep} de réputation</b> · une fois par
+jour · {w.target_qty} × {esc(target["name"]) if target else "?"}
+{"fabriqué" if w.target.source == "fabrication" else "à l'HdV"} + la commission</small>"""))
         if c.receipt_per_rep is not None and c.empty_crate is not None:
             cards.append((c.receipt_per_rep, f"""<h3>🧾 Faux reçu + caisse vide</h3>
-<div class="big">{per_thousand(c.receipt_per_rep)}</div><small class="muted">pour 1 000 · à partir d'Amical, sans
-limite · {RECEIPT_REP} de réputation pour {gold(c.receipt_total)} ({esc(c.empty_crate.crate.name)} vide à
-{gold(c.empty_crate.price)} + {RECEIPT_FAVOR} Faveurs à {gold(c.favor)})</small>"""))
+<div class="big">{gold(c.receipt_total)}</div><small class="muted"><b>{RECEIPT_REP} de réputation</b> · à partir
+d'Amical, sans limite · {esc(c.empty_crate.crate.name)} vide à {gold(c.empty_crate.price)} + {RECEIPT_FAVOR} Faveurs
+à {gold(c.favor)}</small>"""))
         for rank in ("compagnon", "expert", "artisan"):
             per_rep = c.sealed_per_rep(rank)
             if per_rep is not None:
                 cards.append((per_rep, f"""<h3>✉️ Commission {esc(RANK_LABELS[rank].lower())} scellée</h3>
-<div class="big">{per_thousand(per_rep)}</div><small class="muted">pour 1 000 · en moyenne (commission au hasard) ·
-{commerce.RANKS[rank][1]} de réputation pour ~{gold(c.sealed_total(rank))}</small>"""))
+<div class="big">~{gold(c.sealed_total(rank))}</div><small class="muted"><b>{commerce.RANKS[rank][1]} de
+réputation</b> · en moyenne (commission au hasard)</small>"""))
         if not cards:
             return ('<p class="empty">Pas encore de calcul : les commissions arrivent avec la synchro Blizzard de la '
                     'nuit (ou /admin sync), les prix avec le relevé de l\'hôtel des ventes.</p>')
         cards.sort(key=lambda x: x[0])
         html = "".join(f'<section class="card{" first" if n == 0 else ""}">{text}</section>'
                        for n, (_, text) in enumerate(cards[:6]))
-        return f'<h2>Le moins cher en ce moment</h2><div class="best">{html}</div>'
+        return f'<h2>Les plus rentables en ce moment</h2><div class="best">{html}</div>'
 
     def _writs(self, c: Commerce, items: dict[int, Any], rank: str | None) -> str:
         chips = "".join(
@@ -168,10 +163,10 @@ limite · {RECEIPT_REP} de réputation pour {gold(c.receipt_total)} ({esc(c.empt
         return f"""<nav class="filters">{chips}</nav>
 <p class="sub">Une commission se prend à l'HdV (ou se loote), on apporte l'objet demandé au client indiqué sur la carte.
 Chaque commission ne peut être rendue qu'<b>une fois par jour</b>. Objet au plus bas entre l'HdV et sa fabrication par
-un membre de la guilde (composants au prix de l'HdV ou du marchand).</p>
+un membre de la guilde (composants au prix de l'HdV ou du marchand). <b>Coût</b> : la commission plus l'objet ; la
+plus rentable (le moins d'or par point de réputation) en haut.</p>
 <div class="table-wrap"><table class="ah-table"><thead><tr><th>Commission</th><th>Rang</th><th class="num">Réput.</th>
-<th class="num">Commission</th><th>Objet demandé</th><th class="num">Objet</th><th class="num">Total</th>
-<th class="num">Pour 1 000</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>{note}"""
+<th class="num">Commission</th><th>Objet demandé</th><th class="num">Objet</th><th class="num">Coût</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>{note}"""
 
     def _writ_row(self, w: WritOption, items: dict[int, Any]) -> str:
         target = items.get(w.target_id) if w.target_id else None
@@ -191,7 +186,7 @@ un membre de la guilde (composants au prix de l'HdV ou du marchand).</p>
                 f'<td class="num">{w.rep}</td><td class="num">{gold(w.writ_price)}</td>'
                 f'<td>{qty}{item_label(target, w.target_id, wanted)}{guess}</td>'
                 f'<td class="num">{gold(w.target.unit * w.target_qty if w.target.unit is not None else None)} {how}</td>'
-                f'<td class="num">{gold(w.total)}</td><td class="num"><b>{per_thousand(w.per_rep)}</b></td></tr>')
+                f'<td class="num"><b>{gold(w.total)}</b></td></tr>')
 
     def _crates(self, c: Commerce, items: dict[int, Any]) -> str:
         rows = []

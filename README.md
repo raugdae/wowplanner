@@ -339,7 +339,7 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   (prix le plus bas en trait plein, médian en pointillé, valeurs au survol), le tableau des relevés, son prix chez le
   marchand, qui le fabrique sur le serveur (avec « Commander ») et dans quelles recettes il sert ;
 - **Commerce** (menu du haut) : la réputation Administration commerciale d'Azeroth / Transports logistiques Durotar au
-  meilleur prix, pour 1 000 points : chaque commission d'artisan (commission + objet demandé, à l'HdV ou fabriqué par
+  meilleur prix, coût d'une remise, la plus rentable d'abord : chaque commission d'artisan (commission + objet demandé, à l'HdV ou fabriqué par
   la guilde), le faux reçu sur une caisse vide, les commissions scellées, et le prix d'une Faveur marchande avec
   chaque caisse détournée. Commissions (rang, réputation, objet demandé) lues dans l'API Blizzard à la synchro de
   nuit ; contenu des caisses dans `wowplanner/commerce.py` ; quantité demandée relevée en jeu par l'addon. Aussi dans

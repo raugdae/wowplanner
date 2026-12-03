@@ -34,12 +34,16 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 3), "1.6.1", None, (
+        "Fenêtre Commerce, infobulles et page <a href=\"/commerce\">Commerce</a> : le coût d'<b>une</b> commission "
+        "(commission + objet demandé) au lieu du coût pour 1 000 de réputation ; la plus rentable reste en haut.",
+    )),
     News(date(2026, 12, 3), "1.6.0", None, (
         "<b>Réputation Commerce</b> (Administration commerciale d'Azeroth) : <code>/wp commerce</code> ou clic droit "
         "sur le bouton de la minimap, les façons les moins chères de monter la réputation aux prix de l'HdV "
         "(commissions d'artisan, faux reçu sur une caisse vide), et la page <a href=\"/commerce\">Commerce</a> du "
         "site.",
-        "Infobulles des commissions et des caisses : réputation, objet demandé, coût pour 1 000 de réputation.",
+        "Infobulles des commissions et des caisses : réputation, objet demandé, coût.",
         "Prends ou rends une commission : l'addon note l'objet et la quantité demandés pour le site.",
     )),
     News(date(2026, 12, 3), "1.5.3", None, (

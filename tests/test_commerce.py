@@ -163,7 +163,7 @@ def test_page_and_storage(tmp_path):
     assert body[0] == 200
     page = body[1]
     assert "Réputation Commerce" in page and "Kilt coloré" in page and "3 × " in page
-    assert "Le moins cher en ce moment" in page and "Faux reçu" in page
+    assert "Les plus rentables en ce moment" in page and "Faux reçu" in page and "Pour 1 000" not in page
     db.close()
 
 
@@ -200,7 +200,8 @@ def test_addon_commerce():
 
     tip = " | ".join(g.hover("|Hitem:264053:0|h").values())
     assert "Compagnon" in tip and "75 de réputation" in tip and "1 × Kilt coloré (fab.)" in tip
-    assert "Coût total = 2400c" in tip and "Pour 1 000 de réputation = 32000c" in tip
+    assert "Coût de la commission = 2400c" in tip and "dont la commission à l'HdV = 2000c" in tip
+    assert "1 000" not in tip
     g.completed[94253] = True
     assert "Déjà rendue aujourd'hui" in " | ".join(g.hover("|Hitem:264053:0|h").values())
     crate = " | ".join(g.hover("|Hitem:248688:0|h").values())
@@ -211,16 +212,17 @@ def test_addon_commerce():
     labels = lua.eval("""function()
       local out = {}
       for _, f in ipairs(frames) do
-        local t = rawget(f, "text")
-        if t and f.shown and rawget(t, "label") then out[#out + 1] = t.label end
+        local t, r = rawget(f, "text"), rawget(f, "right")
+        if t and f.shown and rawget(t, "label") then out[#out + 1] = { t.label, r and rawget(r, "label") or "" } end
       end
       return out
     end""")()
-    shown = list(labels.values())
-    # Le moins cher d'abord : le kilt (32 po les 1 000), puis la télécommande, puis le faux reçu.
-    kilt = next(i for i, t in enumerate(shown) if "kilt coloré" in t)
-    receipt = next(i for i, t in enumerate(shown) if "Faux reçu" in t)
-    assert kilt < receipt and "(dans tes sacs)" in shown[kilt] and "rendue aujourd'hui" in shown[kilt]
+    shown = [(row[1], row[2]) for row in labels.values()]
+    # Le plus rentable d'abord : le kilt, puis la télécommande, puis le faux reçu ; à droite, le coût d'une commission.
+    kilt = next(i for i, (t, _) in enumerate(shown) if "kilt coloré" in t)
+    receipt = next(i for i, (t, _) in enumerate(shown) if "Faux reçu" in t)
+    assert kilt < receipt and "(dans tes sacs)" in shown[kilt][0] and "rendue aujourd'hui" in shown[kilt][0]
+    assert shown[kilt][1] == "2400c" and shown[receipt][1] == f"{80 + 15 * 130}c"
 
     # Commission rendue : objet exact et quantité notés pour le site (chasse au trésor).
     g.fire("QUEST_PROGRESS")
