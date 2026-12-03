@@ -1,6 +1,7 @@
 """Détails des runs (combatdetails.py) sur de vraies lignes d'un journal de WoW Forever (1.60.1, journal avancé,
 décembre 2026), recopiées telles quelles. Seuls changements : l'entrée dans une instance et le combat de boss autour
-(le journal venait de l'extérieur), Aleshka passée dans notre groupe (drapeaux 0x518 → 0x512) et la mort de Hollie."""
+(le journal venait de l'extérieur) ; pour certains tests, Aleshka passée dans notre groupe (drapeaux 0x518 → 0x512)
+et une mort de Hollie ajoutée (WOLF_GROUP, DEATH)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -62,7 +63,12 @@ WOLF = """\
 12/3/2026 17:01:43.0431  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,0
 12/3/2026 17:01:43.2761  SPELL_PERIODIC_ENERGIZE,Player-6941-06407568,"Bezimienny-Tarczownik-Normal-EU",0x528,0x80000000,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,19742,"Bénédiction de sagesse",0x2,Player-6941-08D4D2E5,0000000000000000,728,728,63,0,379,0,0,0,0,454,638,0,-5380.74,-668.50,1426,0.1567,2,12.0000,0.0000,0,638
 12/3/2026 17:01:43.6101  SPELL_AURA_REMOVED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,1120,"Siphon d'âme",0x20,DEBUFF
-""".replace('"Aleshka-Shevtsov-Normal-EU",0x518', '"Aleshka-Shevtsov-Normal-EU",0x512')
+"""
+# Pour les tests du familier : Aleshka (une inconnue, à côté) passée dans notre groupe.
+WOLF_GROUP = WOLF.replace('"Aleshka-Shevtsov-Normal-EU",0x518', '"Aleshka-Shevtsov-Normal-EU",0x512')
+# Mort ajoutée pour les tests (dans le vrai journal, Hollie survit).
+DEATH = ('12/3/2026 17:02:41.0000  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Player-6939-00C59D62,'
+         '"Hollie-Tétine-Normal-EU",0x511,0x80000000,0\n')
 
 BEAR = """\
 12/3/2026 17:02:35.0000  ENCOUNTER_START,9001,"Ours Griffeglace",1,5,36
@@ -78,7 +84,6 @@ BEAR = """\
 12/3/2026 17:02:40.6401  SPELL_HEAL,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,19277,"Peste dévorante",0x20,Player-6939-00C59D62,0000000000000000,1837,1837,312,120,402,0,0,0,0,1906,2140,0,-5314.97,-697.11,1426,5.3613,32,69,69,62,0,nil
 12/3/2026 17:02:40.8931  SWING_DAMAGE,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,4,164,26,0,85,0,0,0,1,0,0,0,-5312.95,-700.16,1426,2.1546,7,7,11,-1,1,0,0,0,nil,nil,nil
 12/3/2026 17:02:40.8941  SWING_DAMAGE_LANDED,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Player-6939-00C59D62,0000000000000000,1830,1837,312,120,402,0,0,0,0,1906,2140,0,-5314.97,-697.11,1426,5.3613,32,7,11,-1,1,0,0,0,nil,nil,nil
-12/3/2026 17:02:41.0000  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,0
 12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,DEBUFF
 12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,15258,"Tissage de l'ombre",0x20,DEBUFF
 12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,19277,"Peste dévorante",0x20,DEBUFF
@@ -96,7 +101,8 @@ MTIME = datetime(2026, 12, 3, 17, 0, tzinfo=timezone.utc).timestamp()
 
 
 def details():
-    lines = (HEAD + WOLF + BEAR).splitlines(keepends=True)
+    beat, rest = BEAR.split("12/3/2026 17:02:42.1311", 1)
+    lines = (HEAD + WOLF_GROUP + beat + DEATH + "12/3/2026 17:02:42.1311" + rest).splitlines(keepends=True)
     result = combatlog.parse_lines(lines, combatlog.Clock(60, MTIME))
     assert result.unreadable == 0 and len(result.runs) == 1
     return result.runs[0].as_dict()["details"]
@@ -164,7 +170,7 @@ def test_stored_and_shown_on_the_site(tmp_path):
 
     db = Database(tmp_path / "t.db")
     now = int(time.time())
-    analysis = combatlog.parse_lines((HEAD + WOLF + BEAR).splitlines(keepends=True),
+    analysis = combatlog.parse_lines((HEAD + WOLF_GROUP + BEAR).splitlines(keepends=True),
                                      combatlog.Clock(60, MTIME)).as_dict()
     upload = db.add_combat_upload(1, "a" * 64, "WoWCombatLog-x.txt", 1, 1, "x.gz", 60, 0, now)
     (run_id,) = db.store_combat_analysis(upload, analysis, now)
@@ -192,3 +198,14 @@ def test_stored_and_shown_on_the_site(tmp_path):
     assert "Aleshka" in pages["run"][1] and "Ours Griffeglace" in pages["run"][1] and "démo" not in pages["run"][1]
     assert "Hollie" in pages["boss"][1] and "Familier : Attaque" in pages["player"][1]
     db.close()
+
+
+def test_real_log_untouched():
+    """Le vrai journal tel quel : seul Hollie (moi) est du groupe ; Aleshka, à côté, n'apparaît nulle part ; personne
+    ne meurt ; le nom de Forever (prénom et nom) est retrouvé tel que le site le connaît."""
+    run = combatlog.parse_lines((HEAD + WOLF + BEAR).splitlines(keepends=True), combatlog.Clock(60, MTIME)).runs[0]
+    d = run.as_dict()["details"]
+    assert list(run.players) == [HOLLIE] and d["deaths"] == []
+    assert [s["name"] for s in d["segments"]] == ["Ours Griffeglace"]
+    assert combatlog.player_name(run.players[HOLLIE]) == "Hollie Tétine"
+    assert combatlog.player_name("Elwyn-Forever") == "Elwyn" and combatlog.player_name("Grom") == "Grom"

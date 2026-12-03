@@ -299,5 +299,11 @@ def analyze(path: str | Path, tz_offset_min: int, file_mtime: float) -> dict[str
 
 
 def player_name(full: str) -> str:
-    """« Elwyn-Forever » → « Elwyn » (le jeu ajoute le royaume, et parfois la région)."""
-    return full.split("-", 1)[0]
+    """Nom du perso tel que le site le connaît. Forever écrit « Prénom-Nom-Règles-Région » (« Hollie-Tétine-Normal-EU »
+    → « Hollie Tétine ») ; ailleurs « Nom-Royaume » (« Elwyn-Forever » → « Elwyn »)."""
+    parts = full.split("-")
+    if len(parts) >= 3 and parts[-1].isalpha() and parts[-1].isupper() and len(parts[-1]) <= 3:
+        parts = parts[:-2]  # règles du royaume (Normal…) et région (EU, US…)
+    elif len(parts) == 2:
+        parts = parts[:1]
+    return " ".join(p for p in parts if p) or full
