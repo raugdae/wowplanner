@@ -100,7 +100,7 @@ Intégrations → WoW Planner → `/admin`*. Le bot revérifie la permission à 
 
 ### Synchro des données (nuit et `/admin sync`)
 
-Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 11 étapes :
+Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 13 étapes :
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
@@ -108,11 +108,15 @@ Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.p
 5. le **nettoyage** des persos ajoutés depuis Discord et toujours introuvables dans l'armurerie (voir plus bas) ;
 6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard) ;
 7. les quêtes de donjon (Blizzard) ;
-8. le butin des boss (journal des rencontres Blizzard) ;
-9. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
-10. les **icônes des sorts** vus dans les journaux de combat (Blizzard : par identifiant dans les données du jeu actuel,
+8. les **commissions d'artisan** de la réputation Commerce : rang, réputation, objet demandé (Blizzard ; les nouvelles
+   la nuit, toutes avec `/admin sync`) ;
+9. le butin des boss (journal des rencontres Blizzard) ;
+10. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
+11. les **icônes des sorts** vus dans les journaux de combat (Blizzard : par identifiant dans les données du jeu actuel,
     sinon par nom exact ; demandées une fois) ;
-11. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
+12. les **joueurs des journaux de combat** : classe, spé, talents et niveau d'objet lus dans l'armurerie (sans fiche ou
+    fiche de plus de 3 jours, introuvables redemandés le lendemain ; aussi juste après chaque analyse) ;
+13. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
 
 **Nettoyage des persos introuvables** : un perso déclaré sur Discord (`/ajouter perso` ou `/admin ajouter perso`)
 que l'armurerie ne connaît toujours pas **2 jours après son ajout** est retiré, et son joueur est prévenu en MP.
@@ -321,6 +325,9 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   `EVENT_CHANNEL_IDS` (au choix s'il y en a plusieurs), sinon dans celui de la dernière sortie ;
 - **Menu du compte** (en haut à droite) : ton pseudo, la liste de tes persos (le préféré en tête, marqué ⭐) avec un
   lien vers chacun, le choix du thème, l'administration (pour les admins) et la déconnexion ;
+- **Infobulles** : toutes au même style, aux couleurs du thème (équipement, talents, stats, courbes de prix, joueurs et
+  sorts des journaux) ; les attributs `title` ont la bulle du site au lieu de celle du navigateur, au survol, au focus
+  clavier ou d'un toucher sur mobile (`webui.TIP_SCRIPT`, styles en fin de `static/site.css`) ;
 - **Mes persos** (connecté) : tes persos, avec leur rôle préféré modifiable, un bouton pour les supprimer, ☆/★ pour
   choisir ton **perso préféré** (un seul, proposé en premier pour t'inscrire aux sorties, sur le site comme sur
   Discord), et l'ajout d'un perso. Dès 3 lettres tapées, le nom est **vérifié dans l'armurerie** pendant la saisie (classe, race
@@ -538,7 +545,12 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   quête, suite dépliable, doublons Alliance / Horde fusionnés). `Dungeons.lua` et les images `zone-*.tga` (vignettes
   Blizzard du site en 256 × 128, hors licence MIT) sont générés par `tools/addon_dungeons.py --images` à partir des
   données du site ; un test vérifie qu'ils sont à jour. Le site écarte des listes les quêtes de travail
-  (« INUTILISÉ »…) et, pour un donjon, les quêtes de type Raid de la même zone (`quests.listed`).
+  (« INUTILISÉ »…) et, pour un donjon, les quêtes de type Raid de la même zone (`quests.listed`). `Commerce.lua` :
+  la fenêtre « Réputation Commerce » (`/wp commerce` ou clic droit sur le bouton de la minimap ; onglets Réputation et
+  Caisses et Faveurs : coût d'une remise, la plus rentable d'abord, commissions dans les sacs ou déjà rendues
+  aujourd'hui, clic = recherche à l'HdV ouvert), les infobulles des commissions et des caisses, et le relevé de
+  l'objet et de la quantité demandés par une commission (fenêtre de remise ou journal de quêtes : champ `need` de
+  `hunt.quests`, envoyé tel quel par le client). Calculs faits par le site, bloc `commerce` de `Data.lua`.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu
@@ -599,7 +611,9 @@ connaît pas (`C_Item.DoesItemExistByID`).
 **Journaux de combat** (`wowplanner/combatlog.py`, `webcombat.py`, `addon/WowPlanner/Settings.lua`) : en jeu,
 `/wp reglages` (ou Options → AddOns → WoW Planner) active le journal de combat du jeu en donjon et en raid seulement
 (ou tout le temps), et le journal avancé ; Forever ignore la demande quelques secondes après un chargement, l'addon
-réessaie pendant 30 s, et garde le journal pendant un retour de fantôme. Le client 1.6, si le joueur coche « Envoyer
+réessaie pendant 30 s, et garde le journal pendant un retour de fantôme. Forever coupe aussi parfois le journal en
+silence juste après l'entrée dans un donjon : l'addon (1.5.3) revérifie 5, 15, 30 et 60 s après chaque chargement et
+au début de chaque combat, et le relance (il ne l'arrête jamais à ce moment-là). Le client 1.6, si le joueur coche « Envoyer
 mes journaux de combat », envoie chaque `Logs/WoWCombatLog*.txt` compressé (gzip) 5 minutes après la dernière écriture
 (« Envoyer maintenant » : tout de suite, même celui en cours ; renvoyé plus complet, il remplace l'ancien envoi), sur
 `POST /api/addon/journaux` (corps lu en continu, 300 Mo compressé au plus, 1 Go par joueur et par 24 h, doublons
@@ -607,7 +621,8 @@ repérés par l'empreinte SHA-256 du fichier d'origine). Option « Archiver » :
 heure, le journal est rangé dans `Logs/Archives/AAAA-MM-JJ.zip`, vérifié, puis l'original supprimé. Le site garde le
 fichier compressé dans `data/combatlogs/` **90 jours** (étape de la synchro de nuit), l'analyse une fois dans un
 processus à part et ne range en base que le résultat : les **runs** (zone, heures, joueurs du groupe d'après les
-drapeaux du journal, combats de boss). Plusieurs membres du même groupe : un seul run (même instance, heures qui se
+drapeaux du journal, combats de boss) ; un passage dans l'instance sans aucun combat n'est pas un run. Plusieurs
+membres du même groupe : un seul run (même instance, heures qui se
 chevauchent, un joueur en commun), avec toutes les sources. Page `/journaux` (membres) : une carte par run, filtre
 donjons / raids ; `/journaux/<id>` : dégâts, soins, dégâts subis, morts, lancers et effets par section (`combatdetails.py`).
 
@@ -615,9 +630,20 @@ donjons / raids ; `/journaux/<id>` : dégâts, soins, dégâts subis, morts, lan
 `COMBAT_LOG_VERSION` 22, journal avancé) : sections = combats de boss (`ENCOUNTER_START`/`END`) et paquets de trash
 (20 s sans dégâts du groupe : paquet suivant). Bloc avancé de 19 champs sur Forever (17 sur le jeu actuel), repéré à
 sa forme ; dégâts sans le dépassement, soins sans le trop-plein, `SWING_DAMAGE` + `SWING_DAMAGE_LANDED` du même coup
-comptés une fois, familiers rangés sous leur maître. Les détails du run viennent de l'enregistrement le plus complet.
+comptés une fois, familiers rangés sous leur maître. `UNIT_DIED` terminé par 1 (inconscient : Feindre la mort du
+chasseur) n'est pas une mort. Les détails du run viennent de l'enregistrement le plus complet.
 `COMBAT_ANALYSIS` (db.py) : version de l'analyse ; au démarrage, les envois analysés par une version plus ancienne et
-dont le fichier est encore là sont relancés. Pas encore lus : niveau d'objet, talents (`COMBATANT_INFO`), positions.
+dont le fichier est encore là sont relancés.
+
+**Joueurs des runs** : au début de chaque combat de boss, le journal avancé écrit `COMBATANT_INFO` pour chaque joueur
+(Forever : GUID, camp, force, agilité, endurance, intelligence, esprit, 16 zéros, armure, spé du jeu, `[talents
+(nœud, ?, rang)]`, JcJ, `[19 emplacements (objet, niveau d'objet, …)]`, `[effets actifs]`). Le site en garde les
+talents (par nœud de l'arbre : classe, spé et points en sont déduits avec les arbres de `talent_trees`), l'équipement
+avec le niveau de chaque objet, la moyenne (sans chemise ni tabard), les stats et les effets. Ce que le journal ne donne
+pas (run sans boss, journal non avancé) vient de l'armurerie (`combat_players` : fiche, talents, équipement ; Forever
+ne donne pas le niveau des objets portés, pris dans le catalogue). Le journal passe avant l'armurerie. Page d'un
+joueur : onglets **Talents** (les trois arbres complets, comme sur la fiche perso) et **Équipement** (objets, niveau
+d'objet, caractéristiques). Pas encore lus : positions.
 
 **Textes des sorts** : l'analyse relève aussi les sorts lancés ou reçus par le groupe (numéro et nom, juste après les 8
 champs de base des lignes `SPELL_…` / `RANGE_…`). La synchro de nuit demande leur icône à Blizzard (et le texte du jeu
@@ -664,6 +690,7 @@ wowplanner/
   config.py            lecture du .env
   db.py                SQLite : tout l'accès à la base (sorties, persos, recettes, commandes, hôtel des ventes…)
   combatlog.py         journaux de combat : lecture des lignes, découpage en runs (donjons et raids)
+  combatdetails.py     journaux de combat : dégâts, soins, morts, lancers, effets, talents et équipement (COMBATANT_INFO)
   backup.py            sauvegarde de la base (chaque nuit, et python -m wowplanner.backup), rotation
 
   # Discord (cogs/)
@@ -721,7 +748,7 @@ wowplanner/
   webquests.py         quêtes des fiches de donjon, compteur de la chasse au trésor
   webassistant.py      page Conseiller IA (jeton personnel) et serveur MCP (POST /mcp)
   static/aide/         captures de la page d'aide (+ shots.json : tailles et repères)
-addon/WowPlanner/      addon WoW (Lua) : prix dans les infobulles, relevé de l'inventaire
+addon/WowPlanner/      addon WoW (Lua) : prix dans les infobulles, relevé de l'inventaire, quêtes de donjon, réputation Commerce, journal de combat
 client/                client local (lien entre l'addon et le site), construit par .github/workflows/client.yml
 deploy/                service systemd, envoi des sauvegardes sur un NAS (backup-nas.sh)
 tools/aide/            base et site de démonstration, prise des captures de l'aide (Playwright)
