@@ -38,6 +38,10 @@ LOG = [
     hit("12/3 21:01:02.000", STRANGER, "Passant-Forever", "0x548"),  # pas du groupe : ignoré
     '12/3 21:02:00.000  ENCOUNTER_START,2741,"Rhahk\'Zor",1,5,36',
     hit("12/3 21:02:10.000", ME, "Elwyn-Forever", "0x511"),
+    f'12/3 21:02:20.000  SPELL_AURA_APPLIED,{MOB},"Rhahk\'Zor",0xa48,0x0,{ME},"Elwyn-Forever",0x511,0x0,'
+    '6304,"Coup de poing de Rhahk\'Zor",0x1,DEBUFF',
+    f'12/3 21:02:21.000  SPELL_CAST_SUCCESS,{STRANGER},"Passant-Forever",0x548,0x0,{MOB},"Rhahk\'Zor",0xa48,0x0,'
+    '9999,"Sort du passant",0x1',  # ni lancé ni reçu par le groupe : pas relevé
     '12/3 21:03:00.000  ENCOUNTER_END,2741,"Rhahk\'Zor",1,5,1,50000',
     # Mort, retour en fantôme depuis l'entrée : toujours le même run.
     '12/3 21:10:00.000  ZONE_CHANGE,0,"Marche de l\'Ouest",0',
@@ -70,6 +74,7 @@ def test_runs_from_log():
     assert first.players == {ME: "Elwyn-Forever", MATE: "Bram-Forever"}
     assert [(e.name, e.success) for e in first.encounters] == [("Rhahk'Zor", True), ("Sneed", False)]
     assert first.encounters[0].end - first.encounters[0].start == 60
+    assert first.spells == {116: "Éclair de givre, rang 3", 6304: "Coup de poing de Rhahk'Zor"}
     assert second.zone == "Donjon d'Ombrecroc" and len(second.players) == 2
 
 
@@ -119,6 +124,8 @@ def test_merge_runs_of_the_same_group(tmp_path):
     assert merged["end_ts"] == datetime(2026, 12, 3, 20, 40, tzinfo=timezone.utc).timestamp()  # le plus tard des deux
     assert [e["name"] for e in merged["encounters"]] == ["Rhahk'Zor", "Sneed"]
     assert db.combat_runs("raid") == [] and len(db.combat_runs("donjon")) == 3
+    assert db.spells_to_read() == [116, 6304]  # sorts du groupe : texte à lire en jeu, icône à demander
+    assert db.spell_icons_to_fetch(10) == [(116, "Éclair de givre, rang 3"), (6304, "Coup de poing de Rhahk'Zor")]
 
     # Envoi retiré : le run reste avec l'autre source ; un run sans source disparaît.
     db.delete_combat_upload(a, now)
@@ -189,7 +196,8 @@ def test_upload_and_pages(tmp_path):
     assert gzip.decompress(stored.read_bytes()) == raw
     status, text = got["list"]
     assert status == 200 and "Les Mortemines" in text and "Donjon d&#x27;Ombrecroc" in text
-    assert 'href="/perso/' in text and "Passant" not in text  # membre de la guilde reconnu, inconnu du groupe exclu
+    assert "Bram</span> <small class=muted>(hors guilde)" in text and "Elwyn</span></li>" in text
+    assert "Passant" not in text  # joueur croisé, pas du groupe : exclu
     status, text = got["run"]
     assert status == 200 and "Rhahk&#x27;Zor" in text and "vaincu" in text and "échec" in text
     assert got["missing"] == 404
@@ -258,3 +266,66 @@ def test_client_sends_and_archives_logs(tmp_path, monkeypatch):
     assert not done.exists() and writing.exists() and (logs / "autre.txt").exists()
     assert list(settings.logs_sent) == [str(writing)]
     assert any("rangé dans Archives" in m for m in messages)
+
+
+def test_details_and_player_pages(tmp_path):
+    """Page d'un run avec dégâts et soins (données de la démo) : sections, timeline, fiche d'un joueur ; les cartes
+    de la liste ne contiennent aucun lien (un lien dans le lien de la carte casse la page)."""
+    aiohttp = pytest.importorskip("aiohttp")
+    import re
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tools"))
+    import combat_demo
+    from wowplanner.web import WebSite
+
+    db = Database(tmp_path / "t.db")
+    now = int(time.time())
+    db.conn.execute("INSERT INTO characters (user_id, name, wow_class, race, preferred_role, created_at) "
+                    "VALUES (5, 'Grom', 'guerrier', 'orc', 'tank', 0)")
+    db.conn.commit()
+    run, details = combat_demo.build_run(*combat_demo.RUNS[1])
+    upload = db.add_combat_upload(1, "d" * 64, "WoWCombatLog-x.txt", 1, 1, "-", 60, 0, now)
+    (run_id,) = db.store_combat_analysis(upload, {"runs": [run]}, now)
+    db.set_combat_run_details(run_id, details)
+    db.set_spell_icon(11567, None, now, "Frappe l'ennemi </script> fort.")  # Frappe héroïque
+    brd, brd_details = combat_demo.build_run(*combat_demo.RUNS[0])  # Thaurissan : tout le groupe y passe une fois
+    upload2 = db.add_combat_upload(1, "e" * 64, "WoWCombatLog-y.txt", 1, 1, "-", 60, 0, now)
+    (wipe_id,) = db.store_combat_analysis(upload2, {"runs": [brd]}, now)
+    db.set_combat_run_details(wipe_id, brd_details)
+    site = WebSite(db, lambda: None)
+    grom = combat_demo.guid("Grom")
+    got = {}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        async with aiohttp.ClientSession() as s:
+            for key, path in [("list", "/journaux"), ("run", f"/journaux/{run_id}"), ("wipe", f"/journaux/{wipe_id}"),
+                              ("boss", f"/journaux/{run_id}?section=boss"), ("seg", f"/journaux/{run_id}?section=s2"),
+                              ("player", f"/journaux/{run_id}/joueur/{grom}?section=trash"),
+                              ("nobody", f"/journaux/{run_id}/joueur/Player-0-0")]:
+                async with s.get(base + path) as r:
+                    got[key] = (r.status, await r.text())
+        await site.stop()
+
+    asyncio.run(scenario())
+    cards = re.findall(r'<a class="card run-card.*?</a>', got["list"][1], re.S)
+    cards = [c for c in cards if "Mortemines" in c]
+    assert len(cards) == 1 and "<a " not in cards[0][2:] and "Rhahk" not in cards[0]
+    assert "Grom" in cards[0] and "(hors guilde)" in cards[0]
+    status, text = got["run"]
+    assert status == 200 and 'class="tl"' in text and "Edwin VanCleef" in text and f"/joueur/{grom}" in text
+    assert 'class="wipe"' not in text and "Wipe</b>" not in text
+    status, text = got["wipe"]
+    assert status == 200 and '<g class="wipe">' in text and "Wipe</b>" in text and "dont 1 wipe(s)" in text
+    assert got["boss"][0] == got["seg"][0] == 200 and 'class="active">Boss' in got["boss"][1]
+    status, text = got["player"]
+    assert status == 200 and "Dégâts subis" in text and "Buffs et procs" in text and "Sorts lancés" in text
+    assert "Timeline des sorts" in text and 'class="ctl"' in text and "class=\"m inst\"" in text and "m aura" in text
+    assert 'id="spell-tips"' in text and 'data-spell="11567"' in text and r"Frappe l'ennemi \u003c/script> fort" in text
+    assert "Instantané" in text
+    assert "Sorts offensifs" in text and "Revanche" in text and "fiche du perso" in text
+    assert got["nobody"][0] == 404

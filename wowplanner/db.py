@@ -325,6 +325,7 @@ CREATE TABLE IF NOT EXISTS combat_runs (
     end_ts      REAL    NOT NULL,
     players     TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{guid, name}]
     encounters  TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{id, name, start, end, success, …}]
+    details     TEXT,  -- JSON : sections, joueurs (classe, spé, ilvl), dégâts et soins par section (voir webcombat.py)
     updated_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS combat_runs_start ON combat_runs (start_ts);
@@ -339,6 +340,19 @@ CREATE TABLE IF NOT EXISTS combat_run_sources (
 );
 CREATE INDEX IF NOT EXISTS combat_run_sources_run ON combat_run_sources (run_id);
 CREATE INDEX IF NOT EXISTS combat_run_sources_upload ON combat_run_sources (upload_id);
+-- Icônes des sorts vus dans les journaux de combat (API Blizzard), demandées une fois ; url NULL : pas trouvée.
+CREATE TABLE IF NOT EXISTS spell_icons (
+    spell_id   INTEGER PRIMARY KEY,
+    name       TEXT,
+    url        TEXT,
+    checked_at INTEGER,  -- NULL : pas encore demandée
+    description TEXT,    -- texte du jeu actuel (les valeurs chiffrées diffèrent de Forever)
+    -- Lu en jeu par l'addon (/wp sorts), envoyé par le client : le vrai texte de Forever.
+    game_name TEXT,
+    game_description TEXT,
+    game_locale TEXT,
+    game_read_at INTEGER  -- NULL : pas encore lu en jeu ; lu mais vide : sort inconnu du jeu
+);
 """
 
 
@@ -536,6 +550,14 @@ class Database:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(quests)")}
         if "rep_only" not in columns:  # relues à la prochaine synchro (quests_to_fetch) pour noter la réputation
             self.conn.execute("ALTER TABLE quests ADD COLUMN rep_only INTEGER")
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(combat_runs)")}
+        if "details" not in columns:  # v1.38 → v1.39 : dégâts et soins des runs
+            self.conn.execute("ALTER TABLE combat_runs ADD COLUMN details TEXT")
+        spell_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(spell_icons)")}
+        for column, kind in (("description", "TEXT"), ("game_name", "TEXT"), ("game_description", "TEXT"),
+                             ("game_locale", "TEXT"), ("game_read_at", "INTEGER")):
+            if column not in spell_columns:
+                self.conn.execute(f"ALTER TABLE spell_icons ADD COLUMN {column} {kind}")
         # Les joueurs déjà inscrits à des sorties sont membres du serveur de ces sorties.
         self.conn.execute(
             """INSERT OR IGNORE INTO guild_members (guild_id, user_id)
@@ -1757,6 +1779,11 @@ class Database:
                     (run_id, upload_id, run["start"], run["end"], run.get("lines") or 0, json.dumps(run)),
                 )
                 touched.add(run_id)
+                # Sorts vus : icône demandée à Blizzard (synchro de nuit), texte lu en jeu par l'addon (/wp sorts).
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO spell_icons (spell_id, name) VALUES (?, ?)",
+                    [(int(k), str(v)[:200]) for k, v in (run.get("spells") or {}).items() if str(k).isdigit()],
+                )
             for run_id in touched:
                 self._refresh_combat_run(run_id, now)
             first, last = analysis.get("first"), analysis.get("last")
@@ -1824,7 +1851,15 @@ class Database:
             """SELECT DISTINCT u.user_id FROM combat_run_sources s JOIN combat_uploads u ON u.id = s.upload_id
                WHERE s.run_id = ?""", (row["id"],))]
         return {**dict(row), "players": json.loads(row["players"]), "encounters": json.loads(row["encounters"]),
-                "uploaders": uploaders}
+                "details": json.loads(row["details"]) if row["details"] else None, "uploaders": uploaders}
+
+    def set_combat_run_details(self, run_id: int, details: dict[str, Any] | None) -> None:
+        """Range les détails d'un run, et note les sorts qu'il cite pour aller chercher leurs icônes."""
+        with self.conn:
+            self.conn.execute("UPDATE combat_runs SET details = ? WHERE id = ?",
+                              (json.dumps(details) if details is not None else None, run_id))
+        if details:
+            self.want_spell_icons({int(k): v.get("name", "") for k, v in (details.get("spell_info") or {}).items()})
 
     def combat_raw_expired(self, before: int) -> list[sqlite3.Row]:
         return self.conn.execute(
@@ -1834,3 +1869,74 @@ class Database:
     def mark_combat_raw_deleted(self, upload_id: int, now: int) -> None:
         with self.conn:
             self.conn.execute("UPDATE combat_uploads SET raw_deleted_at = ? WHERE id = ?", (now, upload_id))
+
+    # ------------------------------------------------------------ icônes des sorts (journaux de combat)
+
+    def want_spell_icons(self, spells: dict[int, str]) -> None:
+        """Note les sorts dont il faudra demander l'icône (sans toucher à ceux déjà connus)."""
+        with self.conn:
+            self.conn.executemany("INSERT OR IGNORE INTO spell_icons (spell_id, name) VALUES (?, ?)",
+                                  [(int(k), v) for k, v in spells.items() if int(k) > 0])
+
+    def spell_icons_to_fetch(self, limit: int) -> list[tuple[int, str]]:
+        rows = self.conn.execute(
+            "SELECT spell_id, name FROM spell_icons WHERE checked_at IS NULL ORDER BY spell_id LIMIT ?", (limit,)
+        ).fetchall()
+        return [(int(r[0]), r[1] or "") for r in rows]
+
+    def set_spell_icon(self, spell_id: int, url: str | None, now: int, description: str | None = None) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE spell_icons SET url = ?, checked_at = ?, description = ? WHERE spell_id = ?",
+                              (url, now, description, spell_id))
+
+    def spell_descriptions(self, ids: set[int] | list[int]) -> dict[int, tuple[str, bool]]:
+        """id → (texte, lu en jeu ?) : le texte de Forever lu par l'addon s'il existe, sinon celui du jeu actuel."""
+        ids = [int(i) for i in ids]
+        if not ids:
+            return {}
+        rows = self.conn.execute(
+            "SELECT spell_id, game_description, description FROM spell_icons "
+            "WHERE COALESCE(game_description, description) IS NOT NULL "
+            f"AND spell_id IN ({','.join('?' * len(ids))})", ids,
+        ).fetchall()
+        return {int(r[0]): (r[1], True) if r[1] else (r[2], False) for r in rows}
+
+    def spells_to_read(self, limit: int = 3000) -> list[int]:
+        """Sorts vus dans les journaux dont l'addon n'a pas encore lu le texte en jeu (liste mise dans Data.lua)."""
+        rows = self.conn.execute(
+            "SELECT spell_id FROM spell_icons WHERE game_read_at IS NULL ORDER BY spell_id LIMIT ?", (limit,)
+        ).fetchall()
+        return [int(r[0]) for r in rows]
+
+    def spells_version(self) -> str:
+        """Change quand la liste des sorts à lire en jeu change (ETag de Data.lua)."""
+        row = self.conn.execute(
+            "SELECT COUNT(*) || '.' || SUM(game_read_at IS NULL) || '.' || COALESCE(MAX(game_read_at), 0) "
+            "FROM spell_icons"
+        ).fetchone()
+        return str(row[0])
+
+    def set_game_spells(self, spells: list[tuple[int, str | None, str | None]], locale: str, now: int) -> int:
+        """Textes lus en jeu par l'addon : (id, nom, description), nom et description vides pour un sort que le jeu
+        ne connaît pas. Seuls les sorts vus dans un journal sont gardés ; un texte en français n'est pas remplacé par
+        un texte d'une autre langue. Renvoie le nombre de sorts mis à jour."""
+        done = 0
+        with self.conn:
+            for spell_id, name, description in spells:
+                cur = self.conn.execute(
+                    """UPDATE spell_icons SET game_name = ?, game_description = ?, game_locale = ?, game_read_at = ?
+                       WHERE spell_id = ? AND NOT (game_locale = 'frFR' AND ? != 'frFR' AND game_description IS NOT NULL)""",
+                    (name or None, description or None, locale, now, int(spell_id), locale),
+                )
+                done += cur.rowcount
+        return done
+
+    def spell_icons(self, ids: set[int] | list[int]) -> dict[int, str]:
+        ids = [int(i) for i in ids]
+        if not ids:
+            return {}
+        rows = self.conn.execute(
+            f"SELECT spell_id, url FROM spell_icons WHERE url IS NOT NULL AND spell_id IN ({','.join('?' * len(ids))})",
+            ids,
+        ).fetchall()
+        return {int(r[0]): r[1] for r in rows}

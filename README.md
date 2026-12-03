@@ -100,7 +100,7 @@ Intégrations → WoW Planner → `/admin`*. Le bot revérifie la permission à 
 
 ### Synchro des données (nuit et `/admin sync`)
 
-Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 10 étapes :
+Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 11 étapes :
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
@@ -110,7 +110,9 @@ Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.p
 7. les quêtes de donjon (Blizzard) ;
 8. le butin des boss (journal des rencontres Blizzard) ;
 9. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
-10. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
+10. les **icônes des sorts** vus dans les journaux de combat (Blizzard : par identifiant dans les données du jeu actuel,
+    sinon par nom exact ; demandées une fois) ;
+11. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
 
 **Nettoyage des persos introuvables** : un perso déclaré sur Discord (`/ajouter perso` ou `/admin ajouter perso`)
 que l'armurerie ne connaît toujours pas **2 jours après son ajout** est retiré, et son joueur est prévenu en MP.
@@ -121,7 +123,7 @@ Seule une réponse « introuvable » compte : une armurerie qui ne répond pas n
 - **Chaque nuit à 4 h** (fuseau `TIMEZONE`), tout seul. Les talents ne sont redemandés que s'ils ont plus d'une semaine, et seules les recettes nouvelles sont demandées. Si le bot était éteint à 4 h (ou au premier lancement), la synchro est rattrapée au démarrage dès que la dernière a plus de 20 h. Le bilan est dans les logs.
 - **`/admin sync`** : la même chose tout de suite, mais en forçant les talents et **toutes** les recettes. L'avancement s'affiche étape par étape. Si ça dépasse 15 minutes, Discord ne permet plus de mettre à jour la réponse : le bilan arrive en MP.
 
-Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 8 sont sautées. Une seule synchro à la fois.
+Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 8 et 10 sont sautées. Une seule synchro à la fois.
 
 **Quotas Blizzard** : 100 requêtes par seconde et 36 000 par heure. Le bot fait au plus 5 requêtes en parallèle et marque une pause d'une seconde entre deux persos ; s'il reçoit malgré tout un refus pour excès de requêtes, il patiente puis réessaie. Ordre de grandeur pour un `/admin sync` : environ 550 requêtes pour les talents, 6 par perso, 2 par recette. Avec 50 persos et 1 000 recettes, ça fait environ 3 000 requêtes, moins de 10 % du quota horaire. La synchro de nuit en fait beaucoup moins (persos et recettes nouvelles seulement).
 
@@ -598,6 +600,14 @@ drapeaux du journal, combats de boss). Plusieurs membres du même groupe : un se
 chevauchent, un joueur en commun), avec toutes les sources. Page `/journaux` (membres) : une carte par run, filtre
 donjons / raids ; `/journaux/<id>` : participants et combats de boss. Pas encore lus, faute d'un vrai journal de
 Forever pour vérifier leur place dans les lignes : dégâts, soins, niveau d'objet, talents (phase 2), positions (replay).
+
+**Textes des sorts** : l'analyse relève aussi les sorts lancés ou reçus par le groupe (numéro et nom, juste après les 8
+champs de base des lignes `SPELL_…` / `RANGE_…`). La synchro de nuit demande leur icône à Blizzard (et le texte du jeu
+actuel, faute de mieux : Blizzard ne publie ni les sorts de Forever ni ceux de Classic). Le vrai texte vient du jeu :
+`Data.lua` porte la liste des sorts pas encore lus (`WowPlannerData.spells`) ; en jeu, le bouton **Lire les
+descriptions des sorts** des réglages de l'addon (ou `/wp sorts`, jamais au chargement) les lit par paquets de 25
+(`Spell:ContinueOnSpellLoad`) dans `WowPlannerDB.spells` ; au `/reload` ou à la déconnexion, le client 1.7 les envoie
+sur `POST /api/addon/sorts`. La bulle d'un sort sur le site montre ce texte, sinon celui du jeu actuel (signalé).
 
 Exécutables du client : le workflow `.github/workflows/client.yml` (PyInstaller, addon inclus) les construit et
 les joint à une release GitHub quand on pousse un tag `client-v1.0.0` ; la page `/addon` renvoie vers la dernière

@@ -229,6 +229,10 @@ SlashCmdList.WOWPLANNER = function(text)
     if ns.toggleButton then ns.toggleButton() end
   elseif command == "reglages" or command == "réglages" or command == "options" then
     if ns.openSettings then ns.openSettings() end
+  elseif command == "sorts" then
+    -- Textes des sorts vus dans les journaux de combat, pour les bulles du site (lus à la demande, jamais au
+    -- chargement : quelques centaines de sorts).
+    if ns.readSpells then ns.readSpells() end
   elseif command:match("^journal") then
     -- /wp journal on | donjons | off : journal de combat tout le temps, en donjon et raid seulement, ou plus géré.
     local arg = command:match("^journal%s+(%S+)")
@@ -288,7 +292,7 @@ SlashCmdList.WOWPLANNER = function(text)
     else
       say("pas de quêtes de donjon dans les données : client WoW Planner 1.3 ou plus, puis /wp maj.")
     end
-    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp reglages : réglages (journal de combat…) · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
+    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
     if lastError then say("dernière erreur d'infobulle (à signaler) : " .. lastError) end
   end

@@ -10,6 +10,16 @@ synchro de nuit), et analysé une fois, dans un processus à part (combatlog.ana
 site. Seul le résultat est rangé en base et lu par les pages.
 
 Un journal envoyé pendant qu'il s'écrit encore sera renvoyé plus complet : le nouvel envoi remplace l'ancien.
+
+Détails d'un run (colonne combat_runs.details, remplie par l'analyse des montants ; sans eux, la page montre seulement
+les participants et les boss) :
+    {"segments": [{"key": "s1", "kind": "trash" | "boss", "name": "…", "start": ts, "end": ts, "success": bool|None}],
+     "players": {guid: {"class": "mage", "spec": "Givre", "ilvl": 34, "points": [0, 5, 26], "role": "dps"}},
+     "damage":  {clé de section: {guid: [[id du sort, nom, montant, coups, critiques], …]}},
+     "healing": {même forme},
+     "deaths":  [{"guid": …, "ts": …, "by": "nom de la source"}]}
+Le sort 0 est l'attaque au corps à corps. La durée d'une sélection est la somme des durées de ses sections (temps
+en combat) : DPS et HPS sont calculés dessus.
 """
 from __future__ import annotations
 
@@ -24,12 +34,28 @@ from concurrent.futures import Executor, ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from aiohttp import web
 
 from . import combatlog
 from .roles import LABELS as ROLE_LABELS
-from .webui import CLASS_COLORS, esc
+from .gamedata import class_label
+from .combatview import (
+    CAST_TIMELINE_SCRIPT,
+    SPELL_TIP_SCRIPT,
+    SPELL_TIP_STYLE,
+    CAST_TIMELINE_STYLE,
+    TIMELINE_STYLE,
+    cast_timeline_html,
+    SPELL_SIDES,
+    spell_icon_html,
+    spell_facts,
+    spell_side,
+    spell_tips_json,
+    timeline_svg,
+)
+from .webui import CLASS_COLORS, PAGE_TABS_SCRIPT, esc, page_tabs
 
 if TYPE_CHECKING:
     from .db import Database
@@ -48,15 +74,57 @@ KINDS = {"donjon": "Donjons", "raid": "Raids"}
 WEEKDAYS = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
 MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 
+# Icônes de rôle : celles du jeu (servies par Blizzard) qui les évoquent le mieux ; le jeu n'en publie pas d'autres.
+ROLE_ICONS = {
+    "tank": "https://render.worldofwarcraft.com/eu/icons/56/inv_shield_06.jpg",
+    "heal": "https://render.worldofwarcraft.com/eu/icons/56/spell_holy_flashheal.jpg",
+    "dps": "https://render.worldofwarcraft.com/eu/icons/56/inv_sword_04.jpg",
+}
+
+
+def role_icon(role: str | None, label: bool = False) -> str:
+    """Icône du rôle (tank, heal, DPS), nom du rôle en bulle ; avec label=True, le nom écrit à côté."""
+    text = ROLE_LABELS.get(role or "", "")
+    if role not in ROLE_ICONS:
+        return '<span class="ricon none" title="Rôle inconnu">?</span>' + (" —" if label else "")
+    img = (f'<img class="ricon {role}" src="{ROLE_ICONS[role]}" alt="{esc(text)}" title="{esc(text)}" '
+           'loading="lazy" width="18" height="18">')
+    return f'<span class="rlabel">{img}{esc(text)}</span>' if label else img
+
+
 STYLE = """<style>
-.runs { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; }
-a.run-card { display:block; color:inherit; text-decoration:none; padding:12px 16px 14px; }
-a.run-card:hover { border-color:var(--accent); }
-.run-card h2 { margin:2px 0 4px; font-size:17px; }
-.run-card .when { color:var(--muted); font-size:13px; margin-bottom:8px; }
-.run-card ul { list-style:none; margin:0; padding:0; columns:2; font-size:14px; }
-.run-card li { padding:1px 0; break-inside:avoid; }
-.run-card .bosses { margin-top:8px; font-size:13px; color:var(--muted); }
+.runs { display:grid; grid-template-columns:repeat(auto-fill,minmax(290px,1fr)); gap:14px; align-items:start; }
+a.card.run-card { display:flex; flex-direction:column; gap:6px; color:var(--text); text-decoration:none;
+  padding:12px 16px 14px; border-top:3px solid var(--accent); transition:border-color .15s, transform .15s; }
+a.card.run-card.raid { border-top-color:#ff8000; }
+a.card.run-card:hover { border-color:var(--accent); transform:translateY(-2px); }
+.run-card .rc-top { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:13px; }
+.run-card h2 { margin:0; font-size:18px; color:var(--text); }
+.run-card .when { color:var(--muted); font-size:13px; }
+.run-card .rc-players { list-style:none; margin:4px 0 0; padding:8px 0 0; border-top:1px solid var(--line);
+  display:grid; grid-template-columns:1fr 1fr; gap:3px 12px; font-size:14px; }
+.run-card .rc-players li { display:flex; align-items:center; gap:6px; min-width:0; white-space:nowrap; overflow:hidden;
+  text-overflow:ellipsis; }
+.rtag { flex:none; font-size:10px; font-weight:700; text-transform:uppercase; border-radius:4px; padding:1px 4px;
+  width:34px; text-align:center; background:var(--panel2); color:var(--muted); }
+.rtag.tank { color:#8fb3ff; } .rtag.heal { color:#7fff7f; } .rtag.dps { color:#ff9f7f; }
+.ricon { flex:none; width:18px; height:18px; vertical-align:-4px; border:1px solid var(--line); box-sizing:border-box; }
+.ricon.tank { border-color:#8fb3ff; } .ricon.heal { border-color:#7fff7f; } .ricon.dps { border-color:#ff9f7f; }
+.ricon.none { display:inline-block; text-align:center; font-size:11px; line-height:16px; color:var(--muted); }
+.rlabel { display:inline-flex; align-items:center; gap:6px; }
+.meter .who { display:flex; align-items:center; gap:6px; min-width:0; }
+.run-card .rc-foot { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:13px; color:var(--muted); }
+.prog { flex:1; height:6px; border-radius:3px; background:var(--panel2); overflow:hidden; }
+.prog i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+.phead { margin:0 0 12px; } .phead h2 { margin:0 0 2px; font-size:26px; }
+.run-title { margin:4px 0 0; font-size:18px; }
+.spells table { margin:4px 0 10px 36px; width:calc(100% - 36px); font-size:13px; }
+.spells.wide table { margin:0; width:100%; font-size:14px; }
+.spells td, .spells th { padding:4px 8px; }
+.up { display:inline-block; width:60px; height:6px; border-radius:3px; background:var(--panel2); margin-right:8px;
+  overflow:hidden; vertical-align:middle; } .up i { display:block; height:100%; background:var(--accent); }
+.kpi b + small { display:block; margin-top:2px; }
+.slabel { display:inline-flex; align-items:center; gap:6px; } .slabel .sicon { width:18px; height:18px; }
 .kind { display:inline-block; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em;
   border:1px solid var(--line); border-radius:999px; padding:0 8px; color:var(--muted); }
 .kind.raid { color:#ff8000; border-color:#ff8000; }
@@ -64,7 +132,67 @@ a.run-card:hover { border-color:var(--accent); }
 .filters a { border:1px solid var(--line); border-radius:999px; padding:3px 12px; color:var(--text); text-decoration:none; }
 .filters a.active { border-color:var(--accent); color:var(--accent); font-weight:700; }
 .win { color:#7fff7f; } .wipe { color:#ff7f7f; }
+tr.sgroup th { background:var(--panel); color:var(--muted); text-transform:uppercase; font-size:11px;
+  letter-spacing:.05em; border-top:1px solid var(--line); } tr.sgroup th small { text-transform:none; margin-left:6px; }
+.wipe-row { margin:4px 0; } .wipe-row > b { color:#ff4d4d; } .wipe-row ul { margin:2px 0 6px; }
+.sections { display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 14px; }
+.sections a { border:1px solid var(--line); border-radius:8px; padding:4px 10px; color:var(--text); text-decoration:none;
+  font-size:14px; background:var(--panel); }
+.sections a.active { border-color:var(--accent); color:var(--accent); font-weight:700; }
+.sections .sep { width:1px; background:var(--line); margin:0 4px; }
+.kpis { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 14px; }
+.kpi { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 14px; min-width:120px; }
+.kpi b { display:block; font-size:20px; } .kpi small { color:var(--muted); }
+td.num, th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.pname { position:relative; display:inline-block; cursor:help; font-weight:600; }
+.pcard { display:none; position:absolute; left:0; top:100%; z-index:20; width:250px; margin-top:4px;
+  background:var(--panel2); border:1px solid var(--accent); border-radius:10px; padding:10px 12px;
+  box-shadow:0 8px 24px rgba(0,0,0,.45); font-weight:400; color:var(--text); }
+.pname:hover .pcard, .pname:focus-within .pcard { display:block; }
+.pcard .tree { display:grid; grid-template-columns:1fr auto; gap:2px 10px; margin:6px 0; font-size:13px; }
+.pcard .tree .top { color:var(--accent); font-weight:700; }
+.meter { margin:0; border-bottom:1px solid var(--line); }
+.meter summary { display:grid; grid-template-columns:26px minmax(110px,190px) 1fr 92px 70px 52px; gap:10px;
+  align-items:center; padding:6px 4px; cursor:pointer; list-style:none; }
+.meter summary::-webkit-details-marker { display:none; }
+.meter summary:hover { background:var(--panel); }
+.meter .rank { color:var(--muted); text-align:right; }
+.meter .bar { height:16px; border-radius:4px; background:var(--panel); overflow:hidden; }
+.meter .bar i { display:block; height:100%; border-radius:4px; opacity:.85; }
+.meter .val { text-align:right; font-variant-numeric:tabular-nums; }
+.meter .ps { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
+.group-wrap { overflow:visible; }  /* la bulle d'un joueur dépasse du tableau */
+.demo-banner { background:#5f07b6; color:#fff; border-radius:8px; padding:6px 12px; margin:0 0 12px; font-size:14px; }
+.spells table { background:var(--panel); border:1px solid var(--line); border-collapse:collapse; }
+/* Pages des journaux : design carré, sans coins arrondis. */
+.combat .tabs button, .combat .table-wrap, .combat .card, .combat .rtag, .combat .prog, .combat .prog i,
+.combat .up, .combat .kpi, .combat .sections a, .combat .filters a, .combat .kind, .combat .pcard,
+.combat .demo-banner, .combat .meter .bar, .combat .meter .bar i, .combat .sicon, .combat button { border-radius:0; }
 </style>"""
+
+
+# Arbres de talents de chaque classe, dans l'ordre du jeu (répartition des points dans la bulle d'un joueur).
+TALENT_TREES = {
+    "guerrier": ("Armes", "Fureur", "Protection"), "paladin": ("Sacré", "Protection", "Vindicte"),
+    "chasseur": ("Maîtrise des bêtes", "Précision", "Survie"), "voleur": ("Assassinat", "Combat", "Finesse"),
+    "pretre": ("Discipline", "Sacré", "Ombre"), "chaman": ("Élémentaire", "Amélioration", "Restauration"),
+    "mage": ("Arcanes", "Feu", "Givre"), "demoniste": ("Affliction", "Démonologie", "Destruction"),
+    "druide": ("Équilibre", "Combat farouche", "Restauration"),
+}
+CLASS_NAMES = {k: class_label(k) for k in TALENT_TREES}
+
+
+# Changer de section garde l'onglet ouvert (Dégâts, Soins…), noté dans l'adresse (#soins).
+KEEP_TAB_SCRIPT = """<script>
+document.querySelectorAll(".sections a").forEach(a => a.addEventListener("click", () => {
+  a.href = a.href.split("#")[0] + location.hash;
+}));
+</script>"""
+
+
+def _n(value: float) -> str:
+    """12345.6 → « 12 346 » (espace fine insécable entre les milliers)."""
+    return f"{round(value):,}".replace(",", "\u202f")
 
 
 def _gzip_ok(path: Path) -> bool:
@@ -87,6 +215,7 @@ class CombatPages:
         router.add_post("/api/addon/journaux", self.api_upload)
         router.add_get("/journaux", self.list_page)
         router.add_get("/journaux/{run_id:\\d+}", self.run_page)
+        router.add_get("/journaux/{run_id:\\d+}/joueur/{guid}", self.player_page)
         app.on_startup.append(self._resume)
         app.on_cleanup.append(self._shutdown)
 
@@ -228,15 +357,49 @@ class CombatPages:
         chars = self.site.db.guild_characters(gid) if gid else self.site.db.all_characters()
         return {c.name.lower(): c for c in chars}
 
-    def _player(self, player: dict[str, Any], guild: dict[str, Any], with_role: bool = True) -> str:
+    def _player(self, player: dict[str, Any], guild: dict[str, Any], with_role: bool = True, link: bool = True) -> str:
         name = combatlog.player_name(player["name"])
         c = guild.get(name.lower())
         if c is None:
             return f'<span title="{esc(player["name"])} (hors guilde)">{esc(name)}</span>'
         role = (f' <span class="role">{esc(ROLE_LABELS.get(c.preferred_role, ""))}</span>'
                 if with_role and c.preferred_role else "")
-        return (f'<a href="/perso/{c.id}" style="color:{CLASS_COLORS.get(c.wow_class, "inherit")}">{esc(name)}</a>'
-                f"{role}")
+        color = CLASS_COLORS.get(c.wow_class, "inherit")
+        if not link:  # dans une carte, déjà un lien : pas de lien dans le lien (le navigateur casserait la carte)
+            return f'<span class="member" style="color:{color}">{esc(name)}</span>{role}'
+        return f'<a href="/perso/{c.id}" style="color:{color}">{esc(name)}</a>{role}'
+
+    def _card(self, run: dict[str, Any], guild: dict[str, Any]) -> str:
+        """Carte d'un run. Toute la carte est un lien : rien de cliquable dedans (un lien dans un lien casse la page)."""
+        info = (run.get("details") or {}).get("players") or {}
+        order = {"tank": 0, "heal": 1, "dps": 2}
+        people = []
+        for p in run["players"]:
+            name = combatlog.player_name(p["name"])
+            c = guild.get(name.lower())
+            role = (info.get(p["guid"]) or {}).get("role") or (c.preferred_role if c else None)
+            wow_class = (info.get(p["guid"]) or {}).get("class") or (c.wow_class if c else "")
+            people.append((order.get(role, 3), name.lower(), name, role, wow_class, c is not None))
+        players = "".join(
+            f'<li>{role_icon(role)}'
+            f'<span style="color:{CLASS_COLORS.get(wow_class, "inherit")}">{esc(name)}</span>'
+            f'{"" if member else " <small class=muted>(hors guilde)</small>"}</li>'
+            for _, _, name, role, wow_class, member in sorted(people)
+        )
+        enc = run["encounters"]
+        names = {e["name"] for e in enc}
+        kills = len({e["name"] for e in enc if e.get("success")})
+        wipes = sum(1 for e in enc if e.get("success") is False)
+        progress = (f'<span class="prog"><i style="width:{kills / len(names):.0%}"></i></span>'
+                    f"<span>{kills}/{len(names)} boss{f' · {wipes} échec(s)' if wipes else ''}</span>"
+                    if names else '<span class="muted">Pas de boss enregistré</span>')
+        start, end = self._when(run["start_ts"]), self._when(run["end_ts"])
+        return f"""<a class="card run-card {esc(run['kind'])}" href="/journaux/{run['id']}">
+<div class="rc-top"><span class="kind {esc(run['kind'])}">{esc(run['kind'])}</span><span>{self._day(run['start_ts'])}</span></div>
+<h2>{esc(run['zone'])}</h2>
+<div class="when">{start:%H:%M} → {end:%H:%M} · {self._duration(run['end_ts'] - run['start_ts'])}</div>
+<ul class="rc-players">{players}</ul>
+<div class="rc-foot">{progress}</div></a>"""
 
     @staticmethod
     def _bosses(run: dict[str, Any]) -> str:
@@ -277,16 +440,7 @@ class CombatPages:
             f'<a href="/journaux{f"?type={k}" if k else ""}" class="{"active" if k == kind else ""}">{label}</a>'
             for k, label in ((None, "Tous"), *KINDS.items())
         )
-        cards = []
-        for run in runs:
-            players = "".join(f"<li>{self._player(p, guild)}</li>" for p in run["players"])
-            cards.append(f"""<a class="card run-card" href="/journaux/{run['id']}">
-<span class="kind {esc(run['kind'])}">{esc(run['kind'])}</span>
-<h2>{esc(run['zone'])}</h2>
-<div class="when">{self._day(run['start_ts'])} · {self._when(run['start_ts']):%H:%M} → {self._when(run['end_ts']):%H:%M}
-({self._duration(run['end_ts'] - run['start_ts'])})</div>
-<ul>{players}</ul>
-<div class="bosses">{self._bosses(run)}</div></a>""")
+        cards = [self._card(run, guild) for run in runs]
         empty = """<section class="card admin-sec"><p>Aucun run pour l'instant.</p><ol>
 <li>En jeu : <code>/wp reglages</code>, coche <b>Enregistrer le journal de combat</b> (seulement en donjon et en raid)
 et <b>Journal de combat avancé</b>.</li>
@@ -301,12 +455,14 @@ WoW Planner). Un run enregistré par plusieurs membres du groupe n'apparaît qu'
 <nav class="filters">{chips}</nav>
 {f'<div class="runs">{"".join(cards)}</div>' if cards else empty}
 {mine}"""
-        return self.pages._render(request, "Journaux de combat", "journaux", body)
+        return self.pages._render(request, "Journaux de combat", "journaux", f'<div class="combat">{body}</div>')
 
     async def run_page(self, request: web.Request) -> web.Response:
         run = self.site.db.combat_run(int(request.match_info["run_id"]))
         if run is None:
             raise web.HTTPNotFound(text="Run introuvable (supprimé, ou adresse erronée).")
+        if run.get("details"):
+            return self._details_page(request, run)
         guild = self._guild()
         rows = "".join(
             f"<tr><td>{self._player(p, guild, with_role=False)}</td><td>{self._role(p, guild)}</td>"
@@ -342,13 +498,418 @@ WoW Planner). Un run enregistré par plusieurs membres du groupe n'apparaît qu'
 <p class="muted">Dégâts, soins, niveau d'objet et talents : en préparation (la lecture des montants sera calibrée sur un
 vrai journal de WoW Forever).</p></section>
 <section class="card admin-sec"><h2>Combats de boss</h2>{fights_table}</section>"""
-        return self.pages._render(request, run["zone"], "journaux", body)
+        return self.pages._render(request, run["zone"], "journaux", f'<div class="combat">{body}</div>')
+
+    # ------------------------------------------------------------ détail : dégâts et soins
+
+    def _details_page(self, request: web.Request, run: dict[str, Any]) -> web.Response:
+        sel = Selection(run, request.query.get("section", "tout"))
+        guild, names = self._guild(), sel.names
+        damage, healing = sel.spells("damage"), sel.spells("healing")
+        group_dmg = sum(spell_sum(v) for v in damage.values())
+        group_heal = sum(spell_sum(v) for v in healing.values())
+        spell_info = sel.details.get("spell_info") or {}
+        icons = self.site.db.spell_icons({int(k) for k in spell_info})
+        tips = self._spell_tips(sel, {int(k) for k in spell_info})
+
+        def meter(data: dict[str, dict[int, list[Any]]], unit: str) -> str:
+            ranked = sorted(((spell_sum(spells), guid, spells) for guid, spells in data.items()), reverse=True)
+            if not ranked or ranked[0][0] <= 0:
+                return '<p class="muted">Rien dans cette sélection.</p>'
+            best, total = ranked[0][0], sum(r[0] for r in ranked)
+            rows = []
+            for rank, (amount, guid, spells) in enumerate(ranked, 1):
+                rows.append(f"""<details class="meter"><summary><span class="rank">{rank}</span>
+<span class="who">{role_icon(sel.info(guid).get("role"))}{self._name(run, sel, guid, guild)}</span>
+<span class="bar"><i style="width:{amount / best:.1%};background:{self._color(sel, guid, guild)}"></i></span>
+<span class="val">{_n(amount)}</span><span class="ps">{_n(amount / sel.seconds)} {unit}</span>
+<span class="ps">{amount / total:.0%}</span></summary>{spell_table(spells, amount, False, icons, spell_info)}</details>""")
+            return "".join(rows)
+
+        order = {"tank": 0, "heal": 1, "dps": 2}
+        guids = sorted(names, key=lambda g: (order.get(sel.info(g).get("role"), 3), -spell_sum(damage.get(g, {}))))
+        died: dict[str, int] = {}
+        for d in sel.deaths:
+            died[d["guid"]] = died.get(d["guid"], 0) + 1
+        header = "".join(
+            f"<tr><td>{self._name(run, sel, g, guild)}</td><td>{role_icon(sel.info(g).get('role'), True)}</td>"
+            f'<td class="num">{sel.info(g).get("ilvl") or "—"}</td>'
+            f'<td class="num">{_n(spell_sum(damage.get(g, {})) / sel.seconds)}</td>'
+            f'<td class="num">{_n(spell_sum(healing.get(g, {})) / sel.seconds)}</td>'
+            f'<td class="num">{died.get(g, "")}</td></tr>'
+            for g in guids
+        )
+        in_wipe = {id(d) for w in sel.party_wipes for d in w["deaths"]}
+        deaths = [(d["ts"], combatlog.player_name(names.get(d["guid"], "?"))) for d in sel.deaths if id(d) not in in_wipe]
+        wipes = [(w["ts"], [combatlog.player_name(names.get(d["guid"], "?")) for d in w["deaths"]])
+                 for w in sel.party_wipes]
+        who = {g: (combatlog.player_name(names[g]), self._color(sel, g, guild)) for g in names}
+        fights = "".join(
+            f"<tr><td>{self._when(s['start']):%H:%M:%S}</td><td><a href=\"{sel.href(run, s['key'])}\">"
+            f"<b>{esc(s['name'])}</b></a></td><td>{'<span class=win>vaincu</span>' if s.get('success') else '<span class=wipe>échec</span>'}</td>"
+            f"<td class=\"num\">{self._duration(s['end'] - s['start'])}</td></tr>"
+            for s in sel.bosses
+        ) or '<tr><td colspan="4" class="muted">Aucun combat de boss.</td></tr>'
+        def death_li(d: dict[str, Any]) -> str:
+            return (f"<li>{self._when(d['ts']):%H:%M:%S} · {self._name(run, sel, d['guid'], guild)} tué(e) par "
+                    f"{esc(d.get('by') or '?')}</li>")
+
+        entries = [(d["ts"], death_li(d)) for d in sel.deaths if id(d) not in in_wipe]
+        entries += [(w["ts"], f'<li class="wipe-row"><b>☠ Wipe</b> à {self._when(w["ts"]):%H:%M:%S} sur '
+                              f'{esc(w["segment"]["name"])} : plus personne en vie ({len(w["deaths"])} morts)'
+                              f'<ul>{"".join(death_li(d) for d in w["deaths"])}</ul></li>')
+                    for w in sel.party_wipes]
+        death_rows = "".join(html for _, html in sorted(entries, key=lambda e: e[0]))
+        tabs = [
+            ("degats", "⚔️ Dégâts", sel.timeline("damage", "DPS", deaths, players=who, wipes=wipes) + meter(damage, "DPS")),
+            ("soins", "✚ Soins", sel.timeline("healing", "HPS", deaths, players=who, wipes=wipes) + meter(healing, "HPS")),
+            ("boss", f"Combats de boss ({len(sel.bosses)})",
+             '<div class="table-wrap"><table><thead><tr><th>Heure</th><th>Boss</th><th>Résultat</th>'
+             f'<th class="num">Durée</th></tr></thead><tbody>{fights}</tbody></table></div>'),
+            ("morts", f"Morts ({len(sel.deaths)})", f"<ul>{death_rows}</ul>" if death_rows
+             else '<p class="muted">Personne n\'est mort dans cette sélection. 🎉</p>'),
+        ]
+        body = f"""{self._head(run, sel)}
+<div class="kpis"><div class="kpi"><small>Temps en combat</small><b>{self._duration(sel.seconds)}</b></div>
+<div class="kpi"><small>DPS du groupe</small><b>{_n(group_dmg / sel.seconds)}</b></div>
+<div class="kpi"><small>HPS du groupe</small><b>{_n(group_heal / sel.seconds)}</b></div>
+<div class="kpi"><small>Boss vaincus</small><b>{sel.kills} / {len(sel.boss_names)}</b>{f"<small>{sel.wipes} échec(s)</small>" if sel.wipes else ""}</div>
+<div class="kpi"><small>Morts</small><b>{len(sel.deaths)}</b>{f"<small>dont {len(sel.party_wipes)} wipe(s)</small>" if sel.party_wipes else ""}</div></div>
+<section class="card admin-sec"><h2>Le groupe</h2>
+<div class="table-wrap group-wrap"><table><thead><tr><th>Perso</th><th>Rôle</th><th class="num">Niveau d'objet</th>
+<th class="num">DPS</th><th class="num">HPS</th><th class="num">Morts</th></tr></thead><tbody>{header}</tbody></table></div>
+<p class="muted">Survole un nom pour sa spé et ses talents, clique dessus pour tout son combat. Clique sur une ligne des
+dégâts ou des soins pour le détail par sort.</p></section>
+{page_tabs(tabs, "Détail du run", "degats")}"""
+        return self.pages._render(request, run["zone"], "journaux",
+                                  f'{CAST_TIMELINE_STYLE}{SPELL_TIP_STYLE}<div class="combat">{body}</div>{tips}',
+                                  PAGE_TABS_SCRIPT + KEEP_TAB_SCRIPT + SPELL_TIP_SCRIPT)
+
+    async def player_page(self, request: web.Request) -> web.Response:
+        run = self.site.db.combat_run(int(request.match_info["run_id"]))
+        guid = request.match_info["guid"]
+        if run is None or not run.get("details") or guid not in {p["guid"] for p in run["players"]}:
+            raise web.HTTPNotFound(text="Joueur ou run introuvable.")
+        sel = Selection(run, request.query.get("section", "tout"), guid)
+        guild = self._guild()
+        p = sel.info(guid)
+        full = sel.names[guid]
+        name = combatlog.player_name(full)
+        c = guild.get(name.lower())
+        wow_class = p.get("class") or (c.wow_class if c else "")
+        color = CLASS_COLORS.get(wow_class, "inherit")
+        damage = sel.spells("damage").get(guid, {})
+        healing = sel.spells("healing").get(guid, {})
+        group_dmg = sum(spell_sum(v) for v in sel.spells("damage").values()) or 1
+        group_heal = sum(spell_sum(v) for v in sel.spells("healing").values()) or 1
+        dmg, heal = spell_sum(damage), spell_sum(healing)
+        taken = sel.rows("taken").get(guid, [])
+        taken_total = sum(r[2] for r in taken)
+        casts = sel.rows("casts").get(guid, [])
+        auras = sel.rows("auras").get(guid, [])
+        deaths = [d for d in sel.deaths if d["guid"] == guid]
+        points = p.get("points") or []
+        trees = " · ".join(f"{esc(t)} {n}" for t, n in zip(TALENT_TREES.get(wow_class, ()), points))
+        minutes = sel.seconds / 60
+        spell_info = sel.details.get("spell_info") or {}
+        events, spans = sel.player_events(guid)
+        ids = {int(k) for k in spell_info} | set(damage) | set(healing)
+        icons = self.site.db.spell_icons(ids)
+        tips = self._spell_tips(sel, ids)
+
+        def slabel(spell_id: int, label: str) -> str:
+            school = (spell_info.get(str(spell_id)) or {}).get("school", "")
+            return (f'<span class="slabel" data-spell="{int(spell_id)}">'
+                    f'{spell_icon_html(spell_id, label, icons, school)}{esc(label)}</span>')
+
+        ally_ids = {int(k) for k in healing}
+        cast_rows = ""
+        for side, title in SPELL_SIDES:  # offensifs, puis sur les alliés (soins, absorptions)
+            mine = [r for r in casts if spell_side(r[0], spell_info, ally_ids) == side]
+            if mine:
+                cast_rows += (f'<tr class="sgroup"><th colspan="3">{esc(title)} '
+                              f'<small>{_n(sum(r[2] for r in mine))} lancers</small></th></tr>')
+                cast_rows += "".join(
+                    f"<tr><td>{slabel(r[0], r[1])}</td><td class=\"num\">{_n(r[2])}</td>"
+                    f"<td class=\"num\">{r[2] / minutes:.1f}</td></tr>"
+                    for r in sorted(mine, key=lambda r: -r[2])
+                )
+        kinds = {"buff": "Buff", "debuff": "Débuff", "proc": "Proc"}
+        aura_rows = "".join(
+            f"<tr><td>{slabel(r[0], r[1])}</td><td>{kinds.get(r[2], esc(r[2]))}</td><td class=\"num\">{_n(r[3])}</td>"
+            f'<td class="num"><span class="up"><i style="width:{min(1, r[4] / sel.seconds):.0%}"></i></span>'
+            f"{min(1, r[4] / sel.seconds):.0%}</td></tr>"
+            for r in sorted(auras, key=lambda r: (r[2] != "proc", -r[4]))
+        )
+        taken_rows = "".join(
+            f"<tr><td>{esc(r[1])}</td><td>{esc(r[0])}</td><td class=\"num\">{_n(r[2])}</td>"
+            f"<td class=\"num\">{r[2] / taken_total:.0%}</td><td class=\"num\">{_n(r[3])}</td>"
+            f"<td class=\"num\">{_n(r[2] / r[3] if r[3] else 0)}</td></tr>"
+            for r in sorted(taken, key=lambda r: -r[2])
+        )
+        empty = '<p class="muted">Rien dans cette sélection.</p>'
+        table = '<div class="table-wrap"><table><thead><tr>{}</tr></thead><tbody>{}</tbody></table></div>'
+        death_list = "".join(f"<li>{self._when(d['ts']):%H:%M:%S} · tué(e) par {esc(d.get('by') or '?')}</li>"
+                             for d in deaths)
+        main_kind = "healing" if p.get("role") == "heal" else "damage"
+        my_deaths = [(d["ts"], name) for d in deaths]
+        timeline = (cast_timeline_html(sel.chosen, events, spans, spell_info, icons, my_deaths, ally_ids)
+                    if events or spans else "")
+        tabs = [
+            ("timeline", "⏱ Timeline des sorts", timeline or empty),
+            ("degats", "⚔️ Dégâts", (sel.timeline("damage", "DPS", my_deaths, guid)
+                                    + spell_table(damage, dmg, True, icons, spell_info)) if dmg else empty),
+            ("soins", "✚ Soins", (sel.timeline("healing", "HPS", my_deaths, guid)
+                                 + spell_table(healing, heal, True, icons, spell_info)) if heal else empty),
+            ("sorts", f"Sorts lancés ({sum(r[2] for r in casts)})",
+             table.format("<th>Sort</th><th class=\"num\">Lancers</th><th class=\"num\">Par minute</th>", cast_rows)
+             if cast_rows else empty),
+            ("effets", "Buffs et procs",
+             table.format("<th>Effet</th><th>Type</th><th class=\"num\">Applications</th>"
+                          "<th class=\"num\">Temps actif</th>", aura_rows) if aura_rows else empty),
+            ("subis", "Dégâts subis",
+             table.format("<th>Capacité</th><th>Source</th><th class=\"num\">Total</th><th class=\"num\">Part</th>"
+                          "<th class=\"num\">Coups</th><th class=\"num\">Moyenne</th>", taken_rows)
+             if taken_rows else empty),
+            ("morts", f"Morts ({len(deaths)})", f"<ul>{death_list}</ul>" if death_list
+             else '<p class="muted">Pas mort dans cette sélection. 🎉</p>'),
+        ]
+        member = (f'<a href="/perso/{c.id}">fiche du perso</a>' if c else "hors guilde")
+        body = f"""{self._head(run, sel, back=True)}
+<div class="phead"><h2 style="color:{color}">{esc(name)}</h2>
+<span class="muted">{esc(full)} · {esc(" ".join(x for x in (p.get("spec") or "", CLASS_NAMES.get(wow_class, "")) if x))}
+· {role_icon(p.get("role"), True)} · niveau d'objet {p.get("ilvl") or "—"}{f" · {trees}" if trees else ""}
+· {member}</span></div>
+<div class="kpis"><div class="kpi"><small>Dégâts</small><b>{_n(dmg)}</b><small>{_n(dmg / sel.seconds)} DPS · {dmg / group_dmg:.0%} du groupe</small></div>
+<div class="kpi"><small>Soins</small><b>{_n(heal)}</b><small>{_n(heal / sel.seconds)} HPS · {heal / group_heal:.0%} du groupe</small></div>
+<div class="kpi"><small>Dégâts subis</small><b>{_n(taken_total)}</b><small>{_n(taken_total / sel.seconds)} par seconde</small></div>
+<div class="kpi"><small>Sorts lancés</small><b>{_n(sum(r[2] for r in casts))}</b><small>{sum(r[2] for r in casts) / minutes:.1f} par minute</small></div>
+<div class="kpi"><small>Morts</small><b>{len(deaths)}</b></div></div>
+{page_tabs(tabs, "Combat du joueur", "timeline" if timeline else "soins" if main_kind == "healing" else "degats")}"""
+        return self.pages._render(request, f"{name} · {run['zone']}", "journaux",
+                                  f'{CAST_TIMELINE_STYLE}{SPELL_TIP_STYLE}<div class="combat">{body}</div>{tips}',
+                                  PAGE_TABS_SCRIPT + KEEP_TAB_SCRIPT + CAST_TIMELINE_SCRIPT + SPELL_TIP_SCRIPT)
+
+    # ------------------------------------------------------------ morceaux communs
+
+    def _head(self, run: dict[str, Any], sel: Selection, back: bool = False) -> str:
+        total = run["end_ts"] - run["start_ts"]
+        demo = ('<div class="demo-banner">Données inventées (démo du rendu) : les vrais chiffres arriveront avec les '
+                "journaux de Forever.</div>" if sel.details.get("demo") else "")
+        link = (f'<a href="{sel.href(run, sel.wanted)}">← {esc(run["zone"])}</a>' if back
+                else '<a href="/journaux">← Journaux de combat</a>')
+        title = f'<p class="run-title"><b>{esc(run["zone"])}</b></p>' if back else f'<h1 class="title">{esc(run["zone"])}</h1>'
+        return f"""{STYLE}{TIMELINE_STYLE}
+{demo}<p>{link}</p>
+<span class="kind {esc(run['kind'])}">{esc(run['kind'])}</span>
+{title}
+<p class="sub">{self._day(run['start_ts'])}, de {self._when(run['start_ts']):%H:%M} à {self._when(run['end_ts']):%H:%M}
+({self._duration(total)}) · {len(run['uploaders'])} enregistrement(s) fusionné(s).</p>
+<nav class="sections" aria-label="Sections du run">{sel.chips(run)}</nav>"""
+
+    def _spell_tips(self, sel: Selection, ids: set[int]) -> str:
+        """Bulles des sorts : nom, école, incantation et durée lues dans le journal, description de Blizzard."""
+        spell_info = sel.details.get("spell_info") or {}
+        facts = spell_facts(sel.details.get("events") or {})
+        return spell_tips_json(ids, spell_info, self.site.db.spell_descriptions(ids), facts)
+
+    def _color(self, sel: Selection, guid: str, guild: dict[str, Any]) -> str:
+        c = guild.get(combatlog.player_name(sel.names.get(guid, "?")).lower())
+        return CLASS_COLORS.get(sel.info(guid).get("class") or (c.wow_class if c else ""), "#888")
+
+    def _name(self, run: dict[str, Any], sel: Selection, guid: str, guild: dict[str, Any]) -> str:
+        """Nom du joueur : lien vers son combat, bulle (spé, talents, niveau d'objet) au survol."""
+        full = sel.names.get(guid, "?")
+        name = combatlog.player_name(full)
+        p, c = sel.info(guid), guild.get(name.lower())
+        wow_class = p.get("class") or (c.wow_class if c else "")
+        color = CLASS_COLORS.get(wow_class, "inherit")
+        points = p.get("points") or []
+        trees = "".join(
+            f'<span class="{"top" if n == max(points) and n else ""}">{esc(t)}</span><span>{n}</span>'
+            for t, n in zip(TALENT_TREES.get(wow_class, ("Arbre 1", "Arbre 2", "Arbre 3")), points)
+        )
+        spec = " · ".join(x for x in (esc(p.get("spec") or ""), esc(CLASS_NAMES.get(wow_class, ""))) if x)
+        href = f"/journaux/{run['id']}/joueur/{quote(guid)}" + (f"?section={sel.wanted}" if sel.wanted != "tout" else "")
+        return (f'<span class="pname"><a href="{href}" style="color:{color}">{esc(name)}</a><span class="pcard">'
+                f'<b style="color:{color}">{esc(full)}</b><br><small>{spec or "classe inconnue"}'
+                f' · {"membre de la guilde" if c else "hors guilde"}</small>'
+                f'{f"<div class=tree>{trees}</div>" if trees else ""}'
+                f'<small>Niveau d\'objet : <b>{p.get("ilvl") or "—"}</b></small><br>'
+                '<small class="muted">Arbre complet : lu dans l\'armurerie au survol (bientôt). Clique pour tout son '
+                "combat.</small></span></span>")
 
     @staticmethod
     def _role(player: dict[str, Any], guild: dict[str, Any]) -> str:
         c = guild.get(combatlog.player_name(player["name"]).lower())
-        return esc(ROLE_LABELS.get(c.preferred_role, "")) if c is not None and c.preferred_role else "—"
+        return role_icon(c.preferred_role, True) if c is not None and c.preferred_role else "—"
 
+
+
+# ================================================================ détails d'un run : sélection et calculs
+
+
+def spell_sum(spells: dict[int, list[Any]]) -> float:
+    return sum(r[2] for r in spells.values())
+
+
+def spell_table(spells: dict[int, list[Any]], total: float, open_: bool = False, icons: dict[int, str] | None = None,
+                spell_info: dict[str, Any] | None = None) -> str:
+    """Détail par sort : total, part, coups, moyenne, plus gros coup, critiques."""
+    icons, spell_info = icons or {}, spell_info or {}
+
+    def label(r: list[Any]) -> str:
+        school = (spell_info.get(str(r[0])) or {}).get("school", "")
+        return (f'<span class="slabel" data-spell="{int(r[0])}">'
+                f'{spell_icon_html(r[0], r[1], icons, school)}{esc(r[1])}</span>')
+
+    rows = "".join(
+        f'<tr><td>{label(r)}</td><td class="num">{_n(r[2])}</td><td class="num">{r[2] / total:.1%}</td>'
+        f'<td class="num">{_n(r[3])}</td><td class="num">{_n(r[2] / r[3] if r[3] else 0)}</td>'
+        f'<td class="num">{_n(r[5]) if r[5] else "—"}</td>'
+        f'<td class="num">{(r[4] / r[3] if r[3] else 0):.0%}</td></tr>'
+        for r in sorted(spells.values(), key=lambda r: -r[2])
+    )
+    cls = "spells wide" if open_ else "spells"
+    return (f'<div class="{cls}"><table><thead><tr><th>Sort</th><th class="num">Total</th><th class="num">Part</th>'
+            '<th class="num">Coups</th><th class="num">Moyenne</th><th class="num">Max</th>'
+            f'<th class="num">Critiques</th></tr></thead><tbody>{rows}</tbody></table></div>')
+
+
+class Selection:
+    """Les sections d'un run choisies dans l'adresse (?section=tout|boss|trash|<clé>) et ce qu'on en tire."""
+
+    def __init__(self, run: dict[str, Any], wanted: str, guid: str | None = None):
+        self.details = run["details"]
+        self.guid = guid
+        segments = self.details.get("segments") or []
+        self.bosses = [s for s in segments if s["kind"] == "boss"]
+        if wanted == "boss":
+            chosen = self.bosses
+        elif wanted == "trash":
+            chosen = [s for s in segments if s["kind"] == "trash"]
+        else:
+            chosen = [s for s in segments if s["key"] == wanted]
+            if not chosen:
+                chosen, wanted = segments, "tout"
+        self.wanted, self.chosen = wanted, chosen
+        self.keys = {s["key"] for s in chosen}
+        self.seconds = max(1.0, sum(s["end"] - s["start"] for s in chosen))
+        self.names = {p["guid"]: p["name"] for p in run["players"]}
+        self.boss_names = {s["name"] for s in self.bosses}
+        self.kills = len({s["name"] for s in self.bosses if s.get("success")})
+        self.wipes = sum(1 for s in self.bosses if s.get("success") is False)
+        self.deaths = [d for d in self.details.get("deaths") or []
+                       if any(s["start"] <= d["ts"] <= s["end"] for s in chosen)]
+        self.party_wipes = self._party_wipes()
+
+    def _party_wipes(self) -> list[dict[str, Any]]:
+        """Moments où plus personne du groupe n'est en vie : {"ts", "segment", "deaths"}. Un joueur mort le reste
+        jusqu'à sa prochaine action (lancer de sort) ou jusqu'à la fin du combat (après un wipe, tout le monde revient
+        pour le suivant) : pas de limite de temps, seule compte la condition « plus aucun vivant »."""
+        everyone = set(self.names)
+        all_events = self.details.get("events") or {}
+        out = []
+        for seg in self.chosen:
+            in_seg = sorted((d for d in self.deaths if seg["start"] <= d["ts"] <= seg["end"]), key=lambda d: d["ts"])
+            if not everyone or len({d["guid"] for d in in_seg}) < len(everyone):
+                continue
+            seg_events = all_events.get(seg["key"]) or {}
+            dead_until = []  # (mort, retour à la vie : prochaine action, sinon fin du combat)
+            for d in in_seg:
+                later = [seg["start"] + e[0] for e in seg_events.get(d["guid"], []) if seg["start"] + e[0] > d["ts"]]
+                dead_until.append((d, min(later, default=seg["end"])))
+            for d in in_seg:
+                down = [x for x, until in dead_until if x["ts"] <= d["ts"] < until]
+                if {x["guid"] for x in down} >= everyone:
+                    out.append({"ts": d["ts"], "segment": seg, "deaths": down})
+                    break  # un wipe par combat : la suite, c'est le retour en courant
+        return out
+
+    def info(self, guid: str) -> dict[str, Any]:
+        return (self.details.get("players") or {}).get(guid) or {}
+
+    def href(self, run: dict[str, Any], key: str) -> str:
+        base = f"/journaux/{run['id']}" + (f"/joueur/{quote(self.guid)}" if self.guid else "")
+        return base + ("" if key == "tout" else f"?section={key}")
+
+    def chips(self, run: dict[str, Any]) -> str:
+        def chip(key: str, label: str) -> str:
+            return f'<a href="{self.href(run, key)}" class="{"active" if key == self.wanted else ""}">{label}</a>'
+
+        out = chip("tout", "Tout le run") + chip("boss", "Boss") + chip("trash", "Trash")
+        if self.bosses:
+            out += '<span class="sep"></span>' + "".join(
+                chip(s["key"], f'{esc(s["name"])} {"✔" if s.get("success") else "✖" if s.get("success") is False else ""}')
+                for s in self.bosses
+            )
+        return out
+
+    def spells(self, kind: str) -> dict[str, dict[int, list[Any]]]:
+        """Dégâts ou soins des sections choisies, par joueur puis par sort : [id, nom, total, coups, critiques, max]."""
+        out: dict[str, dict[int, list[Any]]] = {}
+        for key, by_player in (self.details.get(kind) or {}).items():
+            if key not in self.keys:
+                continue
+            for guid, spells in by_player.items():
+                mine = out.setdefault(guid, {})
+                for spell_id, name, amount, hits, crits, *rest in spells:
+                    row = mine.setdefault(spell_id, [spell_id, name, 0, 0, 0, 0])
+                    row[2] += amount
+                    row[3] += hits
+                    row[4] += crits
+                    row[5] = max(row[5], rest[0] if rest else 0)
+        return out
+
+    def rows(self, kind: str) -> dict[str, list[list[Any]]]:
+        """Sorts lancés, effets ou dégâts subis des sections choisies, par joueur, lignes de même nom additionnées
+        (sauf le type d'un effet). casts : [id, nom, lancers] ; auras : [id, nom, type, applications, secondes] ;
+        taken : [source, capacité, total, coups]."""
+        fixed = 3 if kind == "auras" else 2  # colonnes qui identifient la ligne ; les suivantes s'additionnent
+        out: dict[str, dict[tuple, list[Any]]] = {}
+        for key, by_player in (self.details.get(kind) or {}).items():
+            if key not in self.keys:
+                continue
+            for guid, rows in by_player.items():
+                mine = out.setdefault(guid, {})
+                for r in rows:
+                    cur = mine.setdefault(tuple(r[:fixed]), list(r[:fixed]) + [0] * (len(r) - fixed))
+                    for i in range(fixed, len(r)):
+                        cur[i] += r[i]
+        return {g: list(m.values()) for g, m in out.items()}
+
+    def player_events(self, guid: str) -> tuple[dict[str, list[list[Any]]], dict[str, list[list[Any]]]]:
+        """Lancers et périodes des effets d'un joueur, par section choisie (voir combatview.cast_timeline_html)."""
+        events = {k: v.get(guid, []) for k, v in (self.details.get("events") or {}).items() if k in self.keys}
+        spans = {k: v.get(guid, []) for k, v in (self.details.get("aura_spans") or {}).items() if k in self.keys}
+        return events, spans
+
+    def timeline(self, kind: str, unit: str, deaths: list[tuple[float, str]], guid: str | None = None,
+                 players: dict[str, tuple[str, str]] | None = None,
+                 wipes: list[tuple[float, list[str]]] = ()) -> str:
+        """Timeline d'un joueur (colonnes simples) ou du groupe (colonnes empilées par joueur si `players` donne
+        GUID → (nom, couleur)) sur les sections choisies."""
+        tl = self.details.get("timeline") or {}
+        step = float(tl.get("step") or 5)
+        per_player = tl.get(kind) or {}
+        series: dict[str, list[float]] = {}
+        for g, by_seg in per_player.items():
+            if guid is not None and g != guid:
+                continue
+            for key, values in by_seg.items():
+                if key in self.keys:
+                    acc = series.setdefault(key, [])
+                    acc.extend([0.0] * (len(values) - len(acc)))
+                    for i, v in enumerate(values):
+                        acc[i] += v
+        if not series:
+            return ""
+        label = "Dégâts" if kind == "damage" else "Soins"
+        layers = None
+        if guid is None and players:
+            layers = [(*players.get(g, (g, "#888")), {k: v for k, v in by_seg.items() if k in self.keys})
+                      for g, by_seg in per_player.items()]
+        return timeline_svg(self.chosen, series, step, unit, deaths, label, layers, wipes)
 
 # ================================================================ rétention (synchro de nuit)
 

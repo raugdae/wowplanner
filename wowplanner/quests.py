@@ -504,11 +504,13 @@ def lua_string(text: str) -> str:
 
 
 def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]],
-             places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None) -> str:
+             places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None,
+             spells: list[int] | None = None) -> str:
     """Data.lua complet de l'addon : prix de l'HdV (même format qu'avant) et quêtes de donjon.
 
     quests : id -> {"title", "area_id", "faction", "quest_level", "min_level", "npc_name", "zone", "map_id", "x", "y",
-    "source"} (voir Database.quest_rows)."""
+    "source"} (voir Database.quest_rows). spells : sorts vus dans les journaux de combat dont l'addon doit lire le
+    texte en jeu (/wp sorts)."""
     lines = [
         "-- Écrit par le client WoW Planner (prix de l'hôtel des ventes, quêtes de donjon) : ne pas modifier.",
         f"WowPlannerData = {{ ts = {int(prices.get('ts') or 0)}, generated = {int(prices.get('generated') or 0)}, items = {{",
@@ -582,5 +584,6 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
             parts.append(f"[{lua_string(boss)}]={{{','.join(f for f in fields if f)}}}")
         lines.append(f"[{lua_string(group)}]={{{','.join(parts)}}},")
     lines.append("},")
+    lines.append(f"spells = {{{','.join(str(int(i)) for i in spells or [])}}},")
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

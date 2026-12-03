@@ -11,7 +11,9 @@ Ce module ne lit que ce qui est stable d'une version du jeu à l'autre :
 - COMBAT_LOG_VERSION,v,ADVANCED_LOG_ENABLED,0|1,BUILD_VERSION,x,PROJECT_ID,n : en tête de fichier ;
 - pour tous les événements de combat, les 8 champs de base : GUID, nom, drapeaux et marques de la source puis de la
   cible. Les drapeaux disent si l'unité est un joueur (0x400) et s'il est dans le groupe du joueur qui enregistre
-  (moi 0x1, groupe 0x2, raid 0x4).
+  (moi 0x1, groupe 0x2, raid 0x4) ;
+- pour les événements SPELL_… et RANGE_…, juste après : numéro et nom du sort (relevés quand le groupe lance le sort
+  ou le reçoit, pour que l'addon en lise le texte en jeu).
 
 Les montants (dégâts, soins) viennent après des champs dont le nombre change selon la version du jeu : ils seront lus
 quand un vrai journal de Forever aura permis de vérifier leur place (phase 2).
@@ -36,6 +38,7 @@ from .dungeons import DUNGEONS, RAIDS
 
 REENTRY_GAP = 30 * 60  # dehors moins longtemps que ça (mort, fantôme) : même run
 MIN_RUN_SECONDS = 60  # plus court : simple passage dans l'instance
+MAX_RUN_SPELLS = 3000  # sorts différents relevés par run (un raid en voit quelques centaines)
 FLAG_GROUP = 0x7  # moi, groupe, raid
 FLAG_PLAYER = 0x400
 # Difficultés d'instance JcE (donjons et raids, toutes versions du jeu) ; 0 = monde extérieur.
@@ -156,12 +159,15 @@ class Run:
     # GUID → nom (« Prénom-Royaume » tel que le jeu l'écrit) des joueurs du groupe vus pendant le run.
     players: dict[str, str] = field(default_factory=dict)
     encounters: list[Encounter] = field(default_factory=list)
+    # Numéro → nom des sorts lancés ou reçus par le groupe.
+    spells: dict[int, str] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {"instance_id": self.instance_id, "zone": self.zone, "kind": self.kind, "difficulty": self.difficulty,
                 "start": round(self.start, 3), "end": round(self.end, 3), "lines": self.lines,
                 "players": [{"guid": g, "name": n} for g, n in sorted(self.players.items(), key=lambda x: x[1])],
-                "encounters": [e.as_dict() for e in self.encounters]}
+                "encounters": [e.as_dict() for e in self.encounters],
+                "spells": {str(k): v for k, v in sorted(self.spells.items())}}
 
 
 @dataclass
@@ -249,11 +255,17 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
             target.end, target.success = ts, f[5] == "1"
             encounter = None
         elif len(f) >= 9 and outside_since is None:
+            in_group = False
             for guid, name, flags in ((f[1], f[2], f[3]), (f[5], f[6], f[7])):
                 if guid.startswith("Player-") and name and name != "nil":
                     bits = _int(flags)
                     if bits & FLAG_PLAYER and bits & FLAG_GROUP:
                         run.players.setdefault(guid, name)
+                        in_group = True
+            if in_group and len(f) >= 11 and event.startswith(("SPELL_", "RANGE_")):
+                spell_id = _int(f[9])
+                if spell_id > 0 and spell_id not in run.spells and len(run.spells) < MAX_RUN_SPELLS:
+                    run.spells[spell_id] = f[10]
     close()
     return result
 

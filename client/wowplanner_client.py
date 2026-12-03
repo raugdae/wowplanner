@@ -7,6 +7,8 @@ réseau).
   Data.lua (pris par le jeu à la connexion ou au /reload : « /wp maj » en jeu).
 - Dès que le jeu enregistre ce que l'addon a vu (déconnexion, /reload), envoie l'inventaire, les métiers, les
   recettes et les relevés de la chasse au trésor (donneurs de quêtes, suites de quêtes, butin des boss) au site.
+- Envoie aussi les textes des sorts que l'addon a lus en jeu (bouton de ses réglages ou /wp sorts), pour les bulles
+  des journaux de combat du site.
 - Si le joueur l'a coché : envoie ses journaux de combat (Logs/WoWCombatLog*.txt) au site, compressés, quelques
   minutes après la dernière écriture du jeu ; et s'il l'a coché aussi, les range ensuite dans Logs/Archives/
   (un zip par jour) à la place du fichier d'origine.
@@ -37,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -456,6 +458,25 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db)}
 
 
+def spells_payload(saved: dict[str, Any]) -> dict[str, Any] | None:
+    """Textes des sorts lus en jeu par l'addon (WowPlannerDB.spells : id → {n = nom, d = description, l = langue}),
+    au format attendu par /api/addon/sorts ; None s'il n'y en a pas. Un sort inconnu du jeu part sans nom."""
+    db = saved.get("WowPlannerDB")
+    spells = db.get("spells") if isinstance(db, dict) else None
+    if not isinstance(spells, dict):
+        return None
+    by_locale: dict[str, list[dict[str, Any]]] = {}
+    for key, entry in spells.items():
+        if not str(key).isdigit() or not isinstance(entry, dict):
+            continue
+        by_locale.setdefault(str(entry.get("l") or ""), []).append(
+            {"id": int(key), "n": entry.get("n") or None, "d": entry.get("d") or None})
+    if not by_locale:
+        return None
+    locale = max(by_locale, key=lambda k: len(by_locale[k]))  # un compte = une langue du jeu, en pratique
+    return {"client": VERSION, "locale": locale, "spells": by_locale[locale]}
+
+
 def hunt_payload(db: Any) -> dict[str, Any]:
     """Relevés de la chasse au trésor (WowPlannerDB.hunt) : quêtes vues en jeu, suites de quêtes et butin des boss."""
     hunt = db.get("hunt") if isinstance(db, dict) else None
@@ -730,6 +751,7 @@ class Sync:
             self.update_addon(api, root)
             self.prices(api, root, force_prices)
         self.inventory(api, root)
+        self.spells(api, root)
         if self.settings.send_logs:
             now_too, self.logs_now = self.logs_now, False
             self.combat_logs(api, root, now_too)
@@ -899,6 +921,33 @@ class Sync:
         self.settings.save()
         when = datetime.fromtimestamp(data.get("ts") or 0).strftime("%d/%m %H:%M")
         self.log(f"Prix du {when} écrits ({len(data.get('items') or [])} objets) : en jeu, /wp maj pour les prendre.")
+
+    def spells(self, api: Api, root: Path) -> None:
+        """Textes des sorts lus en jeu par l'addon, envoyés quand le jeu a enregistré son fichier."""
+        for path in saved_variables(root):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            key = f"sorts|{path}"
+            if self.settings.sent.get(key) == mtime:
+                continue
+            try:
+                payload = spells_payload(parse_lua_assignments(path.read_text(encoding="utf-8", errors="replace")))
+            except LuaError:
+                payload = None  # déjà signalé par l'envoi de l'inventaire
+            if payload:
+                try:
+                    result = json.loads(api.request("POST", "/api/addon/sorts", payload)[2])
+                except ApiError as exc:
+                    if not str(exc).startswith("404"):  # site plus ancien : rien à faire
+                        self.log(f"Textes des sorts non envoyés : {exc}")
+                        return
+                    result = {}
+                if result.get("stored"):
+                    self.log(f"📖 {result['stored']} texte(s) de sort envoyé(s) au site (bulles des journaux).")
+            self.settings.sent[key] = mtime
+            self.settings.save()
 
     def inventory(self, api: Api, root: Path) -> None:
         for path in saved_variables(root):

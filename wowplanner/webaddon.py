@@ -6,7 +6,8 @@ API (jeton dans l'en-tête « Authorization: Bearer wp_… ») :
 - POST /api/addon/inventaire : ce que l'addon a vu en jeu (voir addon.parse_inventory) ;
 - GET  /api/addon/version    : version de l'addon servi par le site, et l'empreinte SHA-256 de son .zip ;
 - GET  /api/addon/zip        : l'addon en .zip (le client le pose dans le jeu quand le site en a un plus récent) ;
-- GET  /api/addon/data       : Data.lua complet (prix et quêtes de donjon), écrit tel quel par le client (ETag).
+- GET  /api/addon/data       : Data.lua complet (prix et quêtes de donjon), écrit tel quel par le client (ETag) ;
+- POST /api/addon/sorts      : textes des sorts lus en jeu par l'addon (/wp sorts), pour les bulles des journaux.
 L'envoi de l'inventaire peut aussi porter les relevés de la chasse au trésor (« hunt », voir quests.parse_hunt).
 Voir addon.py pour le fonctionnement d'ensemble.
 """
@@ -43,6 +44,7 @@ log = logging.getLogger(__name__)
 # Dossier de l'addon (à la racine du dépôt ; copié dans l'image Docker).
 ADDON_DIR = Path(__file__).resolve().parent.parent / "addon" / "WowPlanner"
 CLIENT_URL = f"{REPO}/releases/latest"
+MAX_SPELLS = 5000  # textes de sorts par envoi (une lecture en jeu en donne quelques centaines)
 
 
 def addon_version() -> str | None:
@@ -95,6 +97,7 @@ class AddonPages:
         router.add_get("/api/addon/version", self.api_version)
         router.add_get("/api/addon/zip", self.api_zip)
         router.add_get("/api/addon/data", self.api_data)
+        router.add_post("/api/addon/sorts", self.api_spells)
 
     def _addon(self) -> bytes | None:
         """L'addon en .zip, construit une fois (il ne change qu'avec une nouvelle image du site)."""
@@ -296,16 +299,38 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         db = self.site.db
         snapshot = db.ah_snapshot_time() or 0
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
-        etag = f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}"'
+        etag = f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}"'
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
         prices = {"ts": snapshot, "generated": now, "items": db.addon_prices(now)}
         loot = merge_loot(db.boss_loot_by_source(), wiki_loot())
-        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot)
+        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read())
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
+
+    async def api_spells(self, request: web.Request) -> web.Response:
+        """{"locale": "frFR", "spells": [{"id": 116, "n": "Éclair de givre", "d": "…"}, …]} : textes lus en jeu."""
+        owner = await self._owner(request)
+        if isinstance(owner, web.Response):
+            return owner
+        try:
+            body = await request.json()
+            locale = str(body.get("locale") or "")[:8]
+            rows = []
+            for entry in (body.get("spells") or [])[:MAX_SPELLS]:
+                spell_id = int(entry["id"])
+                if spell_id <= 0:
+                    continue
+                name, desc = entry.get("n"), entry.get("d")
+                rows.append((spell_id, str(name)[:200] if name else None, str(desc)[:2000] if desc else None))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            return self._error(400, "Envoi des sorts illisible.")
+        if not re.fullmatch(r"[a-z]{2}[A-Z]{2}", locale):
+            return self._error(400, "Langue du jeu manquante.")
+        stored = self.site.db.set_game_spells(rows, locale, int(time.time()))
+        return web.json_response({"stored": stored, "received": len(rows)})
 
     async def api_prices(self, request: web.Request) -> web.Response:
         owner = await self._owner(request)

@@ -127,6 +127,13 @@ local function refresh()
   end
   if widgets.advanced then widgets.advanced:SetChecked(ns.advancedLog()) end
   if widgets.tooltip then widgets.tooltip:SetChecked(s.tooltip ~= false) end
+  if widgets.spells and ns.spellsToRead then
+    local n = #ns.spellsToRead()
+    widgets.spellsState:SetText(ns.spellsReading() and "Lecture en cours…"
+      or n > 0 and ("%d sort(s) demandé(s) par le site."):format(n)
+      or "Rien à lire : le site a déjà le texte de tous les sorts vus dans les journaux.")
+    if widgets.spells.SetEnabled then widgets.spells:SetEnabled(n > 0 and not ns.spellsReading()) end
+  end
   if widgets.state then
     widgets.state:SetText("En ce moment : journal de combat " .. (isLogging() and "|cff7fff7factif|r" or "|cffaaaaaaarrêté|r")
       .. (inGroupInstance() and " (tu es en donjon ou en raid)." or "."))
@@ -165,8 +172,24 @@ local function build()
   widgets.tooltip = checkbox(panel, "Prix de l'hôtel des ventes dans les infobulles", nil, 16, -294, function(on)
     settings().tooltip = on
   end)
-  label(panel, "Commandes : /wp (aide), /wp quetes, /wp reglages, /wp maj (prendre les derniers prix).",
-    "GameFontDisableSmall", 16, -334)
+
+  label(panel, "Sorts des journaux de combat", "GameFontNormal", 16, -334)
+  label(panel, "Le site affiche le texte des sorts au survol. Blizzard ne publie pas ceux de Forever : l'addon les lit "
+    .. "dans le jeu quand tu cliques, puis le client les envoie (après /reload ou à la déconnexion).",
+    "GameFontDisableSmall", 16, -352)
+  widgets.spells = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  widgets.spells:SetPoint("TOPLEFT", 16, -384)
+  widgets.spells:SetSize(240, 24)
+  widgets.spells:SetText("Lire les descriptions des sorts")
+  widgets.spells:SetScript("OnClick", function()
+    if ns.readSpells then ns.readSpells(refresh) end
+    refresh()
+  end)
+  widgets.spellsState = label(panel, "", "GameFontHighlightSmall", 270, -390)
+  if widgets.spellsState.SetWidth then widgets.spellsState:SetWidth(320) end
+
+  label(panel, "Commandes : /wp (aide), /wp quetes, /wp reglages, /wp sorts, /wp maj (prendre les derniers prix).",
+    "GameFontDisableSmall", 16, -426)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then

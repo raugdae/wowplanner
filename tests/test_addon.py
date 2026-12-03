@@ -562,3 +562,82 @@ def test_client_addon_update_safety(tmp_path):
     assert client.addon_version(installed) == "9.0"
     assert client.install_addon(root, ADDON) is False and client.addon_version(installed) == "9.0"  # pas de retour arrière
     assert client.parse_version("1.0.10") > client.parse_version("1.0.9") > client.parse_version(None)
+
+
+SPELL_API = """
+function GetLocale() return "frFR" end
+GAME_SPELLS = { [116] = { "Éclair de givre", "Inflige 515 à 555 points de dégâts de Givre." } }
+loads = 0
+Spell = {}
+function Spell:CreateFromSpellID(id)
+  local s = { id = id }
+  function s:IsSpellEmpty() return GAME_SPELLS[self.id] == nil end
+  function s:ContinueOnSpellLoad(fn) loads = loads + 1; fn() end
+  function s:GetSpellName() return GAME_SPELLS[self.id][1] end
+  function s:GetSpellDescription() return GAME_SPELLS[self.id][2] end
+  return s
+end
+"""
+
+
+def test_spell_texts_from_game_to_site(tmp_path):
+    """Sorts des journaux : le site les demande dans Data.lua, l'addon ne les lit qu'au clic (bouton ou /wp sorts), par
+    paquets, le client envoie ce que le jeu a enregistré, le site garde le texte de Forever pour ses bulles."""
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner.db import Database
+    from wowplanner.quests import lua_data
+    from wowplanner.web import WebSite
+
+    db = Database(tmp_path / "t.db")
+    db.want_spell_icons({116: "Éclair de givre", 99999: "Sort retiré", 172: "Corruption"})
+    db.set_spell_icon(116, None, 1, "Texte du jeu actuel : 1056 points de dégâts.")
+    assert db.spells_to_read() == [116, 172, 99999]
+    data = lua_data({"ts": 0, "generated": 0, "items": []}, {}, [], spells=[116, 99999])
+    assert "spells = {116,99999}," in data
+
+    lua = run_addon(None, COMBAT_LOG_API + SPELL_API, data)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.fire("PLAYER_ENTERING_WORLD")
+    assert g.loads == 0 and not (g.WowPlannerDB.spells and len(g.WowPlannerDB.spells))  # rien au chargement
+    (button,) = [f for f in g.frames.values() if f.label == "Lire les descriptions des sorts"]
+    button.Click(button)
+    while g.runTimers():
+        pass
+    assert g.WowPlannerDB.spells[116].n == "Éclair de givre" and g.WowPlannerDB.spells[99999].n is None
+    g.SlashCmdList.WOWPLANNER("sorts")  # déjà tout lu
+    printed = " | ".join(g.printed.values())
+    assert "lecture de 2 sort(s)" in printed and "1 sort(s) inconnu(s)" in printed and "déjà lus" in printed
+
+    saved = "WowPlannerDB = " + to_lua(lua_to_python(g.WowPlannerDB)) + "\n"
+    payload = client.spells_payload(client.parse_lua_assignments(saved))
+    assert payload["locale"] == "frFR" and sorted(s["id"] for s in payload["spells"]) == [116, 99999]
+
+    db.conn.execute("INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (5, 'Elwyn', 'mage', "
+                    "'humain', 0)")
+    db.conn.commit()
+    db.set_addon_token(5, hash_token("wp_spells"), int(time.time()))
+    site = WebSite(db, lambda: 1)
+    got = {}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        base, auth = f"http://127.0.0.1:{port}", {"Authorization": "Bearer wp_spells"}
+        async with aiohttp.ClientSession() as s:
+            async with s.post(base + "/api/addon/sorts", json=payload) as r:
+                got["post"] = (r.status, await r.json())
+            async with s.post(base + "/api/addon/sorts", json={"spells": []}, headers=auth) as r:
+                got["nolocale"] = r.status
+            async with s.post(base + "/api/addon/sorts", json=payload, headers=auth) as r:
+                got["ok"] = (r.status, await r.json())
+            async with s.get(base + "/api/addon/data", headers=auth) as r:
+                got["data"] = await r.text()
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert got["post"][0] == 401 and got["nolocale"] == 400
+    assert got["ok"] == (200, {"stored": 2, "received": 2})
+    assert db.spell_descriptions([116, 172]) == {116: ("Inflige 515 à 555 points de dégâts de Givre.", True)}
+    assert db.spells_to_read() == [172] and "spells = {172}," in got["data"]

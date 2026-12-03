@@ -172,6 +172,27 @@ class SyncCog(commands.Cog):
         return OK, (f"{count} fichier(s) supprimé(s), {freed / 1e6:.0f} Mo libérés (les runs restent)" if count
                     else "rien à supprimer")
 
+    async def _spell_icons(self, full: bool) -> StepResult:
+        """Icônes des sorts vus dans les journaux de combat, demandées une fois (au plus 400 par synchro)."""
+        armory = self._armory
+        if armory is None or armory.client is None:
+            return SKIP, NO_ARMORY
+        todo = self.bot.db.spell_icons_to_fetch(400)
+        if not todo:
+            return OK, "rien de nouveau"
+        found = failed = 0
+        for spell_id, name in todo:
+            try:
+                url, description = await armory.client.spell_media(spell_id, name)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
+                failed += 1
+                continue
+            self.bot.db.set_spell_icon(spell_id, url, int(time.time()), description)
+            found += url is not None
+            await asyncio.sleep(0.05)
+        text = f"{found}/{len(todo)} icône(s) trouvée(s)"
+        return (WARN if failed else OK), text + (f", {failed} sans réponse" if failed else "")
+
     async def _backup(self, full: bool) -> StepResult:
         data_dir = Path(self.bot.config.data_dir)
         db_path = data_dir / "wowplanner.db"
@@ -332,6 +353,7 @@ class SyncCog(commands.Cog):
             ("Quêtes de donjon (Blizzard)", self._quests),
             ("Butin des boss (journal Blizzard)", self._journal),
             ("Journaux de combat : fichiers bruts de plus de 90 jours", self._combat_logs),
+            ("Icônes des sorts des journaux de combat (Blizzard)", self._spell_icons),
             ("Sauvegarde de la base", self._backup),
         ]
         lines: list[str] = []

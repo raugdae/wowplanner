@@ -191,6 +191,55 @@ class ArmoryClient:
         """Arbre d'une spé : talents, positions dans la grille, rangs et descriptions."""
         return await self.get(f"/data/wow/talent-tree/{tree_id}/playable-specialization/{spec_id}", "static-forever")
 
+    async def spell_icon(self, spell_id: int, name: str = "") -> str | None:
+        return (await self.spell_media(spell_id, name))[0]
+
+    async def _spell_description(self, spell_id: int) -> str | None:
+        try:
+            data = await self.get(f"/data/wow/spell/{spell_id}", "static")
+        except ArmoryError as exc:
+            if exc.status != 404:
+                raise
+            return None
+        desc = data.get("description")
+        if isinstance(desc, dict):
+            desc = desc.get(self.locale)
+        return desc.strip() or None if isinstance(desc, str) else None
+
+    async def spell_media(self, spell_id: int, name: str = "") -> tuple[str | None, str | None]:
+        """(icône, description) d'un sort vu dans un journal de combat. Forever n'a ni les médias ni les textes de
+        ses sorts : on prend ceux du jeu actuel, qui garde les mêmes identifiants pour les sorts de base ; à défaut
+        (ancien rang, sort retiré), le sort du même nom exact. La description est celle du jeu actuel : ses valeurs
+        chiffrées ne sont pas celles de Forever. None : introuvable."""
+        for namespace in ("static-forever", "static"):
+            try:
+                data = await self.get(f"/data/wow/media/spell/{spell_id}", namespace)
+            except ArmoryError as exc:
+                if exc.status != 404:
+                    raise
+                continue
+            url = next((a.get("value") for a in data.get("assets", []) if a.get("key") == "icon"), None)
+            if url:
+                return icon_url(url), await self._spell_description(spell_id)
+        if not name:
+            return None, None
+        wanted = _spell_key(name)
+        found = await self.get(f"/data/wow/search/spell?name.{self.locale}={quote(name)}&_pageSize=20", "static")
+        for result in found.get("results") or []:
+            data = result.get("data") or {}
+            label = data.get("name") or ""
+            if _spell_key(label.get(self.locale, "") if isinstance(label, dict) else str(label)) == wanted:
+                try:
+                    media = await self.get(f"/data/wow/media/spell/{data['id']}", "static")
+                except ArmoryError as exc:
+                    if exc.status != 404:
+                        raise
+                    continue
+                url = next((a.get("value") for a in media.get("assets", []) if a.get("key") == "icon"), None)
+                if url:
+                    return icon_url(url), await self._spell_description(int(data["id"]))
+        return None, None
+
     async def icon(self, kind: str, media_id: int) -> str | None:
         """Icône d'un sort (« spell ») ou d'une spé (« playable-specialization »), hébergée par Blizzard."""
         data = await self.get(f"/data/wow/media/{kind}/{media_id}", "static-forever")
@@ -375,6 +424,11 @@ def parse_recipe(data: dict[str, Any]) -> RecipeDetails:
     return RecipeDetails(
         data.get("name") or "?", reagents, crafted.get("id"), float(quantity), data.get("description") or None
     )
+
+
+def _spell_key(name: str) -> str:
+    """Nom de sort comparable : apostrophes et espaces insécables de Blizzard ramenés aux caractères simples."""
+    return " ".join(name.replace("’", "'").replace(" ", " ").replace(" ", " ").lower().split())
 
 
 def icon_url(url: str | None) -> str | None:

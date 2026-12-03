@@ -686,6 +686,9 @@ bas).</li>
      "<code>/wp journal off</code> : l'addon n'y touche plus."],
     ["<code>/wp avance on</code>, <code>/wp avance off</code>", "Journal de combat avancé (équipement, talents, "
      "positions) : recommandé."],
+    ["<code>/wp sorts</code>", "Lit dans le jeu le texte des sorts vus dans les journaux de combat (aussi : bouton "
+     "<b>Lire les descriptions des sorts</b> des réglages), pour les bulles du site. Puis <code>/reload</code> ou "
+     "déconnexion : le client les envoie."],
 ])}
 <p>Les prix sont chargés à la connexion : le jeu ne laisse pas un addon relire un fichier en cours de partie.
 Quand le client annonce de nouveaux prix, <code>/wp maj</code> les prend (ça recharge l'interface, comme
@@ -757,6 +760,10 @@ le dossier du jeu) ; tu peux en choisir un autre.</li>
 </ol>
 <p>Les journaux grossissent vite : coche <b>Archiver les journaux envoyés</b> pour que le client les range, une fois
 envoyés, dans <code>Logs/Archives</code> (un zip par jour, bien plus léger) à la place des fichiers d'origine.</p>
+<p>Au survol d'un sort, le site affiche son texte. Blizzard ne publie pas ceux de Forever : de temps en temps, ouvre
+<code>/wp reglages</code> et clique sur <b>Lire les descriptions des sorts</b> (ou tape <code>/wp sorts</code>), puis
+<code>/reload</code>. L'addon lit dans le jeu les sorts que le site lui demande, le client les envoie, et tout le
+monde en profite.</p>
 {note("Le journal contient aussi les joueurs autour de toi, même hors guilde : la page n'est visible que des membres "
       "connectés, et le fichier est supprimé du site après 90 jours (le résumé du run reste). Dégâts, soins, niveau "
       "d'objet et talents arrivent bientôt.")}"""),
