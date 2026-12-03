@@ -495,8 +495,8 @@ WoW Planner). Un run enregistré par plusieurs membres du groupe n'apparaît qu'
 <section class="card admin-sec"><h2>Participants</h2>
 <div class="table-wrap"><table><thead><tr><th>Perso</th><th>Rôle</th><th>Niveau d'objet</th><th>DPS</th><th>HPS</th></tr>
 </thead><tbody>{rows}</tbody></table></div>
-<p class="muted">Dégâts, soins, niveau d'objet et talents : en préparation (la lecture des montants sera calibrée sur un
-vrai journal de WoW Forever).</p></section>
+<p class="muted">Pas de dégâts ni de soins pour ce run : il a été analysé avant leur lecture, et son journal n'est
+plus sur le site (gardé 90 jours).</p></section>
 <section class="card admin-sec"><h2>Combats de boss</h2>{fights_table}</section>"""
         return self.pages._render(request, run["zone"], "journaux", f'<div class="combat">{body}</div>')
 

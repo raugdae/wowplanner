@@ -603,8 +603,15 @@ fichier compressé dans `data/combatlogs/` **90 jours** (étape de la synchro de
 processus à part et ne range en base que le résultat : les **runs** (zone, heures, joueurs du groupe d'après les
 drapeaux du journal, combats de boss). Plusieurs membres du même groupe : un seul run (même instance, heures qui se
 chevauchent, un joueur en commun), avec toutes les sources. Page `/journaux` (membres) : une carte par run, filtre
-donjons / raids ; `/journaux/<id>` : participants et combats de boss. Pas encore lus, faute d'un vrai journal de
-Forever pour vérifier leur place dans les lignes : dégâts, soins, niveau d'objet, talents (phase 2), positions (replay).
+donjons / raids ; `/journaux/<id>` : dégâts, soins, dégâts subis, morts, lancers et effets par section (`combatdetails.py`).
+
+**Détails des runs** (`wowplanner/combatdetails.py`, place des champs vérifiée sur un vrai journal de Forever 1.60.1,
+`COMBAT_LOG_VERSION` 22, journal avancé) : sections = combats de boss (`ENCOUNTER_START`/`END`) et paquets de trash
+(20 s sans dégâts du groupe : paquet suivant). Bloc avancé de 19 champs sur Forever (17 sur le jeu actuel), repéré à
+sa forme ; dégâts sans le dépassement, soins sans le trop-plein, `SWING_DAMAGE` + `SWING_DAMAGE_LANDED` du même coup
+comptés une fois, familiers rangés sous leur maître. Les détails du run viennent de l'enregistrement le plus complet.
+`COMBAT_ANALYSIS` (db.py) : version de l'analyse ; au démarrage, les envois analysés par une version plus ancienne et
+dont le fichier est encore là sont relancés. Pas encore lus : niveau d'objet, talents (`COMBATANT_INFO`), positions.
 
 **Textes des sorts** : l'analyse relève aussi les sorts lancés ou reçus par le groupe (numéro et nom, juste après les 8
 champs de base des lignes `SPELL_…` / `RANGE_…`). La synchro de nuit demande leur icône à Blizzard (et le texte du jeu

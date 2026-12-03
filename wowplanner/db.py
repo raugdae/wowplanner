@@ -311,7 +311,8 @@ CREATE TABLE IF NOT EXISTS combat_uploads (
     first_ts       INTEGER,
     last_ts        INTEGER,
     runs           INTEGER NOT NULL DEFAULT 0,
-    raw_deleted_at INTEGER
+    raw_deleted_at INTEGER,
+    analysis       INTEGER  -- version de l'analyse (COMBAT_ANALYSIS) ; plus ancienne : relancée au démarrage
 );
 CREATE INDEX IF NOT EXISTS combat_uploads_user ON combat_uploads (user_id, file_name);
 -- Un run de donjon ou de raid ; plusieurs membres du groupe peuvent l'avoir enregistré : un seul run, plusieurs sources.
@@ -553,6 +554,8 @@ class Database:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(combat_runs)")}
         if "details" not in columns:  # v1.38 → v1.39 : dégâts et soins des runs
             self.conn.execute("ALTER TABLE combat_runs ADD COLUMN details TEXT")
+        if "analysis" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(combat_uploads)")}:
+            self.conn.execute("ALTER TABLE combat_uploads ADD COLUMN analysis INTEGER")
         spell_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(spell_icons)")}
         for column, kind in (("description", "TEXT"), ("game_name", "TEXT"), ("game_description", "TEXT"),
                              ("game_locale", "TEXT"), ("game_read_at", "INTEGER")):
@@ -1699,6 +1702,7 @@ class Database:
     # ------------------------------------------------------------ journaux de combat
 
     COMBAT_MERGE_MARGIN = 10 * 60  # deux enregistrements du même run se chevauchent à 10 minutes près
+    COMBAT_ANALYSIS = 2  # 2 : dégâts, soins, morts, lancers et effets (combatdetails.py)
 
     def combat_upload_by_sha(self, sha256: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM combat_uploads WHERE sha256 = ?", (sha256,)).fetchone()
@@ -1735,8 +1739,10 @@ class Database:
         return int(row[0])
 
     def combat_pending_uploads(self) -> list[sqlite3.Row]:
+        """Envois à analyser : en attente, ou analysés par une version plus ancienne (fichier brut encore là)."""
         return self.conn.execute(
-            "SELECT * FROM combat_uploads WHERE status = 'pending' AND raw_deleted_at IS NULL ORDER BY id"
+            """SELECT * FROM combat_uploads WHERE raw_deleted_at IS NULL AND (status = 'pending'
+               OR (status = 'done' AND COALESCE(analysis, 0) < ?)) ORDER BY id""", (self.COMBAT_ANALYSIS,)
         ).fetchall()
 
     def user_combat_uploads(self, user_id: int, limit: int = 10) -> list[sqlite3.Row]:
@@ -1780,9 +1786,12 @@ class Database:
                 )
                 touched.add(run_id)
                 # Sorts vus : icône demandée à Blizzard (synchro de nuit), texte lu en jeu par l'addon (/wp sorts).
+                seen = {str(k): str(v) for k, v in (run.get("spells") or {}).items()}
+                for k, v in ((run.get("details") or {}).get("spell_info") or {}).items():
+                    seen.setdefault(str(k), str(v.get("name") or ""))
                 self.conn.executemany(
                     "INSERT OR IGNORE INTO spell_icons (spell_id, name) VALUES (?, ?)",
-                    [(int(k), str(v)[:200]) for k, v in (run.get("spells") or {}).items() if str(k).isdigit()],
+                    [(int(k), v[:200]) for k, v in seen.items() if k.isdigit() and int(k) > 0],
                 )
             for run_id in touched:
                 self._refresh_combat_run(run_id, now)
@@ -1792,6 +1801,9 @@ class Database:
                    last_ts = ?, runs = ? WHERE id = ?""",
                 (analysis.get("build") or None, None if analysis.get("advanced") is None else int(analysis["advanced"]),
                  int(first) if first else None, int(last) if last else None, len(runs), upload_id),
+            )
+            self.conn.execute(
+                "UPDATE combat_uploads SET analysis = ? WHERE id = ?", (self.COMBAT_ANALYSIS, upload_id)
             )
         return sorted(touched)
 
@@ -1826,12 +1838,14 @@ class Database:
                 if not any(o["id"] == e["id"] and abs(o["start"] - e["start"]) < 60 for o in encounters):
                     encounters.append(e)
         encounters.sort(key=lambda e: e["start"])
+        # Dégâts, soins… : ceux de l'enregistrement le plus complet (chacun ne voit que ce qui se passe près de lui).
+        details = next((s["details"] for s in sources if s.get("details")), None)
         self.conn.execute(
-            """UPDATE combat_runs SET start_ts = ?, end_ts = ?, players = ?, encounters = ?, updated_at = ?
-               WHERE id = ?""",
+            """UPDATE combat_runs SET start_ts = ?, end_ts = ?, players = ?, encounters = ?, updated_at = ?,
+               details = COALESCE(?, details) WHERE id = ?""",
             (min(s["start"] for s in sources), max(s["end"] for s in sources),
              json.dumps([{"guid": g, "name": n} for g, n in sorted(players.items(), key=lambda x: x[1])]),
-             json.dumps(encounters), now, run_id),
+             json.dumps(encounters), now, json.dumps(details) if details else None, run_id),
         )
 
     def combat_runs(self, kind: str | None = None, limit: int = 60) -> list[dict[str, Any]]:

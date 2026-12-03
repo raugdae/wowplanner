@@ -749,9 +749,12 @@ l'armurerie (page Métiers, atelier, rentabilité).</li>
       "guilde, comme ceux de l'armurerie.")}"""),
         Section("journaux", "Journaux de combat", f"""
 <p>La page {ui('Journaux')} montre les runs de donjon et de raid des membres : une carte par run avec le donjon, la
-date, les heures de début et de fin, les persos du groupe et les boss vaincus. Clique sur une carte pour le détail
-(participants, combats de boss et leur durée). Un run enregistré par plusieurs membres du groupe n'apparaît qu'une
-fois.</p>
+date, les heures de début et de fin, les persos du groupe et les boss vaincus. Clique sur une carte pour le détail :
+dégâts et soins de chacun (par sort, au fil du combat), dégâts subis, morts, sorts lancés et effets, pour tout le run,
+les boss, le trash ou un seul combat. Un run enregistré par plusieurs membres du groupe n'apparaît qu'une fois.</p>
+<p>Les chiffres : dégâts réellement infligés (sans ce qui dépasse la vie qui restait au monstre) et soins utiles
+(sans les soins en trop). Les familiers comptent pour leur maître. Le trash est découpé en paquets : 20 secondes sans
+combat, et c'est le paquet suivant.</p>
 <ol>
 <li>En jeu, <code>/wp reglages</code> : coche <b>Enregistrer le journal de combat</b>, <b>Seulement en donjon et en
 raid</b> et <b>Journal de combat avancé</b>.</li>
@@ -767,8 +770,8 @@ envoyés, dans <code>Logs/Archives</code> (un zip par jour, bien plus léger) à
 <code>/reload</code>. L'addon lit dans le jeu les sorts que le site lui demande, le client les envoie, et tout le
 monde en profite.</p>
 {note("Le journal contient aussi les joueurs autour de toi, même hors guilde : la page n'est visible que des membres "
-      "connectés, et le fichier est supprimé du site après 90 jours (le résumé du run reste). Dégâts, soins, niveau "
-      "d'objet et talents arrivent bientôt.")}"""),
+      "connectés, et le fichier est supprimé du site après 90 jours (le résumé du run reste). Niveau d'objet et talents "
+      "arrivent bientôt.")}"""),
         Section("soucis", "Ça ne marche pas ?", "".join([
             faq("Windows ou macOS refuse de lancer le client",
                 "<p>Le client n'est pas signé (c'est payant) : Windows affiche « Windows a protégé votre ordinateur » → "

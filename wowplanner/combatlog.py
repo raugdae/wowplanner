@@ -15,8 +15,8 @@ Ce module ne lit que ce qui est stable d'une version du jeu à l'autre :
 - pour les événements SPELL_… et RANGE_…, juste après : numéro et nom du sort (relevés quand le groupe lance le sort
   ou le reçoit, pour que l'addon en lise le texte en jeu).
 
-Les montants (dégâts, soins) viennent après des champs dont le nombre change selon la version du jeu : ils seront lus
-quand un vrai journal de Forever aura permis de vérifier leur place (phase 2).
+Les montants (dégâts, soins), les morts, les lancers et les effets de chaque section du run (combats de boss, paquets
+de trash) : voir combatdetails.py, calé sur un vrai journal de Forever.
 
 Un run : la suite des lignes passées dans une même instance de donjon ou de raid. Un aller-retour dehors (mort,
 retour en fantôme) de moins de REENTRY_GAP ne coupe pas le run.
@@ -34,6 +34,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from .combatdetails import Details
 from .dungeons import DUNGEONS, RAIDS
 
 REENTRY_GAP = 30 * 60  # dehors moins longtemps que ça (mort, fantôme) : même run
@@ -161,13 +162,18 @@ class Run:
     encounters: list[Encounter] = field(default_factory=list)
     # Numéro → nom des sorts lancés ou reçus par le groupe.
     spells: dict[int, str] = field(default_factory=dict)
+    details: Details | None = None
+
+    def __post_init__(self) -> None:
+        self.details = Details(self.players)
 
     def as_dict(self) -> dict[str, Any]:
         return {"instance_id": self.instance_id, "zone": self.zone, "kind": self.kind, "difficulty": self.difficulty,
                 "start": round(self.start, 3), "end": round(self.end, 3), "lines": self.lines,
                 "players": [{"guid": g, "name": n} for g, n in sorted(self.players.items(), key=lambda x: x[1])],
                 "encounters": [e.as_dict() for e in self.encounters],
-                "spells": {str(k): v for k, v in sorted(self.spells.items())}}
+                "spells": {str(k): v for k, v in sorted(self.spells.items())},
+                "details": self.details.result() if self.details is not None else None}
 
 
 @dataclass
@@ -246,6 +252,7 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
         if event == "ENCOUNTER_START" and len(f) >= 5:
             encounter = Encounter(_int(f[1]), f[2], _int(f[3]), _int(f[4]), ts)
             run.encounters.append(encounter)
+            run.details.boss_start(ts, f[2])
         elif event == "ENCOUNTER_END" and len(f) >= 6:
             eid = _int(f[1])
             target = encounter if encounter is not None and encounter.encounter_id == eid else None
@@ -254,6 +261,7 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
                 run.encounters.append(target)
             target.end, target.success = ts, f[5] == "1"
             encounter = None
+            run.details.boss_end(ts, f[2], f[5] == "1")
         elif len(f) >= 9 and outside_since is None:
             in_group = False
             for guid, name, flags in ((f[1], f[2], f[3]), (f[5], f[6], f[7])):
@@ -266,6 +274,7 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
                 spell_id = _int(f[9])
                 if spell_id > 0 and spell_id not in run.spells and len(run.spells) < MAX_RUN_SPELLS:
                     run.spells[spell_id] = f[10]
+            run.details.line(ts, event, f)
     close()
     return result
 

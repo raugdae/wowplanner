@@ -1,0 +1,194 @@
+"""Détails des runs (combatdetails.py) sur de vraies lignes d'un journal de WoW Forever (1.60.1, journal avancé,
+décembre 2026), recopiées telles quelles. Seuls changements : l'entrée dans une instance et le combat de boss autour
+(le journal venait de l'extérieur), Aleshka passée dans notre groupe (drapeaux 0x518 → 0x512) et la mort de Hollie."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from wowplanner import combatlog
+from wowplanner.combatdetails import advanced_end
+
+ALESHKA = "Player-6941-08D4D2E5"
+HOLLIE = "Player-6939-00C59D62"
+
+WOLF = """\
+12/3/2026 17:01:28.9431  SWING_DAMAGE,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,156,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,12,15,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:28.9431  SWING_DAMAGE_LANDED,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Player-6941-08D4D2E5,0000000000000000,716,728,63,0,379,0,0,0,0,638,638,0,-5380.74,-668.50,1426,6.1280,2,12,15,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:29.5761  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,311,311,35,0,832,0,0,0,0,147,147,0,-5380.21,-665.55,1426,6.1445,2,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:29.5771  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,151,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:31.2761  SPELL_CAST_START,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,0000000000000000,nil,0x80000000,0x80000000,172,"Corruption",0x20
+12/3/2026 17:01:31.3761  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,302,311,35,0,832,0,0,0,0,127,147,0,-5375.04,-667.95,1426,5.4556,2,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:31.3761  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,146,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:32.9771  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,Player-6941-08D4D2E5,0000000000000000,720,728,63,0,379,0,0,0,0,638,638,35,-5380.74,-668.50,1426,0.0233,2
+12/3/2026 17:01:32.9771  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Player-6941-08D4D2E5,0000000000000000,720,728,63,0,379,0,0,0,0,603,638,25,-5380.74,-668.50,1426,0.0233,2
+12/3/2026 17:01:32.9781  SPELL_AURA_APPLIED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,DEBUFF
+12/3/2026 17:01:32.9781  SPELL_AURA_APPLIED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,DEBUFF
+12/3/2026 17:01:33.1091  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,293,311,35,0,832,0,0,0,0,134,147,0,-5375.04,-667.95,1426,5.4556,2,6,7,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:33.1101  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,140,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,6,7,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:34.4431  SPELL_CAST_START,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,0000000000000000,nil,0x80000000,0x80000000,707,"Immolation",0x4
+12/3/2026 17:01:34.8761  SWING_MISSED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,DODGE,nil
+12/3/2026 17:01:35.0101  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,137,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,3,3,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:35.9431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,127,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,10,10,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:36.1781  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,Player-6941-08D4D2E5,0000000000000000,722,728,63,0,379,0,0,0,0,596,638,45,-5380.74,-668.50,1426,0.0272,2
+12/3/2026 17:01:36.1781  SPELL_AURA_APPLIED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,DEBUFF
+12/3/2026 17:01:36.1781  SPELL_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,110,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,17,17,-1,4,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:36.1781  SPELL_CAST_START,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,0000000000000000,nil,0x80000000,0x80000000,695,"Trait de l'ombre",0x20
+12/3/2026 17:01:36.6091  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,285,311,35,0,832,0,0,0,0,127,147,0,-5375.04,-667.95,1426,5.4556,2,6,8,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:36.6101  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,104,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,6,8,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:36.9431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,101,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,3,3,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:38.1761  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,695,"Trait de l'ombre",0x20,Player-6941-08D4D2E5,0000000000000000,724,728,63,0,379,0,0,0,0,555,638,40,-5380.74,-668.50,1426,0.0272,2
+12/3/2026 17:01:38.1771  SPELL_CAST_START,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,0000000000000000,nil,0x80000000,0x80000000,695,"Trait de l'ombre",0x20
+12/3/2026 17:01:38.2761  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,277,311,35,0,832,0,0,0,0,135,147,0,-5375.04,-667.95,1426,5.4556,2,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:38.2761  SPELL_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,695,"Trait de l'ombre",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,79,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,22,22,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:38.2761  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,74,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,5,6,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:39.0431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,64,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,10,10,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:39.0431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,61,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,3,3,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:39.2431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,55,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,6,6,-1,4,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:40.0431  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,695,"Trait de l'ombre",0x20,Player-6941-08D4D2E5,0000000000000000,726,728,63,0,379,0,0,0,0,531,638,40,-5380.74,-668.50,1426,0.0272,2
+12/3/2026 17:01:40.0431  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,270,311,35,0,832,0,0,0,0,135,147,0,-5375.04,-667.95,1426,5.4556,2,5,7,-1,1,0,1,0,nil,nil,nil
+12/3/2026 17:01:40.0431  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,50,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,5,7,-1,1,0,1,0,nil,nil,nil
+12/3/2026 17:01:40.2101  SPELL_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,695,"Trait de l'ombre",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,29,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,21,21,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:40.4431  SPELL_CAST_SUCCESS,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,1120,"Siphon d'âme",0x20,Player-6941-08D4D2E5,0000000000000000,726,728,63,0,379,0,0,0,0,492,638,55,-5380.74,-668.50,1426,0.0272,2
+12/3/2026 17:01:40.4431  SPELL_AURA_APPLIED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,1120,"Siphon d'âme",0x20,DEBUFF
+12/3/2026 17:01:40.9761  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,26,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,3,3,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:41.8761  SWING_DAMAGE,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Pet-0-7093-0-12745-1860-010036E9AF,Player-6941-08D4D2E5,262,311,35,0,832,0,0,0,0,127,147,0,-5375.04,-667.95,1426,5.4556,2,6,7,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:41.8761  SWING_DAMAGE_LANDED,Pet-0-7093-0-12745-1860-010036E9AF,"Чардоко",0x1118,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,20,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,6,7,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:01:41.9761  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,10,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,10,10,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:42.2101  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,4,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,3.2983,8,6,6,-1,4,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:42.9431  SPELL_AURA_REMOVED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,172,"Corruption",0x20,DEBUFF
+12/3/2026 17:01:42.9431  SPELL_AURA_REMOVED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,DEBUFF
+12/3/2026 17:01:42.9431  SPELL_AURA_REMOVED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,707,"Immolation",0x4,DEBUFF
+12/3/2026 17:01:42.9431  SPELL_PERIODIC_DAMAGE,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,980,"Plaie d'agonie",0x20,Creature-0-6848-0-43943-1131-000091915C,0000000000000000,0,156,30,0,322,0,0,0,1,0,0,0,-5377.12,-667.93,1426,0.0109,8,6,6,2,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:01:43.0431  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,0
+12/3/2026 17:01:43.2761  SPELL_PERIODIC_ENERGIZE,Player-6941-06407568,"Bezimienny-Tarczownik-Normal-EU",0x528,0x80000000,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,19742,"Bénédiction de sagesse",0x2,Player-6941-08D4D2E5,0000000000000000,728,728,63,0,379,0,0,0,0,454,638,0,-5380.74,-668.50,1426,0.1567,2,12.0000,0.0000,0,638
+12/3/2026 17:01:43.6101  SPELL_AURA_REMOVED,Player-6941-08D4D2E5,"Aleshka-Shevtsov-Normal-EU",0x518,0x80000000,Creature-0-6848-0-43943-1131-000091915C,"Loup blanc",0xa48,0x80000000,1120,"Siphon d'âme",0x20,DEBUFF
+""".replace('"Aleshka-Shevtsov-Normal-EU",0x518', '"Aleshka-Shevtsov-Normal-EU",0x512')
+
+BEAR = """\
+12/3/2026 17:02:35.0000  ENCOUNTER_START,9001,"Ours Griffeglace",1,5,36
+12/3/2026 17:02:36.0761  SPELL_CAST_SUCCESS,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,Player-6939-00C59D62,0000000000000000,1837,1837,312,120,402,0,0,0,0,2140,2140,230,-5319.66,-691.63,1426,5.3613,32
+12/3/2026 17:02:36.0761  SPELL_AURA_APPLIED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,DEBUFF
+12/3/2026 17:02:36.0801  SPELL_AURA_APPLIED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,15258,"Tissage de l'ombre",0x20,DEBUFF
+12/3/2026 17:02:37.6101  SPELL_CAST_SUCCESS,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,19277,"Peste dévorante",0x20,Player-6939-00C59D62,0000000000000000,1837,1837,312,120,402,0,0,0,0,2027,2140,495,-5315.06,-697.70,1426,5.3613,32
+12/3/2026 17:02:37.6111  SPELL_AURA_APPLIED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,19277,"Peste dévorante",0x20,DEBUFF
+12/3/2026 17:02:38.9261  SWING_DAMAGE,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,164,164,26,0,85,0,0,0,1,0,0,0,-5312.11,-701.28,1426,2.0344,7,7,11,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:02:38.9261  SWING_DAMAGE_LANDED,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Player-6939-00C59D62,0000000000000000,1830,1837,312,120,402,0,0,0,0,1903,2140,0,-5314.97,-697.11,1426,5.3613,32,7,11,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:02:39.1351  SPELL_PERIODIC_DAMAGE,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,73,164,26,0,85,0,0,0,1,0,0,0,-5312.73,-700.30,1426,2.5951,7,91,87,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:02:40.6401  SPELL_PERIODIC_DAMAGE,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,19277,"Peste dévorante",0x20,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,4,164,26,0,85,0,0,0,1,0,0,0,-5312.95,-700.16,1426,2.1546,7,69,66,-1,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:02:40.6401  SPELL_HEAL,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,19277,"Peste dévorante",0x20,Player-6939-00C59D62,0000000000000000,1837,1837,312,120,402,0,0,0,0,1906,2140,0,-5314.97,-697.11,1426,5.3613,32,69,69,62,0,nil
+12/3/2026 17:02:40.8931  SWING_DAMAGE,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,4,164,26,0,85,0,0,0,1,0,0,0,-5312.95,-700.16,1426,2.1546,7,7,11,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:02:40.8941  SWING_DAMAGE_LANDED,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Player-6939-00C59D62,0000000000000000,1830,1837,312,120,402,0,0,0,0,1906,2140,0,-5314.97,-697.11,1426,5.3613,32,7,11,-1,1,0,0,0,nil,nil,nil
+12/3/2026 17:02:41.0000  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,0
+12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,DEBUFF
+12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,15258,"Tissage de l'ombre",0x20,DEBUFF
+12/3/2026 17:02:42.1311  SPELL_AURA_REMOVED,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,19277,"Peste dévorante",0x20,DEBUFF
+12/3/2026 17:02:42.1311  PARTY_KILL,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,0
+12/3/2026 17:02:42.1311  SPELL_PERIODIC_DAMAGE,Player-6939-00C59D62,"Hollie-Tétine-Normal-EU",0x511,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,2767,"Mot de l'ombre : Douleur",0x20,Creature-0-6848-0-43943-1196-0000118B14,0000000000000000,0,164,26,0,85,0,0,0,1,0,0,0,-5312.95,-700.16,1426,2.1546,7,91,87,87,32,0,0,0,nil,nil,nil,ST
+12/3/2026 17:02:42.1311  UNIT_DIED,0000000000000000,nil,0x80000000,0x80000000,Creature-0-6848-0-43943-1196-0000118B14,"Ours Griffeglace",0x10a48,0x80000000,0
+12/3/2026 17:02:42.2000  ENCOUNTER_END,9001,"Ours Griffeglace",1,5,1,7200
+"""
+
+HEAD = """\
+12/3/2026 16:58:29.4831  COMBAT_LOG_VERSION,22,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.60.1,PROJECT_ID,18
+12/3/2026 17:01:00.0000  ZONE_CHANGE,36,"Les Mortemines",1
+"""
+MTIME = datetime(2026, 12, 3, 17, 0, tzinfo=timezone.utc).timestamp()
+
+
+def details():
+    lines = (HEAD + WOLF + BEAR).splitlines(keepends=True)
+    result = combatlog.parse_lines(lines, combatlog.Clock(60, MTIME))
+    assert result.unreadable == 0 and len(result.runs) == 1
+    return result.runs[0].as_dict()["details"]
+
+
+def test_advanced_block_found_by_shape():
+    """19 champs sur Forever, 17 sur le jeu actuel : repéré à sa forme ; absent si le journal n'est pas avancé."""
+    f = combatlog.split_fields(WOLF.splitlines()[2].split("  ", 1)[1])
+    assert advanced_end(f, 9) == 28 and f[28:32] == ["5", "6", "-1", "1"]
+    plain = ["SWING_DAMAGE", "a", "b", "0x1", "0x0", "c", "d", "0x1", "0x0", "12", "15", "-1", "1"]
+    assert advanced_end(plain, 9) == 9
+
+
+def test_damage_healing_and_taken_from_a_real_forever_log():
+    d = details()
+    trash, boss = d["segments"]
+    assert trash["kind"] == "trash" and trash["name"] == "Trash 1"
+    assert boss == {**boss, "kind": "boss", "name": "Ours Griffeglace", "success": True}
+
+    dmg = {row[0]: row for row in d["damage"][trash["key"]][ALESHKA]}
+    # Dégâts réellement infligés (dernier tick de Plaie : 6 dont 2 de trop), DoT et sort direct additionnés.
+    assert dmg[980][2:4] == [16, 5] and dmg[172][2:4] == [30, 3] and dmg[707][2:4] == [29, 3]
+    assert dmg[695][2:4] == [43, 2]
+    # Le familier compte pour sa maîtresse, chaque coup une seule fois (SWING_DAMAGE + SWING_DAMAGE_LANDED).
+    assert dmg[-1][1:4] == ["Familier : Attaque", 38, 7]
+    # Coup du loup sur Aleshka : vu deux fois, compté une.
+    assert d["taken"][trash["key"]][ALESHKA] == [["Loup blanc", "Attaque", 12, 1]]
+
+    hollie = {row[0]: row for row in d["damage"][boss["key"]][HOLLIE]}
+    assert hollie[2767][2:4] == [95, 2]  # 91, puis 4 sur les 91 du coup fatal (87 de trop)
+    assert hollie[19277][2:4] == [69, 1]
+    assert d["healing"][boss["key"]][HOLLIE] == [[19277, "Peste dévorante", 7, 1, 0, 7]]  # 69 dont 62 en trop
+    assert d["taken"][boss["key"]][HOLLIE] == [["Ours Griffeglace", "Attaque", 14, 2]]
+    assert d["deaths"] == [{"guid": HOLLIE, "ts": d["deaths"][0]["ts"], "by": "Ours Griffeglace"}]
+    assert d["spell_info"]["19277"] == {"name": "Peste dévorante", "school": "shadow", "target": "ally"}
+    assert sum(d["timeline"]["damage"][HOLLIE][boss["key"]]) == 95 + 69
+    assert sum(d["timeline"]["healing"][HOLLIE][boss["key"]]) == 7
+
+
+def test_casts_cast_times_and_effects():
+    d = details()
+    trash, boss = d["segments"]
+    casts = {row[0]: row[2] for row in d["casts"][trash["key"]][ALESHKA]}
+    assert casts == {172: 1, 980: 1, 707: 1, 695: 2, 1120: 1}
+    events = {(e[1], e[2]) for e in d["events"][trash["key"]][ALESHKA]}
+    assert (172, 1.7) in events and (707, 1.74) in events and (980, 0) in events
+    corruption = next(e for e in d["events"][trash["key"]][ALESHKA] if e[1] == 172)
+    assert abs(corruption[3] - 9.965) < 0.01 and corruption[4] == "ok"  # posée à 32.978, retirée à 42.943
+    # Hollie lance ses deux sorts avant le premier coup : rangés au début du combat, avec la durée de leur effet.
+    hollie = {e[1]: e for e in d["events"][boss["key"]][HOLLIE]}
+    assert abs(hollie[2767][3] - 6.055) < 0.01 and abs(hollie[19277][3] - 4.52) < 0.01
+
+
+def test_stored_and_shown_on_the_site(tmp_path):
+    """L'analyse réelle rangée en base devient les détails du run (pas la démo) ; pages du run et d'un joueur ;
+    un envoi analysé par une version plus ancienne est relancé au démarrage."""
+    import asyncio
+    import time
+
+    import pytest
+
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner.db import Database
+    from wowplanner.web import WebSite
+
+    db = Database(tmp_path / "t.db")
+    now = int(time.time())
+    analysis = combatlog.parse_lines((HEAD + WOLF + BEAR).splitlines(keepends=True),
+                                     combatlog.Clock(60, MTIME)).as_dict()
+    upload = db.add_combat_upload(1, "a" * 64, "WoWCombatLog-x.txt", 1, 1, "x.gz", 60, 0, now)
+    (run_id,) = db.store_combat_analysis(upload, analysis, now)
+    run = db.combat_run(run_id)
+    assert run["details"]["segments"][1]["name"] == "Ours Griffeglace" and not run["details"].get("demo")
+    assert db.combat_pending_uploads() == []
+    db.conn.execute("UPDATE combat_uploads SET analysis = 1 WHERE id = ?", (upload,))
+    assert [r["id"] for r in db.combat_pending_uploads()] == [upload]
+
+    site = WebSite(db, lambda: None)
+    pages = {}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        async with aiohttp.ClientSession() as s:
+            for key, path in (("run", f"/journaux/{run_id}"), ("boss", f"/journaux/{run_id}?section=s2"),
+                              ("player", f"/journaux/{run_id}/joueur/{ALESHKA}")):
+                async with s.get(f"http://127.0.0.1:{port}{path}") as r:
+                    pages[key] = (r.status, await r.text())
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert all(status == 200 for status, _ in pages.values())
+    assert "Aleshka" in pages["run"][1] and "Ours Griffeglace" in pages["run"][1] and "démo" not in pages["run"][1]
+    assert "Hollie" in pages["boss"][1] and "Familier : Attaque" in pages["player"][1]
+    db.close()

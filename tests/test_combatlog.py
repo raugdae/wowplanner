@@ -1,7 +1,7 @@
 """Journaux de combat : découpage en runs, fusion des enregistrements d'un même run, envoi par le client, pages.
 
-Le journal ci-dessous est écrit à la main d'après le format documenté des journaux de combat (champs de base stables) :
-à revérifier sur un vrai journal de WoW Forever dès qu'on en a un.
+Le journal ci-dessous est écrit à la main d'après le format des journaux de combat (champs de base stables) ; les
+détails (montants) sont testés sur de vraies lignes de Forever dans test_combatdetails.py.
 """
 import asyncio
 import gzip
