@@ -4,7 +4,7 @@ pour un visiteur non connecté."""
 from __future__ import annotations
 
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from aiohttp import web
@@ -295,13 +295,25 @@ class GuildPages:
                 f'<td class="{"status-open" if status == "Ouvert" else "muted"}">{esc(status)}</td>'
                 f"{players_in(dungeons.RAID_LEVEL, dungeons.RAID_LEVEL)}</tr>"
             )
-        options = "".join(f'<option value="{c.level}">{esc(c.name)} ({c.level})</option>' for c in sorted(characters, key=lambda c: normalize(c.name)))
+        # Persos du visiteur en tête, son perso préféré (sinon le plus haut niveau) choisi d'office.
+        viewer = _VIEWER.get()
+        mine_ids = {c.id for c in viewer.characters} if viewer else set()
+        mine = sorted((c for c in characters if c.id in mine_ids), key=lambda c: (not c.favorite, -(c.level or 0)))
+        default = mine[0].id if mine else None
+
+        def option(c: Any) -> str:
+            star = "⭐ " if c.favorite and c.id in mine_ids else ""
+            selected = " selected" if c.id == default else ""
+            return f'<option value="{c.level}"{selected}>{star}{esc(c.name)} ({c.level})</option>'
+
+        others = "".join(option(c) for c in sorted(characters, key=lambda c: normalize(c.name)) if c.id not in mine_ids)
+        options = (f'<optgroup label="Mes persos">{"".join(option(c) for c in mine)}</optgroup>'
+                   f'<optgroup label="Le serveur">{others}</optgroup>') if mine else others
         if show_members:
             intro = "avec les persos du serveur qui sont dans la tranche"
             who_pick = f'<select id="lvl-who" aria-label="Perso"><option value="">Niveau d\'un perso…</option>{options}</select>'
             who_head, raid_head = "<th>Persos dans la tranche</th>", f"<th>Persos {dungeons.RAID_LEVEL}</th>"
         else:
-            viewer = _VIEWER.get()
             intro = (
                 f'<a href="{esc(login_url(viewer.path if viewer else "/donjons"))}">connecte-toi avec Discord</a> '
                 "pour voir les persos du serveur qui sont dans chaque tranche"

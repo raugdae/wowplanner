@@ -1116,6 +1116,9 @@ def test_website_discord_login(tmp_path):
     member_id, stranger_id = 123, 999
     hollie = db.add_character(member_id, "Hollie Tétine", "pretre", "humain", "heal")
     db.set_armory_look(hollie.id, 20, None, None, None, None, None)
+    alt = db.add_character(member_id, "Zalt", "mage", "gnome", "dps")
+    db.set_armory_look(alt.id, 35, None, None, None, None, None)
+    db.set_favorite(member_id, hollie.id)  # perso préféré : choisi d'office sur la page Donjons
     db.touch_member(42, member_id)
 
     class FakeOAuth(DiscordOAuth):
@@ -1189,6 +1192,7 @@ def test_website_discord_login(tmp_path):
     status, text, _ = got["home"]
     assert status == 200 and "Hollie Tétine" in text and f"Joueur{member_id}" in text and "Déconnexion" in text
     assert "Persos dans la tranche" in got["dungeons"][1]
+    assert '<optgroup label="Mes persos"><option value="20" selected>⭐ Hollie Tétine (20)</option>' in got["dungeons"][1]
     assert got["logout"][0] == 302 and got["home_after_logout"][0] == 401
     assert got["stranger"][0] == 403 and "réservé aux membres" in got["stranger"][1]
     assert got["stranger_home"][0] == 401  # pas de session pour un non-membre

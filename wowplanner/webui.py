@@ -338,9 +338,10 @@ DUNGEON_SCRIPT = """
     }
     try { localStorage.setItem("wp-dungeon-level", ok ? String(lv) : ""); } catch (e) {}
   }
-  who.addEventListener("change", () => { if (who.value) input.value = who.value; apply(); });
+  if (who) who.addEventListener("change", () => { if (who.value) input.value = who.value; apply(); });
   input.addEventListener("input", () => { who.value = ""; apply(); });
   only.addEventListener("change", apply);
+  if (who && who.value) input.value = who.value;  // perso préféré du joueur, choisi par le site
   try { const saved = localStorage.getItem("wp-dungeon-level"); if (saved && !input.value) input.value = saved; } catch (e) {}
   apply();
 })();
