@@ -396,6 +396,8 @@ tr[data-href] { cursor:pointer; }
 .qtag.fin { color:#ff9d5c; border-color:#ff9d5c; }
 .giver { margin:4px 0 2px; font-size:14px; }
 .giver.hunting { color:#ff9d5c; }
+.twin { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; margin:4px 0 2px; }
+.twin .giver { margin:0; } .twin .copy { flex-basis:100%; }
 .route.quests .sbody { min-width:0; overflow-wrap:anywhere; }
 .sbody .copy { margin:4px 0; max-width:100%; min-width:0; }
 .sbody .copy code { min-width:0; }

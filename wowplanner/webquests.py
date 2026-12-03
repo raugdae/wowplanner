@@ -47,25 +47,7 @@ def _way(q: dict[str, Any]) -> str:
     return f"/way {q['zone']} {q['x'] * 100:.1f} {q['y'] * 100:.1f} {q.get('npc_name') or ''}".strip()
 
 
-def _step(qid: int, q: dict[str, Any], index: int, count: int, in_dungeon: bool, show_names: bool) -> str:
-    title = esc(q.get("title") or f"Quête {qid}")
-    tags = []
-    if q.get("quest_level"):
-        tags.append(f'<span class="qtag">niv. {q["quest_level"]}</span>')
-    if q.get("min_level"):
-        tags.append(f'<span class="qtag">dès niv. {q["min_level"]}</span>')
-    faction = q.get("faction")
-    seen = q.get("factions") or []
-    if faction in FACTIONS:
-        tags.append(f'<span class="side {faction}">{FACTIONS[faction]}</span>')
-    elif len(seen) == 1:
-        tags.append(f'<span class="qtag" title="Vue en jeu seulement par des persos de cette faction pour l\'instant">'
-                    f"vue côté {FACTIONS[seen[0]]}</span>")
-    if in_dungeon and count > 1:  # seule, une quête de cette liste est forcément celle du donjon
-        tags.append('<span class="qtag dq">dans le donjon</span>')
-    if count > 1 and index == count:
-        tags.append('<span class="qtag fin">finale</span>')
-
+def _giver(q: dict[str, Any], show_names: bool) -> str:
     if q.get("npc_name") or q.get("x") is not None:
         where = esc(q.get("zone") or "")
         if q.get("x") is not None:
@@ -76,11 +58,58 @@ def _step(qid: int, q: dict[str, Any], index: int, count: int, in_dungeon: bool,
                 f"<code>{esc(way)}</code><span>Copier</span></button>") if way else ""
         credit = (f' <small class="muted">· repéré par {esc(q["found_by"])}</small>'
                   if show_names and q.get("found_by") else "")
-        giver = f'<div class="giver">📍 <b>{who}</b> · {where}{credit}</div>{copy}'
-    elif q.get("source") == "item":
-        giver = '<div class="giver muted">Commence avec un objet.</div>'
+        return f'<div class="giver">📍 <b>{who}</b> · {where}{credit}</div>{copy}'
+    if q.get("source") == "item":
+        return '<div class="giver muted">Commence avec un objet.</div>'
+    return '<div class="giver hunting">🔎 Donneur pas encore repéré : à toi de le trouver !</div>'
+
+
+def _twins(rows: dict[int, dict[str, Any]], chains: list[list[int]]) -> list[list[int]]:
+    """Versions Alliance et Horde d'une même quête (même titre à la casse près, une faction chacune, quête seule) :
+    une seule carte pour les deux. Renvoie les suites, une paire tenant lieu d'une suite d'une quête [alliance, horde]."""
+    singles: dict[tuple[str, str], int] = {}
+    for index, chain in enumerate(chains):
+        q = rows.get(chain[0], {})
+        if len(chain) == 1 and q.get("faction") in FACTIONS and title_key(q.get("title")):
+            singles.setdefault((title_key(q.get("title")), q["faction"]), index)
+    merged: dict[int, int] = {}  # index de la version Alliance → index de la version Horde
+    for (title, faction), index in singles.items():
+        if faction == "alliance" and (title, "horde") in singles:
+            merged[index] = singles[(title, "horde")]
+    dropped = set(merged.values())
+    return [chains[i] + chains[merged[i]] if i in merged else chain
+            for i, chain in enumerate(chains) if i not in dropped]
+
+
+def _step(qid: int, q: dict[str, Any], index: int, count: int, in_dungeon: bool, show_names: bool,
+          twin: dict[str, Any] | None = None) -> str:
+    """Une quête de la liste ; twin : sa version de l'autre faction (même carte, un donneur par faction)."""
+    title = esc(q.get("title") or f"Quête {qid}")
+    tags = []
+    if q.get("quest_level"):
+        tags.append(f'<span class="qtag">niv. {q["quest_level"]}</span>')
+    if q.get("min_level"):
+        tags.append(f'<span class="qtag">dès niv. {q["min_level"]}</span>')
+    faction = q.get("faction")
+    seen = q.get("factions") or []
+    if twin is not None:
+        tags.append('<span class="side alliance">Alliance</span><span class="side horde">Horde</span>')
+    elif faction in FACTIONS:
+        tags.append(f'<span class="side {faction}">{FACTIONS[faction]}</span>')
+    elif len(seen) == 1:
+        tags.append(f'<span class="qtag" title="Vue en jeu seulement par des persos de cette faction pour l\'instant">'
+                    f"vue côté {FACTIONS[seen[0]]}</span>")
+    if in_dungeon and count > 1:  # seule, une quête de cette liste est forcément celle du donjon
+        tags.append('<span class="qtag dq">dans le donjon</span>')
+    if count > 1 and index == count:
+        tags.append('<span class="qtag fin">finale</span>')
+
+    if twin is not None:
+        giver = "".join(f'<div class="twin"><span class="side {f}">{FACTIONS[f]}</span>{_giver(x, show_names)}</div>'
+                        for f, x in sorted(((q.get("faction"), q), (twin.get("faction"), twin)),
+                                           key=lambda p: p[0] != "alliance"))
     else:
-        giver = '<div class="giver hunting">🔎 Donneur pas encore repéré : à toi de le trouver !</div>'
+        giver = _giver(q, show_names)
 
     rewards = []
     if q.get("xp"):
@@ -128,9 +157,18 @@ def quests_section(db: Database, slug: str, show_names: bool) -> tuple[int, str]
         if qid in role and qid not in seen and (role[qid], title) not in titles:
             titles.add((role[qid], title))
             extra[role[qid]].append(qid)
+    chains = _twins(rows, chains)  # versions Alliance et Horde d'une même quête : une carte
     blocks = []
     shared_shown = False
     for chain in chains:
+        if len(chain) == 2 and rows.get(chain[0], {}).get("faction") == "alliance"                 and rows.get(chain[1], {}).get("faction") == "horde" and ordered_chain(chain[0], links) == chain[:1]:
+            a, h = rows.get(chain[0], {}), rows.get(chain[1], {})
+            best = a if (a.get("npc_name") or a.get("x") is not None or not h.get("xp")) else h
+            steps = _step(chain[0] if best is a else chain[1], best, 1, 1,
+                          (a.get("area_id") in group.areas) or (h.get("area_id") in group.areas), show_names,
+                          twin=h if best is a else a)
+            blocks.append(f'<div class="qchain"><ol class="route quests">{steps}</ol></div>')
+            continue
         if wings and not shared_shown and all(in_wing(qid, slug) is None for qid in chain):
             shared_shown = True
             blocks.append(f'<h3 class="qextra">Dans toutes les ailes</h3><p class="sub">Objets à ramasser partout dans '

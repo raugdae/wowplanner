@@ -462,3 +462,28 @@ def test_quest_api(tmp_path):
     status, text = got["after"]
     assert status == 200 and 'npc="Gryan"' in text and "found = 1, total = 1" in text and "[65]={next={166}}" in text
     db.close()
+
+
+def test_alliance_and_horde_versions_share_a_card(tmp_path):
+    """Souilles de Tranchebauge : « L’œil du Porte-froid » (Alliance) et « L’Œil du Porte-froid » (Horde), même quête
+    pour chaque faction, une seule carte avec les deux factions ; deux étapes sans faction au même titre (« Une
+    alliance impie ») restent deux cartes."""
+    from wowplanner.db import Database
+    from wowplanner.quests import group_of_slug
+    from wowplanner.webquests import quests_section
+
+    area = next(iter(group_of_slug("razorfen-downs").areas))
+
+    def quest(qid, title, xp, faction=None):
+        return {"id": qid, "title": title, "area_id": area, "kind": "Donjon", "faction": faction, "description": None,
+                "xp": xp, "money": None, "items": None}
+
+    db = Database(tmp_path / "t.db")
+    db.upsert_quests([quest(101, "L’œil du Porte-froid", 8600, "alliance"),
+                      quest(102, "L’Œil du Porte-froid", 8600, "horde"),
+                      quest(103, "Une alliance impie", 7350), quest(104, "Une alliance impie", 5900),
+                      quest(105, "Apportez la Lumière", 10200, "alliance")], 1_800_000_000)
+    count, html = quests_section(db, "razorfen-downs", False)
+    assert count == 4 and html.count("Porte-froid</b>") == 1 and html.count('class="twin"') == 2
+    assert html.count("Une alliance impie</b>") == 2 and "Apportez la Lumière" in html
+    db.close()
