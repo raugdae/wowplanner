@@ -21,6 +21,7 @@ trop). Les familiers comptent pour leur maître (GUID du maître dans le bloc av
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 STEP = 5  # secondes par tranche de la timeline
@@ -36,6 +37,13 @@ ENVIRONMENT = {"falling": "Chute", "drowning": "Noyade", "fatigue": "Épuisement
 DAMAGE_EVENTS = {"SWING_DAMAGE", "SWING_DAMAGE_LANDED", "RANGE_DAMAGE", "SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE",
                  "DAMAGE_SHIELD", "DAMAGE_SPLIT", "SPELL_BUILDING_DAMAGE", "ENVIRONMENTAL_DAMAGE"}
 HEAL_EVENTS = {"SPELL_HEAL", "SPELL_PERIODIC_HEAL"}
+# COMBATANT_INFO (Forever 1.60.1, au début de chaque combat de boss, journal avancé) : GUID, camp, force, agilité,
+# endurance, intelligence, esprit, 16 champs à zéro, armure, spé du jeu, [talents (nœud, ?, rang)], (JcJ),
+# [19 emplacements (objet, niveau d'objet, …)], [effets actifs : GUID de la source, sort, 1 …], …
+COMBATANT_STATS = ("str", "agi", "sta", "int", "spi")
+NO_ILVL_SLOTS = {3, 18}  # chemise, tabard : pas comptés dans le niveau d'objet
+_TALENT = re.compile(r"\((\d+),(\d+),(\d+)\)")
+_ITEM = re.compile(r"\((\d+),(\d+),\(")
 
 
 def _int(value: str, default: int = 0) -> int:
@@ -92,6 +100,7 @@ class Details:
         self.applications: dict[tuple[str, int], int] = {}
         self.swings: dict[tuple[str, str, int], float] = {}
         self.last_hit: dict[str, tuple[float, str]] = {}  # joueur → (heure, qui l'a frappé en dernier)
+        self.combatants: dict[str, dict[str, Any]] = {}  # joueur → talents, équipement, stats (COMBATANT_INFO)
         self.end = 0.0
 
     # ------------------------------------------------------------ sections
@@ -154,10 +163,35 @@ class Details:
         if ally:
             info["target"] = "ally"
 
+    def _combatant(self, f: list[str]) -> None:
+        """Talents, équipement, stats et effets d'un joueur au début d'un combat de boss (le plus récent est gardé) :
+        ce que le jeu avait vraiment à ce moment-là, plus juste que l'armurerie lue plus tard."""
+        start = next((i for i, x in enumerate(f) if x.startswith("[")), None)
+        if start is None or start < 9 or not f[1].startswith("Player-"):
+            return
+        info: dict[str, Any] = {"nodes": [[int(n), int(r)] for n, _, r in _TALENT.findall(f[start]) if int(r) > 0]}
+        stats = {k: _int(v) for k, v in zip(COMBATANT_STATS, f[3:8])}
+        stats["armor"] = _int(f[start - 2])
+        info["stats"] = stats
+        if len(f) > start + 2 and f[start + 2].startswith("["):
+            gear = [[slot, int(item), int(ilvl)] for slot, (item, ilvl) in enumerate(_ITEM.findall(f[start + 2]))
+                    if int(item) > 0]
+            info["gear"] = gear
+            levels = [g[2] for g in gear if g[0] not in NO_ILVL_SLOTS and g[2] > 0]
+            if levels:
+                info["ilvl"] = round(sum(levels) / len(levels))
+        if len(f) > start + 3 and f[start + 3].startswith("["):
+            parts = f[start + 3].strip("[]").split(",")
+            info["auras"] = sorted({_int(parts[i]) for i in range(1, len(parts), 3) if _int(parts[i]) > 0})
+        self.combatants[f[1]] = info
+
     # ------------------------------------------------------------ lignes
 
     def line(self, ts: float, event: str, f: list[str]) -> None:
         self.end = ts
+        if event == "COMBATANT_INFO":
+            self._combatant(f)
+            return
         src, src_name, dst, dst_name, dst_flags = f[1], f[2], f[5], f[6], _int(f[7])
         spelled = event.startswith(("SPELL_", "RANGE_", "DAMAGE_"))
         i = 12 if spelled else 9
@@ -373,7 +407,7 @@ class Details:
         keys = {s["key"] for s in segments}
         out: dict[str, Any] = {
             "segments": [{**s, "start": round(s["start"], 3), "end": round(s["end"], 3)} for s in segments],
-            "players": {}, "deaths": self.deaths, "spell_info": self.spell_info,
+            "players": {g: c for g, c in self.combatants.items() if g in self.players}, "deaths": self.deaths, "spell_info": self.spell_info,
             "timeline": {"step": STEP, **{kind: {g: {k: v for k, v in by_seg.items() if k in keys}
                                                  for g, by_seg in per.items()} for kind, per in self.timeline.items()}},
             "auras": {k: {g: list(r.values()) for g, r in v.items()} for k, v in auras.items()},

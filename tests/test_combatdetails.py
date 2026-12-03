@@ -215,3 +215,33 @@ def test_real_log_untouched():
     assert [s["name"] for s in d["segments"]] == ["Ours Griffeglace"]
     assert combatlog.player_name(run.players[HOLLIE]) == "Hollie Tétine"
     assert combatlog.player_name("Elwyn-Forever") == "Elwyn" and combatlog.player_name("Grom") == "Grom"
+
+
+# Vraie ligne COMBATANT_INFO de Hollie (Monastère écarlate, début du combat contre Hérode), recopiée telle quelle.
+COMBATANT = "12/3/2026 17:02:40.0000  " + (
+    "COMBATANT_INFO,Player-6939-00C59D62,1,39,43,147,130,204,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,656,1487,[(105833,130562,5),(105825,130554,2),(105821,130550,3),(105830,130559,1),(105831,130560,4),(105826,130555,1),(105829,130558,1),(110851,137843,2),(105818,130547,5),(105823,130552,4),(105820,130549,1),(105819,130548,2),(105817,130546,1)],(0,0,0,0),[(10289,32,(),(12735),()),(7746,40,(),(),()),(7712,39,(),(),()),(2575,10,(),(),()),(9623,37,(),(),()),(274605,40,(),(),()),(279878,41,(),(),()),(287007,44,(),(),()),(9448,34,(),(),()),(10003,43,(),(),()),(273806,26,(),(),()),(273031,32,(),(),()),(273298,23,(),(),()),(280766,33,(),(),()),(9605,32,(),(),()),(273040,33,(),(),()),(0,0,(),(),()),(274919,40,(),(),()),(0,0,(),(),())],[Player-6939-00C59D62,1326159,1],1,0,0,0") + "\n"
+
+
+def test_combatant_info():
+    """Talents (nœuds de l'arbre), équipement avec le niveau de chaque objet, stats et effets, depuis le journal."""
+    p = details(DEATH + COMBATANT)["players"][HOLLIE]
+    assert p["stats"] == {"str": 39, "agi": 43, "sta": 147, "int": 130, "spi": 204, "armor": 656}
+    assert sum(r for _, r in p["nodes"]) == 32 and [105833, 5] in p["nodes"]
+    assert [0, 10289, 32] in p["gear"] and not any(g[0] in (16, 18) for g in p["gear"])  # main gauche, tabard vides
+    assert p["ilvl"] == 36  # sans la chemise (niveau 10)
+    assert p["auras"] == [1326159]
+
+
+def test_player_talents_from_nodes_or_armory():
+    from wowplanner.webcombat import player_talents
+
+    def tree(name, nodes):
+        return {"class": "pretre", "name": name, "nodes": [{"id": n, "talent": n + 1000} for n in nodes]}
+    trees = [tree("Discipline", [1, 2]), tree("Sacré", [3]), tree("Magie de l'ombre", [4, 5]),
+             {"class": "mage", "name": "Feu", "nodes": [{"id": 9, "talent": 1009}]}]
+    p = player_talents({"nodes": [[4, 5], [5, 3], [1, 2]], "class": "mage"}, trees)  # le journal l'emporte
+    assert (p["class"], p["points"], p["spec"]) == ("pretre", [2, 0, 8], "Magie de l'ombre")
+    assert p["ranks"] == {1004: 5, 1005: 3, 1001: 2}
+    a = player_talents({"class": "pretre", "talent_ids": [[1003, 4]]}, trees)  # armurerie
+    assert (a["points"], a["spec"]) == ([0, 4, 0], "Sacré")
+    assert player_talents({"ilvl": 30}, trees) == {"ilvl": 30}

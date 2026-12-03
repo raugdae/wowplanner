@@ -55,7 +55,16 @@ from .combatview import (
     spell_tips_json,
     timeline_svg,
 )
-from .webui import CLASS_COLORS, PAGE_TABS_SCRIPT, esc, page_tabs
+from .webauction import item_icon
+from .webcharacter import talent_tree_html
+from .webui import CLASS_COLORS, PAGE_TABS_SCRIPT, QUALITY_COLORS, esc, page_tabs
+
+# Emplacements de COMBATANT_INFO (ordre du jeu, à partir de 0).
+GEAR_SLOTS = {0: "Tête", 1: "Cou", 2: "Épaules", 3: "Chemise", 4: "Torse", 5: "Taille", 6: "Jambes", 7: "Pieds",
+              8: "Poignets", 9: "Mains", 10: "Doigt", 11: "Doigt", 12: "Bijou", 13: "Bijou", 14: "Dos",
+              15: "Main droite", 16: "Main gauche", 17: "À distance", 18: "Tabard"}
+STAT_LABELS = (("str", "Force"), ("agi", "Agilité"), ("sta", "Endurance"), ("int", "Intelligence"),
+               ("spi", "Esprit"), ("armor", "Armure"))
 
 if TYPE_CHECKING:
     from .db import Database
@@ -162,6 +171,10 @@ td.num, th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabu
 .meter .val { text-align:right; font-variant-numeric:tabular-nums; }
 .meter .ps { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
 .group-wrap { overflow:visible; }  /* la bulle d'un joueur dépasse du tableau */
+.gear-log { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:16px; align-items:start; }
+.gear-log .ah-name { gap:8px; } .gear-log .ah-icon { width:24px; height:24px; }
+@media (max-width:760px) { .gear-log { grid-template-columns:1fr; } }
+.combat .tree, .combat .tal, .combat .statbox { border-radius:0; }
 .demo-banner { background:#5f07b6; color:#fff; border-radius:8px; padding:6px 12px; margin:0 0 12px; font-size:14px; }
 .spells table { background:var(--panel); border:1px solid var(--line); border-collapse:collapse; }
 /* Pages des journaux : design carré, sans coins arrondis. */
@@ -354,6 +367,67 @@ class CombatPages:
         minutes = int(seconds // 60)
         return f"{minutes // 60} h {minutes % 60:02d}" if minutes >= 60 else f"{minutes} min {int(seconds % 60):02d} s"
 
+    @staticmethod
+    def _source(p: dict[str, Any]) -> str:
+        return ('<p class="sub">Lus dans le journal de combat, au début du dernier combat de boss : ce que le joueur '
+                'avait vraiment à ce moment-là.</p>' if p.get("nodes") or p.get("gear") else
+                '<p class="sub">Lus dans l\'armurerie Blizzard (le journal ne les donne qu\'avec un combat de boss et '
+                'le journal avancé) : l\'état du perso à sa dernière déconnexion.</p>')
+
+    def _talents_html(self, p: dict[str, Any], wow_class: str) -> str:
+        """Les trois arbres de talents du joueur, dessinés comme sur la fiche d'un perso."""
+        trees = self.site.db.talent_trees(wow_class) if wow_class else []
+        ranks = p.get("ranks") or {}
+        if not trees or not ranks:
+            return ('<p class="muted">Talents inconnus : ni le journal (combat de boss avec le journal avancé) ni '
+                    'l\'armurerie ne les ont donnés.</p>')
+        points = p.get("points") or [0] * len(trees)
+        body = "".join(talent_tree_html(t, {int(k): (v, None) for k, v in ranks.items()}, n)
+                       for t, n in zip(trees, points))
+        return f'{self._source(p)}<div class="talents"><div class="trees">{body}</div></div>'
+
+    def _gear_html(self, p: dict[str, Any]) -> str:
+        """Équipement porté (objet et niveau d'objet par emplacement) et caractéristiques, d'après le journal."""
+        gear = p.get("gear") or []
+        stats = p.get("stats") or {}
+        if not gear and not stats:
+            return ('<p class="muted">Équipement inconnu : le journal le donne au début d\'un combat de boss, avec le '
+                    'journal de combat avancé.</p>')
+        items = self.site.db.ah_items_map({g[1] for g in gear})
+        rows = []
+        for slot, item_id, ilvl in sorted(gear, key=lambda g: g[0]):
+            row = items.get(item_id)
+            name = row["name"] if row is not None else f"Objet n° {item_id}"
+            color = QUALITY_COLORS.get(row["quality"] or "", "inherit") if row is not None else "inherit"
+            icon = item_icon(row) if row is not None else '<span class="ah-icon none"></span>'
+            rows.append(f'<tr><td class="muted">{esc(GEAR_SLOTS.get(slot, "?"))}</td><td><a class="ah-name" '
+                        f'href="/hdv/objet/{item_id}" data-item="{item_id}">{icon}<span style="color:{color}">'
+                        f'{esc(name)}</span></a></td><td class="num">{ilvl}</td></tr>')
+        stat_rows = "".join(f'<div class="srow"><span>{label}</span><b>{_n(stats[key])}</b></div>'
+                            for key, label in STAT_LABELS if stats.get(key))
+        return (f'{self._source(p)}<div class="gear-log">'
+                + (f'<div class="table-wrap"><table><thead><tr><th>Emplacement</th><th>Objet</th>'
+                   f'<th class="num">Niv. d\'objet</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+                   if rows else "")
+                + (f'<div class="statbox"><h3>Caractéristiques</h3>{stat_rows}'
+                   f'<small class="muted">Niveau d\'objet moyen : <b>{p.get("ilvl") or "—"}</b></small></div>'
+                   if stat_rows else "")
+                + "</div>")
+
+    def _with_talents(self, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Fiches des joueurs complétées par leurs talents (classe, spé, points, rangs), voir player_talents."""
+        trees = self.site.db.talent_trees() if runs else []
+        for run in runs:
+            players = (run.get("details") or {}).get("players")
+            if players:
+                for guid, info in list(players.items()):
+                    players[guid] = player_talents(info, trees)
+        return runs
+
+    def _run(self, run_id: int) -> dict[str, Any] | None:
+        run = self.site.db.combat_run(run_id)
+        return self._with_talents([run])[0] if run else None
+
     def _guild(self) -> dict[str, Any]:
         """Persos de la guilde par nom (en minuscules) : classe et rôle préféré des membres."""
         gid = self.site.guild_id()
@@ -437,7 +511,7 @@ class CombatPages:
     async def list_page(self, request: web.Request) -> web.Response:
         kind = request.query.get("type")
         kind = kind if kind in KINDS else None
-        runs = self.site.db.combat_runs(kind)
+        runs = self._with_talents(self.site.db.combat_runs(kind))
         guild = self._guild()
         chips = "".join(
             f'<a href="/journaux{f"?type={k}" if k else ""}" class="{"active" if k == kind else ""}">{label}</a>'
@@ -461,7 +535,7 @@ WoW Planner). Un run enregistré par plusieurs membres du groupe n'apparaît qu'
         return self.pages._render(request, "Journaux de combat", "journaux", f'<div class="combat">{body}</div>')
 
     async def run_page(self, request: web.Request) -> web.Response:
-        run = self.site.db.combat_run(int(request.match_info["run_id"]))
+        run = self._run(int(request.match_info["run_id"]))
         if run is None:
             raise web.HTTPNotFound(text="Run introuvable (supprimé, ou adresse erronée).")
         if run.get("details"):
@@ -589,7 +663,7 @@ dégâts ou des soins pour le détail par sort.</p></section>
                                   PAGE_TABS_SCRIPT + KEEP_TAB_SCRIPT + SPELL_TIP_SCRIPT)
 
     async def player_page(self, request: web.Request) -> web.Response:
-        run = self.site.db.combat_run(int(request.match_info["run_id"]))
+        run = self._run(int(request.match_info["run_id"]))
         guid = request.match_info["guid"]
         if run is None or not run.get("details") or guid not in {p["guid"] for p in run["players"]}:
             raise web.HTTPNotFound(text="Joueur ou run introuvable.")
@@ -676,6 +750,8 @@ dégâts ou des soins pour le détail par sort.</p></section>
              if taken_rows else empty),
             ("morts", f"Morts ({len(deaths)})", f"<ul>{death_list}</ul>" if death_list
              else '<p class="muted">Pas mort dans cette sélection. 🎉</p>'),
+            ("talents", "🌳 Talents", self._talents_html(p, wow_class)),
+            ("equipement", "🛡️ Équipement", self._gear_html(p)),
         ]
         member = (f'<a href="/perso/{c.id}">fiche du perso</a>' if c else "hors guilde")
         body = f"""{self._head(run, sel, back=True)}
@@ -739,7 +815,7 @@ dégâts ou des soins pour le détail par sort.</p></section>
                 f' · {"membre de la guilde" if c else "hors guilde"}</small>'
                 f'{f"<div class=tree>{trees}</div>" if trees else ""}'
                 f'<small>Niveau d\'objet : <b>{p.get("ilvl") or "—"}</b></small><br>'
-                f'<small class="muted">{"Spé, talents et niveau d’objet : armurerie Blizzard. " if p else ""}'
+                f'<small class="muted">{"Talents et équipement du journal de combat. " if p.get("nodes") else "Spé, talents et niveau d’objet : armurerie Blizzard. " if p else ""}'
                 "Clique pour tout son combat.</small></span></span>")
 
     @staticmethod
@@ -750,6 +826,34 @@ dégâts ou des soins pour le détail par sort.</p></section>
 
 
 # ================================================================ détails d'un run : sélection et calculs
+
+
+def player_talents(info: dict[str, Any], trees: list[dict[str, Any]]) -> dict[str, Any]:
+    """Complète la fiche d'un joueur d'après ses talents et les arbres du jeu (talent_trees) : classe, points par
+    arbre, spé (l'arbre le plus rempli) et « ranks » (talent → rang, pour dessiner les arbres). Talents du journal
+    (« nodes » : nœuds de l'arbre, COMBATANT_INFO) avant ceux de l'armurerie (« talent_ids »)."""
+    by_class: dict[str, list[dict[str, Any]]] = {}
+    for t in trees:
+        by_class.setdefault(t.get("class") or "", []).append(t)
+    nodes = {int(n): int(r) for n, r in info.get("nodes") or []}
+    if nodes:
+        # La classe : celle dont les arbres contiennent ces nœuds.
+        wow_class = max(by_class, default=None, key=lambda k: sum(
+            1 for t in by_class[k] for n in t["nodes"] if n["id"] in nodes))
+        if wow_class is None or not any(n["id"] in nodes for t in by_class[wow_class] for n in t["nodes"]):
+            return info
+        ranks = {n["talent"]: nodes[n["id"]] for t in by_class[wow_class] for n in t["nodes"] if n["id"] in nodes}
+    elif info.get("talent_ids") and info.get("class") in by_class:
+        wow_class = info["class"]
+        ranks = {int(t): int(r) for t, r in info["talent_ids"]}
+    else:
+        return info
+    class_trees = by_class[wow_class]
+    points = [sum(ranks.get(n["talent"], 0) for n in t["nodes"]) for t in class_trees]
+    out = {**info, "class": wow_class, "points": points, "ranks": ranks}
+    if any(points):
+        out["spec"] = class_trees[points.index(max(points))]["name"]
+    return out
 
 
 def spell_sum(spells: dict[int, list[Any]]) -> float:

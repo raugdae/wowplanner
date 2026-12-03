@@ -1725,7 +1725,7 @@ class Database:
     # ------------------------------------------------------------ journaux de combat
 
     COMBAT_MERGE_MARGIN = 10 * 60  # deux enregistrements du même run se chevauchent à 10 minutes près
-    COMBAT_ANALYSIS = 3  # 2 : dégâts, soins, morts, lancers et effets (combatdetails.py) ; 3 : runs sans combat écartés
+    COMBAT_ANALYSIS = 4  # 2 : dégâts, soins, morts… (combatdetails.py) ; 3 : runs sans combat écartés ; 4 : COMBATANT_INFO
 
     def combat_upload_by_sha(self, sha256: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM combat_uploads WHERE sha256 = ?", (sha256,)).fetchone()

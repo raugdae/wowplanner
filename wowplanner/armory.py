@@ -366,6 +366,9 @@ class ArmorySheet:
         groups = self.talents or []
         group = next((g for g in groups if g["active"]), groups[0] if groups else None)
         specs = [s for s in (group or {}).get("specs") or [] if s.get("name")]
+        ranks = [[t[0], t[2]] for s in specs for t in s.get("talents") or [] if t[0] and t[2]]
+        if ranks:
+            info["talent_ids"] = ranks  # (talent, rang) : arbre complet sur la page du joueur
         if specs:
             best = max(specs, key=lambda s: int(s["points"] or 0))
             if int(best["points"] or 0) > 0:
