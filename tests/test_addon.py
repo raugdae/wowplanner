@@ -213,6 +213,88 @@ def test_addon_lua_scans_and_tooltips():
     assert game.recipes["enchantement"][0].spell == 7457
 
 
+COMBAT_LOG_API = """
+logging, instance, cvars = false, "none", { advancedCombatLogging = "0" }
+ignored, dead = 0, false  -- demandes que le jeu ignore encore (chargement d'un donjon), mort ou fantôme
+function LoggingCombat(on)
+  if on ~= nil then if ignored > 0 then ignored = ignored - 1 else logging = on end end
+  return logging
+end
+function UnitIsDeadOrGhost() return dead end
+timers = {}
+C_Timer = { After = function(delay, fn) timers[#timers + 1] = fn end }
+function runTimers() local t = timers; timers = {}; for _, fn in ipairs(t) do fn() end return #t end
+function IsInInstance() return instance ~= "none", instance end
+function GetCVar(name) return cvars[name] end
+function SetCVar(name, value) cvars[name] = value end
+"""
+
+
+def test_addon_combat_log_settings():
+    """Réglages : journal de combat jamais touché par défaut, en donjon et raid seulement, tout le temps, journal
+    avancé ; /wp reglages ne plante pas sans le menu Options du jeu."""
+    lua = run_addon(None, COMBAT_LOG_API)
+    g = lua.globals()
+    fire, wp = g.fire, g.SlashCmdList.WOWPLANNER
+    fire("ADDON_LOADED", "WowPlanner")
+    fire("PLAYER_ENTERING_WORLD")
+    assert g.logging is False and g.WowPlannerDB.settings.combatLog == "off"
+    g.logging = True  # /combatlog tapé à la main : l'addon n'y touche pas en mode « off »
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is True
+    g.logging = False
+
+    wp("journal donjons")
+    assert g.WowPlannerDB.settings.combatLog == "instances" and g.logging is False  # en extérieur
+    g.instance = "party"
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is True
+    g.instance = "raid"
+    fire("PLAYER_ENTERING_WORLD")
+    assert g.logging is True
+    g.instance = "none"
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is False  # sorti : arrêté
+
+    # Forever ignore le journal quelques secondes après le chargement d'un donjon : l'addon réessaie.
+    g.instance, g.ignored = "party", 3
+    fire("PLAYER_ENTERING_WORLD")
+    assert g.logging is False and len(g.timers) == 1
+    while g.runTimers():
+        pass
+    assert g.logging is True
+    # Mort, fantôme qui revient depuis l'entrée : le journal reste ; ressuscité dehors : arrêté.
+    g.dead, g.instance = True, "none"
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is True
+    g.dead = False
+    fire("PLAYER_UNGHOST")
+    assert g.logging is False
+    # Le jeu refuse pendant 30 s : abandon avec un message.
+    g.instance, g.ignored = "party", 99
+    fire("ZONE_CHANGED_NEW_AREA")
+    while g.runTimers():
+        pass
+    assert g.logging is False and any("refusé" in line for line in g.printed.values())
+    g.ignored, g.instance = 0, "none"
+
+    wp("journal on")
+    assert g.logging is True
+    wp("journal off")
+    assert g.logging is False  # l'addon coupe ce qu'il avait lancé…
+    g.logging = True
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is True  # … puis ne touche plus au journal
+
+    wp("avance on")
+    assert g.cvars.advancedCombatLogging == "1"
+    wp("avance off")
+    assert g.cvars.advancedCombatLogging == "0"
+    wp("reglages")
+    printed = " | ".join(g.printed.values())
+    assert "journal de combat |cff7fff7factivé|r" in printed and "/wp journal on" in printed
+
+
 def test_addon_tooltip_on_modern_client():
     """Client récent : plus de GetItemInfo (C_Item.GetItemInfo), boutons de sac sans nom qui donnent leur sac ;
     une API manquante ne casse pas l'infobulle (erreur gardée pour /wp)."""

@@ -176,6 +176,8 @@ décompresser dans <code>Interface/AddOns</code>. Il n'aura alors pas les prix n
 <li>Survole un objet : prix le plus bas à l'HdV (à l'unité et pour la pile), prix marchand à l'unité, bénéfice ou perte en le vendant à l'HdV plutôt qu'au marchand (5 % de commission déduits) et ventes estimées par jour.</li>
 <li><code>/wp</code> : date des prix et état de l'addon. <code>/wp maj</code> : recharge l'interface pour prendre les
 derniers prix téléchargés par le client.</li>
+<li><code>/wp reglages</code> : réglages de l'addon, dont le journal de combat (en donjon et en raid seulement,
+et journal avancé).</li>
 <li>Ouvre ta banque et chacune de tes fenêtres de métier une fois : l'addon les note pour le site.</li>
 </ul>
 <p class="muted">Le jeu n'enregistre ce que voit l'addon qu'à la déconnexion ou au <code>/reload</code> : le client

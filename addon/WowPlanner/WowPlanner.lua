@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.3.3"
+local VERSION = "1.4.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -21,6 +21,7 @@ local db, me, bankOpen, lastError
 local function say(text)
   DEFAULT_CHAT_FRAME:AddMessage(LOGO .. " " .. COLOR .. "WoW Planner|r : " .. text)
 end
+ns.say = say
 
 local function itemId(link)
   return link and tonumber(link:match("item:(%d+)"))
@@ -226,6 +227,28 @@ SlashCmdList.WOWPLANNER = function(text)
     if ns.toggleQuests then ns.toggleQuests() end
   elseif command == "bouton" then
     if ns.toggleButton then ns.toggleButton() end
+  elseif command == "reglages" or command == "réglages" or command == "options" then
+    if ns.openSettings then ns.openSettings() end
+  elseif command:match("^journal") then
+    -- /wp journal on | donjons | off : journal de combat tout le temps, en donjon et raid seulement, ou plus géré.
+    local arg = command:match("^journal%s+(%S+)")
+    local mode = ({ on = "always", donjons = "instances", donjon = "instances", off = "off" })[arg or ""]
+    if mode and ns.setCombatLogMode then
+      ns.setCombatLogMode(mode)
+      say(({ always = "journal de combat enregistré tout le temps.",
+        instances = "journal de combat enregistré en donjon et en raid seulement.",
+        off = "journal de combat plus géré par l'addon." })[mode])
+    else
+      say("/wp journal on (tout le temps) · /wp journal donjons (donjons et raids) · /wp journal off.")
+    end
+  elseif command:match("^avance") or command:match("^avancé") then
+    local arg = command:match("%s+(%S+)$")
+    if (arg == "on" or arg == "off") and ns.setAdvancedLog then
+      ns.setAdvancedLog(arg == "on")
+      say("journal de combat avancé " .. (arg == "on" and "activé." or "désactivé."))
+    else
+      say("/wp avance on | off : journal de combat avancé (équipement, talents, points de vie).")
+    end
   elseif command == "sacs" then
     -- Diagnostic : ce que l'addon lit dans chaque conteneur (y compris un cran au-delà des sacs portés).
     say("sacs portés : conteneurs 0 à " .. NUM_BAGS .. " (NUM_BAG_SLOTS=" .. tostring(NUM_BAG_SLOTS)
@@ -265,7 +288,7 @@ SlashCmdList.WOWPLANNER = function(text)
     else
       say("pas de quêtes de donjon dans les données : client WoW Planner 1.3 ou plus, puis /wp maj.")
     end
-    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
+    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp reglages : réglages (journal de combat…) · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
     if lastError then say("dernière erreur d'infobulle (à signaler) : " .. lastError) end
   end

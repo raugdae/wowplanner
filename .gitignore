@@ -221,3 +221,6 @@ __marimo__/
 
 # WoW Planner : données runtime (base SQLite, cache des instances)
 data/
+
+# Journaux de combat d'exemple (noms de joueurs) : jamais dans le dépôt
+combatlog-samples/

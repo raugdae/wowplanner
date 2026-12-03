@@ -1,0 +1,203 @@
+-- WoW Planner : page de réglages (menu Options du jeu → AddOns → WoW Planner, ou /wp reglages).
+--
+-- Journal de combat : le jeu l'écrit dans Logs/WoWCombatLog*.txt (dossier de la version du jeu) quand il est activé
+-- (/combatlog). L'addon peut l'activer tout le temps, ou seulement en donjon et en raid (activé à l'entrée, coupé à la
+-- sortie) ; le client WoW Planner envoie ensuite ces journaux au site (page Journaux de combat). Le journal « avancé »
+-- (réglage du jeu advancedCombatLogging) ajoute l'équipement, les talents et les points de vie : il faut l'activer
+-- pour voir les niveaux d'objet et les talents sur le site.
+
+local ADDON, ns = ...
+ns = ns or {}
+
+local MODES = { off = true, instances = true, always = true }
+local panel, category, widgets = nil, nil, {}
+
+local function say(text)
+  if ns.say then ns.say(text) else DEFAULT_CHAT_FRAME:AddMessage("WoW Planner : " .. text) end
+end
+
+local function settings()
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
+  local s = WowPlannerDB.settings
+  if not MODES[s.combatLog or ""] then s.combatLog = "off" end
+  return s
+end
+
+-- ------------------------------------------------------------------ journal de combat
+
+local function inGroupInstance()
+  if not IsInInstance then return false end
+  local inside, kind = IsInInstance()
+  return inside and (kind == "party" or kind == "raid") or false
+end
+
+local function isLogging()
+  return LoggingCombat and LoggingCombat() and true or false
+end
+
+local function deadOrGhost()
+  return UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") and true or false
+end
+
+-- Forever ignore les demandes de journal quelques secondes après le chargement d'un donjon (une dizaine en Gouffre de
+-- Ragefeu) : on réessaie toutes les 2 secondes pendant 30 secondes avant d'abandonner.
+local RETRY_DELAY, RETRY_MAX = 2, 15
+local attempt = 0  -- numéro de la série d'essais en cours (une nouvelle demande annule la précédente)
+
+local function setLogging(want, quiet, tries, serie)
+  if serie ~= attempt then return end
+  if isLogging() == want then return end
+  LoggingCombat(want)
+  if isLogging() == want then
+    if not quiet then
+      say(want and "journal de combat |cff7fff7factivé|r (Logs/WoWCombatLog)." or "journal de combat |cffff7f7farrêté|r.")
+    end
+  elseif tries < RETRY_MAX and C_Timer and C_Timer.After then
+    C_Timer.After(RETRY_DELAY, function() setLogging(want, quiet, tries + 1, serie) end)
+  else
+    say("le jeu a refusé " .. (want and "d'activer" or "d'arrêter") .. " le journal de combat : tape /combatlog.")
+  end
+end
+
+-- Met le journal de combat dans l'état voulu par le réglage. Mode « off » : l'addon n'y touche plus (un /combatlog
+-- tapé à la main reste respecté), sauf juste après avoir quitté un autre mode (il coupe alors ce qu'il avait lancé).
+-- Mode « donjons » : un mort qui court vers son corps depuis l'entrée garde son journal (le run continue).
+function ns.applyCombatLog(quiet)
+  if not LoggingCombat then return end
+  local s = settings()
+  local want
+  if s.combatLog == "always" then
+    want = true
+  elseif s.combatLog == "instances" then
+    want = inGroupInstance() or (deadOrGhost() and isLogging())
+  elseif s.managedLog then
+    want = false
+  else
+    return
+  end
+  s.managedLog = s.combatLog ~= "off" or nil
+  attempt = attempt + 1
+  setLogging(want, quiet, 1, attempt)
+end
+
+function ns.advancedLog()
+  return GetCVar and GetCVar("advancedCombatLogging") == "1" or false
+end
+
+function ns.setAdvancedLog(on)
+  if SetCVar then SetCVar("advancedCombatLogging", on and "1" or "0") end
+end
+
+function ns.setCombatLogMode(mode)
+  if not MODES[mode] then return end
+  settings().combatLog = mode
+  ns.applyCombatLog()
+end
+
+-- ------------------------------------------------------------------ page de réglages
+
+local function label(parent, text, template, x, y)
+  local f = parent:CreateFontString(nil, "ARTWORK", template or "GameFontHighlight")
+  f:SetPoint("TOPLEFT", x or 16, y)
+  f:SetJustifyH("LEFT")
+  if f.SetWidth then f:SetWidth(560) end
+  f:SetText(text)
+  return f
+end
+
+local function checkbox(parent, text, help, x, y, onClick)
+  local box = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
+  box:SetPoint("TOPLEFT", x, y)
+  local caption = box:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+  caption:SetPoint("LEFT", box, "RIGHT", 4, 1)
+  caption:SetText(text)
+  box.caption = caption
+  if help then label(parent, help, "GameFontDisableSmall", x + 30, y - 24) end
+  box:SetScript("OnClick", function(self) onClick(self:GetChecked() and true or false) end)
+  return box
+end
+
+local function refresh()
+  local s = settings()
+  if widgets.log then widgets.log:SetChecked(s.combatLog ~= "off") end
+  if widgets.instances then
+    widgets.instances:SetChecked(s.combatLog == "instances")
+    if widgets.instances.SetEnabled then widgets.instances:SetEnabled(s.combatLog ~= "off") end
+  end
+  if widgets.advanced then widgets.advanced:SetChecked(ns.advancedLog()) end
+  if widgets.tooltip then widgets.tooltip:SetChecked(s.tooltip ~= false) end
+  if widgets.state then
+    widgets.state:SetText("En ce moment : journal de combat " .. (isLogging() and "|cff7fff7factif|r" or "|cffaaaaaaarrêté|r")
+      .. (inGroupInstance() and " (tu es en donjon ou en raid)." or "."))
+  end
+end
+
+local function build()
+  panel = CreateFrame("Frame")
+  panel.name = "WoW Planner"
+  label(panel, "|cffac7fd9WoW|r |cff7fc0e3Planner|r", "GameFontNormalLarge", 16, -16)
+  label(panel, "Réglages de l'addon de la guilde. Ils sont gardés pour tous tes persos de ce compte.",
+    "GameFontHighlightSmall", 16, -40)
+
+  label(panel, "Journal de combat", "GameFontNormal", 16, -72)
+  widgets.log = checkbox(panel, "Enregistrer le journal de combat",
+    "Le jeu écrit tes combats dans Logs/WoWCombatLog. Le client WoW Planner les envoie au site (Journaux de combat).",
+    16, -90, function(on)
+      ns.setCombatLogMode(on and (widgets.instances:GetChecked() and "instances" or "always") or "off")
+      refresh()
+    end)
+  widgets.instances = checkbox(panel, "Seulement en donjon et en raid",
+    "Activé en entrant dans un donjon ou un raid, arrêté en sortant : pas de journal inutile en extérieur.",
+    46, -140, function(on)
+      if settings().combatLog ~= "off" then ns.setCombatLogMode(on and "instances" or "always") end
+      refresh()
+    end)
+  widgets.advanced = checkbox(panel, "Journal de combat avancé (recommandé)",
+    "Ajoute équipement, talents et points de vie : niveaux d'objet et talents visibles sur le site.",
+    16, -190, function(on)
+      ns.setAdvancedLog(on)
+      refresh()
+    end)
+  widgets.state = label(panel, "", "GameFontHighlightSmall", 16, -240)
+
+  label(panel, "Infobulles", "GameFontNormal", 16, -276)
+  widgets.tooltip = checkbox(panel, "Prix de l'hôtel des ventes dans les infobulles", nil, 16, -294, function(on)
+    settings().tooltip = on
+  end)
+  label(panel, "Commandes : /wp (aide), /wp quetes, /wp reglages, /wp maj (prendre les derniers prix).",
+    "GameFontDisableSmall", 16, -334)
+
+  panel:SetScript("OnShow", refresh)
+  if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
+    category = Settings.RegisterCanvasLayoutCategory(panel, "WoW Planner")
+    Settings.RegisterAddOnCategory(category)
+  elseif InterfaceOptions_AddCategory then
+    InterfaceOptions_AddCategory(panel)
+  end
+end
+
+function ns.openSettings()
+  if Settings and Settings.OpenToCategory and category then
+    Settings.OpenToCategory(category.GetID and category:GetID() or category.ID)
+  elseif InterfaceOptionsFrame_OpenToCategory then
+    InterfaceOptionsFrame_OpenToCategory(panel)
+    InterfaceOptionsFrame_OpenToCategory(panel)  -- deux fois : contournement connu du premier affichage
+  else
+    say("réglages : /wp journal on | donjons | off, /wp avance on | off.")
+  end
+end
+
+build()
+
+-- ------------------------------------------------------------------ événements
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_ENTERING_WORLD")
+events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+events:RegisterEvent("PLAYER_ALIVE")    -- ressuscité (sorti de l'état de fantôme ou relevé sur place)
+events:RegisterEvent("PLAYER_UNGHOST")
+events:SetScript("OnEvent", function(_, event)
+  ns.applyCombatLog(event == "PLAYER_ENTERING_WORLD" and not inGroupInstance())
+  if panel and panel.IsShown and panel:IsShown() then refresh() end
+end)

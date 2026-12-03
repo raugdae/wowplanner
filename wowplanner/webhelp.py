@@ -680,6 +680,12 @@ bas).</li>
     ["<code>/wp sacs</code>", "Ce que l'addon lit dans chacun de tes sacs (pour vérifier qu'il voit bien tout)."],
     ["<code>/wp quetes</code>", "Ouvre ou ferme la fenêtre des quêtes de donjon (comme le bouton de la minimap)."],
     ["<code>/wp bouton</code>", "Masque ou réaffiche le bouton de la minimap (on peut aussi le glisser autour)."],
+    ["<code>/wp reglages</code>", "Ouvre la page de réglages de l'addon (aussi dans Options → AddOns → WoW Planner)."],
+    ["<code>/wp journal donjons</code>", "Enregistre le journal de combat en donjon et en raid seulement (activé à "
+     "l'entrée, arrêté à la sortie, gardé pendant un retour de fantôme). <code>/wp journal on</code> : tout le temps, "
+     "<code>/wp journal off</code> : l'addon n'y touche plus."],
+    ["<code>/wp avance on</code>, <code>/wp avance off</code>", "Journal de combat avancé (équipement, talents, "
+     "positions) : recommandé."],
 ])}
 <p>Les prix sont chargés à la connexion : le jeu ne laisse pas un addon relire un fichier en cours de partie.
 Quand le client annonce de nouveaux prix, <code>/wp maj</code> les prend (ça recharge l'interface, comme
@@ -1063,7 +1069,11 @@ class HelpPages:
         path = SHOTS_DIR / name
         if not IMAGE_NAME.match(name) or not path.is_file():
             raise web.HTTPNotFound()
-        return web.FileResponse(path, headers={"Cache-Control": "public, max-age=31536000, immutable"})
+        # Type donné explicitement : Python 3.12 ne connaît .webp que par le fichier mime.types du système, absent de
+        # certaines images Docker minimales et de Windows (l'image partirait en application/octet-stream).
+        return web.FileResponse(
+            path, headers={"Content-Type": "image/webp", "Cache-Control": "public, max-age=31536000, immutable"}
+        )
 
     async def help_page(self, request: web.Request) -> web.Response:
         viewer = _VIEWER.get()
