@@ -245,3 +245,25 @@ def test_player_talents_from_nodes_or_armory():
     a = player_talents({"class": "pretre", "talent_ids": [[1003, 4]]}, trees)  # armurerie
     assert (a["points"], a["spec"]) == ([0, 4, 0], "Sacré")
     assert player_talents({"ilvl": 30}, trees) == {"ilvl": 30}
+
+
+def test_infer_role_and_class_icon():
+    """Rôle tenu pendant le run : ce que le joueur a fait, puis sa spé, puis les coups encaissés."""
+    from wowplanner.webcombat import class_icon, infer_role
+
+    details = {
+        "damage": {"s1": {"A": [[1, "x", 100, 1]], "B": [[1, "x", 9000, 1]], "C": [[1, "x", 3000, 1]],
+                          "D": [[1, "x", 2000, 1]], "E": [[1, "x", 2500, 1]]}},
+        "healing": {"s1": {"A": [[2, "y", 30000, 1]], "B": [[2, "y", 500, 1]]}},
+        "taken": {"s1": {"C": [["Mob", "Attaque", 50000, 1]], "D": [["Mob", "Attaque", 9000, 1]],
+                         "E": [["Mob", "Attaque", 8000, 1]]}},
+        "auras": {"s1": {"E": [[5487, "Forme d’ours", "buff", 1, 300], [768, "Forme de félin", "buff", 1, 20]]}},
+    }
+    # Druide Équilibre qui soigne (vu sur un vrai run) : heal, quelle que soit sa spé.
+    assert infer_role({"class": "druide", "spec": "Equilibre"}, "A", details) == "heal"
+    assert infer_role({"class": "pretre", "spec": "Magie de l'ombre"}, "B", details) == "dps"
+    assert infer_role({"class": "guerrier", "spec": "Armes"}, "C", details) == "tank"  # encaisse bien plus
+    assert infer_role({"class": "guerrier", "spec": "Protection"}, "D", details) == "tank"
+    assert infer_role({"class": "druide", "spec": "Combat farouche"}, "E", details) == "tank"  # surtout en ours
+    assert infer_role({}, "Z", {}) is None
+    assert "classicon_priest" in class_icon("pretre") and class_icon(None) == ""

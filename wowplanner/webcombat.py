@@ -39,6 +39,7 @@ from urllib.parse import quote
 from aiohttp import web
 
 from . import combatlog
+from .recipes import normalize
 from .roles import LABELS as ROLE_LABELS
 from .gamedata import TALENT_TREES, class_label
 from .combatview import (
@@ -89,6 +90,23 @@ ROLE_ICONS = {
     "heal": "https://render.worldofwarcraft.com/eu/icons/56/spell_holy_flashheal.jpg",
     "dps": "https://render.worldofwarcraft.com/eu/icons/56/inv_sword_04.jpg",
 }
+
+
+# Icônes de classe du jeu (servies par Blizzard).
+CLASS_ICONS = {
+    k: f"https://render.worldofwarcraft.com/eu/icons/56/classicon_{v}.jpg" for k, v in {
+        "guerrier": "warrior", "paladin": "paladin", "chasseur": "hunter", "voleur": "rogue", "pretre": "priest",
+        "chaman": "shaman", "mage": "mage", "demoniste": "warlock", "druide": "druid"}.items()
+}
+
+
+def class_icon(wow_class: str | None) -> str:
+    """Icône de la classe, son nom en bulle ; rien si la classe est inconnue."""
+    if wow_class not in CLASS_ICONS:
+        return ""
+    label = esc(class_label(wow_class))
+    return (f'<img class="cicon" src="{CLASS_ICONS[wow_class]}" alt="{label}" title="{label}" loading="lazy" '
+            'width="18" height="18">')
 
 
 def role_icon(role: str | None, label: bool = False) -> str:
@@ -170,6 +188,8 @@ td.num, th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabu
 .meter .bar i { display:block; height:100%; border-radius:4px; opacity:.85; }
 .meter .val { text-align:right; font-variant-numeric:tabular-nums; }
 .meter .ps { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
+.cicon { width:18px; height:18px; vertical-align:-4px; margin-right:5px; border:1px solid rgba(0,0,0,.5); }
+.phead h2 .cicon { width:26px; height:26px; vertical-align:-5px; margin-right:8px; }
 .group-wrap { overflow:visible; }  /* la bulle d'un joueur dépasse du tableau */
 .gear-log { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:16px; align-items:start; }
 .gear-log .ah-name { gap:8px; } .gear-log .ah-icon { width:24px; height:24px; }
@@ -418,10 +438,17 @@ class CombatPages:
         """Fiches des joueurs complétées par leurs talents (classe, spé, points, rangs), voir player_talents."""
         trees = self.site.db.talent_trees() if runs else []
         for run in runs:
-            players = (run.get("details") or {}).get("players")
-            if players:
-                for guid, info in list(players.items()):
-                    players[guid] = player_talents(info, trees)
+            details = run.get("details")
+            if not details:
+                continue
+            players = details.setdefault("players", {})
+            for p in run["players"]:
+                info = player_talents(players.get(p["guid"]) or {}, trees)
+                if not info.get("role"):
+                    role = infer_role(info, p["guid"], details)
+                    if role:
+                        info["role"] = role
+                players[p["guid"]] = info
         return runs
 
     def _run(self, run_id: int) -> dict[str, Any] | None:
@@ -458,7 +485,7 @@ class CombatPages:
             wow_class = (info.get(p["guid"]) or {}).get("class") or (c.wow_class if c else "")
             people.append((order.get(role, 3), name.lower(), name, role, wow_class, c is not None))
         players = "".join(
-            f'<li>{role_icon(role)}'
+            f'<li>{role_icon(role)}{class_icon(wow_class)}'
             f'<span style="color:{CLASS_COLORS.get(wow_class, "inherit")}">{esc(name)}</span>'
             f'{"" if member else " <small class=muted>(hors guilde)</small>"}</li>'
             for _, _, name, role, wow_class, member in sorted(people)
@@ -755,7 +782,7 @@ dégâts ou des soins pour le détail par sort.</p></section>
         ]
         member = (f'<a href="/perso/{c.id}">fiche du perso</a>' if c else "hors guilde")
         body = f"""{self._head(run, sel, back=True)}
-<div class="phead"><h2 style="color:{color}">{esc(name)}</h2>
+<div class="phead"><h2 style="color:{color}">{class_icon(wow_class)}{esc(name)}</h2>
 <span class="muted">{esc(full)} · {esc(" ".join(x for x in (p.get("spec") or "", CLASS_NAMES.get(wow_class, "")) if x))}
 · {role_icon(p.get("role"), True)} · niveau d'objet {p.get("ilvl") or "—"}{f" · {trees}" if trees else ""}
 · {member}</span></div>
@@ -810,7 +837,8 @@ dégâts ou des soins pour le détail par sort.</p></section>
         )
         spec = " · ".join(x for x in (esc(p.get("spec") or ""), esc(CLASS_NAMES.get(wow_class, ""))) if x)
         href = f"/journaux/{run['id']}/joueur/{quote(guid)}" + (f"?section={sel.wanted}" if sel.wanted != "tout" else "")
-        return (f'<span class="pname"><a href="{href}" style="color:{color}">{esc(name)}</a><span class="pcard">'
+        return (f'{class_icon(wow_class)}<span class="pname"><a href="{href}" style="color:{color}">{esc(name)}</a>'
+                f'<span class="pcard">'
                 f'<b style="color:{color}">{esc(full)}</b><br><small>{spec or "classe inconnue"}'
                 f' · {"membre de la guilde" if c else "hors guilde"}</small>'
                 f'{f"<div class=tree>{trees}</div>" if trees else ""}'
@@ -854,6 +882,46 @@ def player_talents(info: dict[str, Any], trees: list[dict[str, Any]]) -> dict[st
     if any(points):
         out["spec"] = class_trees[points.index(max(points))]["name"]
     return out
+
+
+HEAL_SPECS = ("sacre", "discipline", "restauration")
+TANK_CLASSES = {"guerrier", "paladin", "druide"}
+HEALER_SHARE = 0.25  # part des soins du groupe au-delà de laquelle un joueur qui soigne plus qu'il ne frappe soigne
+
+
+def infer_role(info: dict[str, Any], guid: str, details: dict[str, Any]) -> str | None:
+    """Rôle tenu pendant le run (le journal ne le dit pas, l'API non plus) : d'abord ce que le joueur a fait (soigne
+    plus qu'il ne frappe, pour une bonne part des soins du groupe : heal), puis sa spé (Protection : tank ; druide en
+    Combat farouche : tank s'il est resté plus longtemps en ours qu'en félin), puis les coups encaissés (guerrier,
+    paladin ou druide qui en prend bien plus que les autres : tank), sinon DPS. None sans rien pour juger."""
+    def per_player(kind: str) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for seg in (details.get(kind) or {}).values():
+            for g, rows in seg.items():
+                out[g] = out.get(g, 0) + sum(r[2] for r in rows)
+        return out
+
+    damage, healing, taken = per_player("damage"), per_player("healing"), per_player("taken")
+    dmg, heal = damage.get(guid, 0), healing.get(guid, 0)
+    if heal > dmg and heal >= HEALER_SHARE * sum(healing.values()):
+        return "heal"
+    spec, wow_class = normalize(info.get("spec") or ""), info.get("class")
+    if "protection" in spec:
+        return "tank"
+    if wow_class == "druide" and "farouche" in spec:
+        forms = {"ours": 0.0, "felin": 0.0}
+        for seg in (details.get("auras") or {}).values():
+            for row in seg.get(guid) or []:
+                name = normalize(str(row[1]).replace("’", "'"))
+                for form in forms:
+                    if name.startswith(f"forme d'{form}") or name.startswith(f"forme de {form}"):
+                        forms[form] += row[4]
+        return "tank" if forms["ours"] > forms["felin"] else "dps"
+    if wow_class in TANK_CLASSES and taken.get(guid):
+        others = sorted((v for g, v in taken.items() if g != guid), reverse=True)
+        if not others or taken[guid] > 1.5 * others[0]:
+            return "tank"
+    return "dps" if dmg or heal or spec else None
 
 
 def spell_sum(spells: dict[int, list[Any]]) -> float:
