@@ -100,7 +100,7 @@ Intégrations → WoW Planner → `/admin`*. Le bot revérifie la permission à 
 
 ### Synchro des données (nuit et `/admin sync`)
 
-Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 9 étapes :
+Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 10 étapes :
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
@@ -109,7 +109,8 @@ Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.p
 6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard) ;
 7. les quêtes de donjon (Blizzard) ;
 8. le butin des boss (journal des rencontres Blizzard) ;
-9. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
+9. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
+10. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
 
 **Nettoyage des persos introuvables** : un perso déclaré sur Discord (`/ajouter perso` ou `/admin ajouter perso`)
 que l'armurerie ne connaît toujours pas **2 jours après son ajout** est retiré, et son joueur est prévenu en MP.
@@ -582,6 +583,22 @@ CC BY-SA 4.0** (source et licence notées dedans), hors licence MIT. `quests.mer
 jeu d'abord, puis wiki, puis journal ; l'addon marque « wiki » / « journal » et cache les objets que le client ne
 connaît pas (`C_Item.DoesItemExistByID`).
 
+**Journaux de combat** (`wowplanner/combatlog.py`, `webcombat.py`, `addon/WowPlanner/Settings.lua`) : en jeu,
+`/wp reglages` (ou Options → AddOns → WoW Planner) active le journal de combat du jeu en donjon et en raid seulement
+(ou tout le temps), et le journal avancé ; Forever ignore la demande quelques secondes après un chargement, l'addon
+réessaie pendant 30 s, et garde le journal pendant un retour de fantôme. Le client 1.6, si le joueur coche « Envoyer
+mes journaux de combat », envoie chaque `Logs/WoWCombatLog*.txt` compressé (gzip) 5 minutes après la dernière écriture
+(« Envoyer maintenant » : tout de suite, même celui en cours ; renvoyé plus complet, il remplace l'ancien envoi), sur
+`POST /api/addon/journaux` (corps lu en continu, 300 Mo compressé au plus, 1 Go par joueur et par 24 h, doublons
+repérés par l'empreinte SHA-256 du fichier d'origine). Option « Archiver » : une fois envoyé et plus écrit depuis une
+heure, le journal est rangé dans `Logs/Archives/AAAA-MM-JJ.zip`, vérifié, puis l'original supprimé. Le site garde le
+fichier compressé dans `data/combatlogs/` **90 jours** (étape de la synchro de nuit), l'analyse une fois dans un
+processus à part et ne range en base que le résultat : les **runs** (zone, heures, joueurs du groupe d'après les
+drapeaux du journal, combats de boss). Plusieurs membres du même groupe : un seul run (même instance, heures qui se
+chevauchent, un joueur en commun), avec toutes les sources. Page `/journaux` (membres) : une carte par run, filtre
+donjons / raids ; `/journaux/<id>` : participants et combats de boss. Pas encore lus, faute d'un vrai journal de
+Forever pour vérifier leur place dans les lignes : dégâts, soins, niveau d'objet, talents (phase 2), positions (replay).
+
 Exécutables du client : le workflow `.github/workflows/client.yml` (PyInstaller, addon inclus) les construit et
 les joint à une release GitHub quand on pousse un tag `client-v1.0.0` ; la page `/addon` renvoie vers la dernière
 release. Ils ne sont pas signés : Windows (SmartScreen) et macOS (Gatekeeper : clic droit → Ouvrir) préviennent au
@@ -618,6 +635,7 @@ wowplanner/
   bot.py               client Discord : extensions, site web, connexion au site, appartenance au serveur
   config.py            lecture du .env
   db.py                SQLite : tout l'accès à la base (sorties, persos, recettes, commandes, hôtel des ventes…)
+  combatlog.py         journaux de combat : lecture des lignes, découpage en runs (donjons et raids)
   backup.py            sauvegarde de la base (chaque nuit, et python -m wowplanner.backup), rotation
 
   # Discord (cogs/)
@@ -669,6 +687,7 @@ wowplanner/
   weblegal.py          conditions d'utilisation et politique de confidentialité
   addon.py             addon WoW : jetons, lecture de ce qu'envoie le client (inventaire, métiers, recettes)
   webaddon.py          page Addon WoW (jeton, téléchargement) et API du client local
+  webcombat.py         journaux de combat : réception des fichiers du client, analyse, pages Journaux
   webquests.py         quêtes des fiches de donjon, compteur de la chasse au trésor
   webassistant.py      page Conseiller IA (jeton personnel) et serveur MCP (POST /mcp)
   static/aide/         captures de la page d'aide (+ shots.json : tailles et repères)

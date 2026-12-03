@@ -1,0 +1,260 @@
+"""Journaux de combat : découpage en runs, fusion des enregistrements d'un même run, envoi par le client, pages.
+
+Le journal ci-dessous est écrit à la main d'après le format documenté des journaux de combat (champs de base stables) :
+à revérifier sur un vrai journal de WoW Forever dès qu'on en a un.
+"""
+import asyncio
+import gzip
+import hashlib
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+
+import pytest
+
+from wowplanner import combatlog
+from wowplanner.addon import hash_token
+from wowplanner.db import Database
+
+ME = "Player-4701-00000001"
+MATE = "Player-4701-00000002"
+STRANGER = "Player-4701-00000099"
+MOB = "Creature-0-4701-36-1-644-00001"
+
+
+def hit(t, src, src_name, src_flags, dst=MOB, dst_name="Rhahk'Zor", dst_flags="0xa48"):
+    return (f'{t}  SPELL_DAMAGE,{src},"{src_name}",{src_flags},0x0,{dst},"{dst_name}",{dst_flags},0x0,'
+            '116,"Éclair de givre, rang 3",0x10,0000000000000000,0000000000000000,100,100,0,0,0,-1,0,0,0,'
+            '-152.3,-370.1,1581,1.2,25,64,58,-1,16,0,0,0,nil,nil,nil')
+
+
+LOG = [
+    "12/3 20:58:00.000  COMBAT_LOG_VERSION,9,ADVANCED_LOG_ENABLED,1,BUILD_VERSION,1.60.1,PROJECT_ID,2",
+    '12/3 20:58:00.100  ZONE_CHANGE,0,"Marche de l\'Ouest",0',
+    hit("12/3 20:59:00.000", ME, "Elwyn-Forever", "0x511", dst_name="Défias"),  # extérieur : ignoré
+    '12/3 21:00:00.000  ZONE_CHANGE,36,"Les Mortemines",1',
+    hit("12/3 21:01:00.000", ME, "Elwyn-Forever", "0x511"),
+    hit("12/3 21:01:01.500", MATE, "Bram-Forever", "0x512"),
+    hit("12/3 21:01:02.000", STRANGER, "Passant-Forever", "0x548"),  # pas du groupe : ignoré
+    '12/3 21:02:00.000  ENCOUNTER_START,2741,"Rhahk\'Zor",1,5,36',
+    hit("12/3 21:02:10.000", ME, "Elwyn-Forever", "0x511"),
+    '12/3 21:03:00.000  ENCOUNTER_END,2741,"Rhahk\'Zor",1,5,1,50000',
+    # Mort, retour en fantôme depuis l'entrée : toujours le même run.
+    '12/3 21:10:00.000  ZONE_CHANGE,0,"Marche de l\'Ouest",0',
+    '12/3 21:14:00.000  ZONE_CHANGE,36,"Les Mortemines",1',
+    '12/3 21:20:00.000  ENCOUNTER_START,2742,"Sneed",1,5,36',
+    '12/3 21:21:00.000  ENCOUNTER_END,2742,"Sneed",1,5,0,60000',
+    hit("12/3 21:25:00.000", ME, "Elwyn-Forever", "0x511"),
+    # Autre donjon : nouveau run (nom anglais reconnu, rangé sous son nom français).
+    '12/3 22:00:00.000  ZONE_CHANGE,33,"Shadowfang Keep",1',
+    hit("12/3 22:00:30.000", ME, "Elwyn-Forever", "0x511", dst_name="Rethilgore"),
+    hit("12/3 22:05:00.000", MATE, "Bram-Forever", "0x512"),
+    "ligne illisible",
+]
+
+# Décembre 2026, PC à l'heure de Paris (UTC+1).
+MTIME = datetime(2026, 12, 3, 23, 0, tzinfo=timezone.utc).timestamp()
+
+
+def test_split_fields_keeps_quoted_commas_and_brackets():
+    assert combatlog.split_fields('A,"b, c",[1,(2,3)],d') == ["A", "b, c", "[1,(2,3)]", "d"]
+
+
+def test_runs_from_log():
+    result = combatlog.parse_lines(LOG, combatlog.Clock(60, MTIME))
+    assert result.build == "1.60.1" and result.advanced is True and result.unreadable == 1
+    first, second = result.runs
+    assert (first.zone, first.kind, first.instance_id) == ("Les Mortemines", "donjon", 36)
+    assert first.start == datetime(2026, 12, 3, 20, 0, tzinfo=timezone.utc).timestamp()  # 21:00 à Paris
+    assert first.end == datetime(2026, 12, 3, 20, 25, tzinfo=timezone.utc).timestamp()
+    assert first.players == {ME: "Elwyn-Forever", MATE: "Bram-Forever"}
+    assert [(e.name, e.success) for e in first.encounters] == [("Rhahk'Zor", True), ("Sneed", False)]
+    assert first.encounters[0].end - first.encounters[0].start == 60
+    assert second.zone == "Donjon d'Ombrecroc" and len(second.players) == 2
+
+
+def test_clock_year_and_reentry_gap():
+    # Journal de décembre envoyé en janvier : l'année d'avant. Une année écrite par le jeu prime.
+    clock = combatlog.Clock(0, datetime(2027, 1, 2, tzinfo=timezone.utc).timestamp())
+    assert datetime.fromtimestamp(clock.parse(combatlog.LINE_RE.match("12/31 23:00:00.000  X")), timezone.utc).year == 2026
+    assert datetime.fromtimestamp(clock.parse(combatlog.LINE_RE.match("1/2/2027 10:00:00.0000  X")), timezone.utc).year == 2027
+    # Dehors plus de 30 minutes : le run s'arrête, et ce qui suit dehors n'est pas compté.
+    lines = LOG[3:6] + ['12/3 21:05:00.000  ZONE_CHANGE,0,"Marche de l\'Ouest",0',
+                        hit("12/3 21:50:00.000", ME, "Elwyn-Forever", "0x511")]
+    (run,) = combatlog.parse_lines(lines, combatlog.Clock(60, MTIME)).runs
+    assert run.end - run.start == 61.5
+
+
+def test_runs_shorter_than_a_minute_are_dropped():
+    lines = ['12/3 21:00:00.000  ZONE_CHANGE,36,"Les Mortemines",1', hit("12/3 21:00:20.000", ME, "Elwyn", "0x511")]
+    assert combatlog.parse_lines(lines, combatlog.Clock(0, MTIME)).runs == []
+
+
+def _analysis(lines):
+    return combatlog.parse_lines(lines, combatlog.Clock(60, MTIME)).as_dict()
+
+
+def test_merge_runs_of_the_same_group(tmp_path):
+    db = Database(tmp_path / "t.db")
+    now = int(time.time())
+    a = db.add_combat_upload(1, "a" * 64, "WoWCombatLog-1.txt", 100, 10, "x", 60, 0, now)
+    b = db.add_combat_upload(2, "b" * 64, "WoWCombatLog-2.txt", 100, 10, "y", 60, 0, now)
+    c = db.add_combat_upload(3, "c" * 64, "WoWCombatLog-3.txt", 100, 10, "z", 60, 0, now)
+    db.store_combat_analysis(a, _analysis(LOG), now)
+    # Le coéquipier a lancé son journal plus tard : son run recoupe celui d'Elwyn (même instance, Bram en commun).
+    mate_log = ['12/3 21:01:30.000  ZONE_CHANGE,36,"Les Mortemines",1',
+                hit("12/3 21:02:00.000", MATE, "Bram-Forever", "0x511"),
+                hit("12/3 21:40:00.000", "Player-4701-00000003", "Tia-Forever", "0x512")]
+    db.store_combat_analysis(b, _analysis(mate_log), now)
+    # Un autre groupe dans les Mortemines au même moment : aucun joueur en commun, run à part.
+    other = ['12/3 21:00:00.000  ZONE_CHANGE,36,"Les Mortemines",1',
+             hit("12/3 21:30:00.000", "Player-4701-00000050", "Zed-Forever", "0x511")]
+    db.store_combat_analysis(c, _analysis(other), now)
+
+    runs = db.combat_runs()
+    assert [r["zone"] for r in runs] == ["Donjon d'Ombrecroc", "Les Mortemines", "Les Mortemines"]  # récents d'abord
+    deadmines = [r for r in runs if r["zone"] == "Les Mortemines"]
+    merged = next(r for r in deadmines if len(r["uploaders"]) == 2)
+    assert {p["name"] for p in merged["players"]} == {"Elwyn-Forever", "Bram-Forever", "Tia-Forever"}
+    assert merged["end_ts"] == datetime(2026, 12, 3, 20, 40, tzinfo=timezone.utc).timestamp()  # le plus tard des deux
+    assert [e["name"] for e in merged["encounters"]] == ["Rhahk'Zor", "Sneed"]
+    assert db.combat_runs("raid") == [] and len(db.combat_runs("donjon")) == 3
+
+    # Envoi retiré : le run reste avec l'autre source ; un run sans source disparaît.
+    db.delete_combat_upload(a, now)
+    assert len(db.combat_runs()) == 2
+    assert db.combat_run(merged["id"])["uploaders"] == [2]
+
+
+def test_upload_and_pages(tmp_path):
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner.web import WebSite
+    from wowplanner.webcombat import purge_raw
+
+    db = Database(tmp_path / "t.db")
+    db.conn.execute("INSERT INTO characters (user_id, name, wow_class, race, preferred_role, created_at) "
+                    "VALUES (5, 'Elwyn', 'mage', 'humain', 'dps', 0)")
+    db.conn.commit()
+    site = WebSite(db, lambda: None)
+    site.data_dir = tmp_path
+    token = "wp_test"
+    db.set_addon_token(5, hash_token(token), int(time.time()))
+    raw = ("\n".join(LOG) + "\n").encode("utf-8")
+    sha = hashlib.sha256(raw).hexdigest()
+    packed = gzip.compress(raw)
+    got = {}
+
+    def headers(**extra):
+        return {"Authorization": f"Bearer {token}", "X-Sha256": sha, "X-File-Name": "WoWCombatLog-120326_205800.txt",
+                "X-Raw-Size": str(len(raw)), "X-File-Mtime": str(int(MTIME)), "X-Tz-Offset": "60", **extra}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        site.combat.executor = ThreadPoolExecutor(1)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        base = f"http://127.0.0.1:{port}"
+        async with aiohttp.ClientSession() as s:
+            async with s.post(base + "/api/addon/journaux", data=packed, headers={"X-Sha256": sha}) as r:
+                got["anon"] = r.status
+            async with s.post(base + "/api/addon/journaux", data=raw, headers=headers()) as r:
+                got["not_gzip"] = r.status
+            async with s.post(base + "/api/addon/journaux", data=packed, headers=headers(**{"X-File-Name": "../x.lua"})) as r:
+                got["bad_name"] = r.status
+            async with s.get(base + f"/api/addon/journaux/etat?sha256={sha}", headers=headers()) as r:
+                got["before"] = await r.json()
+            async with s.post(base + "/api/addon/journaux", data=packed, headers=headers()) as r:
+                got["upload"] = (r.status, await r.json())
+            for _ in range(100):
+                await asyncio.sleep(0.05)
+                if db.combat_upload(got["upload"][1]["id"])["status"] != "pending":
+                    break
+            async with s.post(base + "/api/addon/journaux", data=packed, headers=headers()) as r:
+                got["again"] = await r.json()
+            async with s.get(base + "/journaux") as r:
+                got["list"] = (r.status, await r.text())
+            run_id = db.combat_runs()[-1]["id"]
+            async with s.get(base + f"/journaux/{run_id}") as r:
+                got["run"] = (r.status, await r.text())
+            async with s.get(base + "/journaux/99999") as r:
+                got["missing"] = r.status
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert got["anon"] == 401 and got["not_gzip"] == 400 and got["bad_name"] == 400
+    assert got["before"] == {"known": False, "status": None}
+    assert got["upload"][0] == 200 and got["again"] == {"duplicate": True}
+    row = db.combat_upload(got["upload"][1]["id"])
+    assert row["status"] == "done" and row["runs"] == 2 and row["build"] == "1.60.1"
+    stored = tmp_path / row["path"]
+    assert gzip.decompress(stored.read_bytes()) == raw
+    status, text = got["list"]
+    assert status == 200 and "Les Mortemines" in text and "Donjon d&#x27;Ombrecroc" in text
+    assert 'href="/perso/' in text and "Passant" not in text  # membre de la guilde reconnu, inconnu du groupe exclu
+    status, text = got["run"]
+    assert status == 200 and "Rhahk&#x27;Zor" in text and "vaincu" in text and "échec" in text
+    assert got["missing"] == 404
+
+    # Rétention : après 90 jours, le fichier brut part, le run reste.
+    assert purge_raw(db, tmp_path, now=int(time.time()) + 91 * 86400)[0] == 1
+    assert not stored.exists() and len(db.combat_runs()) == 2
+
+
+def test_client_sends_and_archives_logs(tmp_path, monkeypatch):
+    """Le client envoie les journaux que le jeu a fini d'écrire (pas celui en cours, sauf « Envoyer maintenant »),
+    ne renvoie pas un fichier déjà reçu, puis range les journaux envoyés dans Logs/Archives si on l'a choisi."""
+    pytest.importorskip("aiohttp")
+    import os
+    import sys
+    import zipfile
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "client"))
+    import wowplanner_client as client
+    from wowplanner.web import WebSite
+
+    monkeypatch.setattr(client, "config_dir", lambda: tmp_path / "cfg")
+    db = Database(tmp_path / "t.db")
+    site = WebSite(db, lambda: None)
+    site.data_dir = tmp_path / "data"
+    db.set_addon_token(5, hash_token("wp_test"), int(time.time()))
+    logs = tmp_path / "jeu" / "Logs"
+    logs.mkdir(parents=True)
+    done = logs / "WoWCombatLog-120326_205800.txt"
+    done.write_text("\n".join(LOG) + "\n", encoding="utf-8")
+    two_hours_ago = time.time() - 7200
+    os.utime(done, (two_hours_ago, two_hours_ago))
+    writing = logs / "WoWCombatLog-120326_230000.txt"
+    writing.write_text("\n".join(LOG[:6]) + "\n", encoding="utf-8")
+    (logs / "autre.txt").write_text("pas un journal")
+    messages = []
+    settings = client.Settings(send_logs=True)
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        site.combat.executor = ThreadPoolExecutor(1)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        api = client.Api(f"http://127.0.0.1:{port}", "wp_test")
+        sync = client.Sync(settings, messages.append)
+        await asyncio.to_thread(sync.combat_logs, api, tmp_path / "jeu")
+        sent_once = len(db.conn.execute("SELECT * FROM combat_uploads").fetchall())
+        await asyncio.to_thread(sync.combat_logs, api, tmp_path / "jeu")  # rien de nouveau
+        settings.archive_logs = True
+        await asyncio.to_thread(sync.combat_logs, api, tmp_path / "jeu", True)  # « Envoyer maintenant »
+        for _ in range(100):
+            await asyncio.sleep(0.05)
+            if not db.combat_pending_uploads():
+                break
+        await site.stop()
+        return sent_once
+
+    assert asyncio.run(scenario()) == 1
+    rows = db.conn.execute("SELECT file_name, status FROM combat_uploads ORDER BY id").fetchall()
+    assert [tuple(r) for r in rows] == [("WoWCombatLog-120326_205800.txt", "done"),
+                                        ("WoWCombatLog-120326_230000.txt", "done")]
+    # Envoyé et plus écrit depuis plus d'une heure : rangé ; celui en cours d'écriture reste.
+    day = time.strftime("%Y-%m-%d", time.localtime(two_hours_ago))
+    with zipfile.ZipFile(logs / "Archives" / f"{day}.zip") as zf:
+        assert zf.read(done.name).decode("utf-8").startswith("12/3 20:58:00.000  COMBAT_LOG_VERSION")
+    assert not done.exists() and writing.exists() and (logs / "autre.txt").exists()
+    assert list(settings.logs_sent) == [str(writing)]
+    assert any("rangé dans Archives" in m for m in messages)

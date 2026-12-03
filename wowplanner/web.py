@@ -45,6 +45,7 @@ from .webhelp import HelpPages
 from .weblegal import LegalPages
 from .webaddon import AddonPages
 from .webassistant import AssistantPages
+from .webcombat import CombatPages
 from .webpages import GuildPages
 from .webprofit import ProfitPages
 from .webui import (
@@ -77,6 +78,8 @@ class WebSite:
     def __init__(self, db: Database, guild_id: Callable[[], int | None]):
         self.db = db
         self._guild_id = guild_id
+        # Dossier des données (journaux de combat envoyés par le client) ; None = journaux de combat désactivés.
+        self.data_dir: Path | None = None
         self._runner: web.AppRunner | None = None
         # Connexion Discord (voir enable_auth) ; None = site ouvert à tous.
         self.oauth: DiscordOAuth | None = None
@@ -344,7 +347,10 @@ Première visite ? <a href="/aide#debut-connexion">Comment se connecter</a>.</p>
         pages.register(app.router)
         pages.register_auction(app.router)
         pages.register_profit(app.router)
-        AddonPages(self, pages).register(app.router)
+        addon = AddonPages(self, pages)
+        addon.register(app.router)
+        self.combat = CombatPages(self, pages, addon)
+        self.combat.register(app)
         AssistantPages(self, pages).register(app.router)
         app.router.add_get("/auth/login", self.auth_login)
         app.router.add_get("/auth/callback", self.auth_callback)

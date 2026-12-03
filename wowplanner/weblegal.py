@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .web import WebSite
 
 EDITOR = "Raugdae"
-UPDATED = "29 novembre 2026"
+UPDATED = "3 décembre 2026"
 REPO = "https://github.com/raugdae/wowplanner"
 
 
@@ -156,6 +156,16 @@ perso qui les a repérés</td>
 <td>Le client WoW Planner, avec l'inventaire</td>
 <td>La chasse au trésor : donneurs, waypoints et suites des quêtes de donjon, et butin des boss, partagés avec la
 guilde ; le nom du perso qui a repéré une quête n'est visible que des membres connectés</td></tr>
+<tr><td>Si tu coches <b>« Envoyer mes journaux de combat »</b> dans le client : les journaux de combat du jeu
+(<code>Logs/WoWCombatLog</code>). Ils contiennent tes combats et ceux des joueurs autour de toi, <b>y compris hors de
+la guilde</b> : noms des persos, sorts, dégâts, soins, morts, et avec le journal avancé leur équipement, leurs talents
+et leurs positions</td>
+<td>Le client WoW Planner, seulement si tu l'as coché ; c'est toi qui actives le journal en jeu (<code>/wp
+reglages</code>)</td>
+<td>La page Journaux de combat : tes runs de donjon et de raid, avec les persos de ton groupe, les combats de boss,
+et plus tard les dégâts et soins de chacun. Visible des membres connectés seulement. Pour les joueurs hors de la
+guilde, le site ne garde que ce qu'il y a dans le journal (nom, et ce qu'ils ont fait pendant le run) : leurs talents
+sont lus dans l'armurerie au moment où tu les regardes, sans être enregistrés</td></tr>
 <tr><td>Si tu branches ton <b>assistant IA</b> : l'empreinte de ton jeton (pas le jeton lui-même), sa date de
 création et de dernière utilisation</td><td>Toi (page Conseiller IA)</td>
 <td>Laisser ton IA lire, pour toi seulement : prix de l'HdV, rentabilité de tes métiers, tes persos et leur
@@ -198,8 +208,12 @@ pour les afficher, sans qu'on leur transmette quoi que ce soit sur toi.</li>
 <p>Rien d'autre : pas de revente, pas de partenaire, pas de publicité.</p>"""),
     ("duree", "5. Combien de temps on les garde", """
 <p>Tant que tu utilises les outils de la guilde. Les sorties passées et les commandes terminées restent en
-historique. Une copie de sauvegarde de la base est faite de temps en temps pour éviter les pertes ; elle est
-gardée sur le même genre de serveur et remplacée au fil des sauvegardes.</p>"""),
+historique.</p>
+<p><b>Journaux de combat</b> : le fichier envoyé par le client est gardé <b>90 jours</b>, puis supprimé ; le résumé
+de chaque run (zone, date, persos du groupe, combats de boss, et plus tard dégâts et soins) reste dans l'historique.</p>
+<p><b>Sauvegardes</b> : une copie de la base est faite chaque nuit pour éviter les pertes (les 14 dernières sont
+gardées sur le serveur) et peut être copiée sur un stockage privé de l'éditeur (les 30 dernières). Les fichiers des
+journaux de combat n'y sont pas.</p>"""),
     ("droits", "6. Tes droits", """
 <p>Tu peux à tout moment :</p>
 <ul>
@@ -210,7 +224,8 @@ gardée sur le même genre de serveur et remplacée au fil des sauvegardes.</p>"
 <li>couper l'addon : supprime ton jeton sur la page <b>Addon WoW</b> du site, le client ne peut plus rien
 envoyer ;</li>
 <li>couper ton assistant IA : supprime ton jeton sur la page <b>Conseiller IA</b>, ton IA n'a plus accès au site ;</li>
-<li>demander à <b>tout effacer</b> : persos, inscriptions, commandes, favoris, BattleTag, inventaire. Un message à l'éditeur
+<li>arrêter l'envoi des journaux de combat : décoche la case dans le client ;</li>
+<li>demander à <b>tout effacer</b> : persos, inscriptions, commandes, favoris, BattleTag, inventaire, journaux de combat. Un message à l'éditeur
 suffit, sans avoir à te justifier.</li>
 </ul>
 <p>Si tu estimes que tes données sont mal traitées, tu peux aussi t'adresser au Préposé fédéral à la protection des

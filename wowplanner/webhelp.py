@@ -742,6 +742,24 @@ l'armurerie (page Métiers, atelier, rentabilité).</li>
 </ul>
 {note("Ton inventaire et ton argent ne sont visibles que par toi. Tes métiers et tes recettes sont visibles par la "
       "guilde, comme ceux de l'armurerie.")}"""),
+        Section("journaux", "Journaux de combat", f"""
+<p>La page {ui('Journaux')} montre les runs de donjon et de raid des membres : une carte par run avec le donjon, la
+date, les heures de début et de fin, les persos du groupe et les boss vaincus. Clique sur une carte pour le détail
+(participants, combats de boss et leur durée). Un run enregistré par plusieurs membres du groupe n'apparaît qu'une
+fois.</p>
+<ol>
+<li>En jeu, <code>/wp reglages</code> : coche <b>Enregistrer le journal de combat</b>, <b>Seulement en donjon et en
+raid</b> et <b>Journal de combat avancé</b>.</li>
+<li>Dans le client, coche <b>Envoyer mes journaux de combat au site</b>. Le dossier est trouvé tout seul (Logs dans
+le dossier du jeu) ; tu peux en choisir un autre.</li>
+<li>Fais ton donjon : le client envoie le journal 5 minutes après la dernière écriture du jeu, ou tout de suite avec
+{ui('Envoyer maintenant')}.</li>
+</ol>
+<p>Les journaux grossissent vite : coche <b>Archiver les journaux envoyés</b> pour que le client les range, une fois
+envoyés, dans <code>Logs/Archives</code> (un zip par jour, bien plus léger) à la place des fichiers d'origine.</p>
+{note("Le journal contient aussi les joueurs autour de toi, même hors guilde : la page n'est visible que des membres "
+      "connectés, et le fichier est supprimé du site après 90 jours (le résumé du run reste). Dégâts, soins, niveau "
+      "d'objet et talents arrivent bientôt.")}"""),
         Section("soucis", "Ça ne marche pas ?", "".join([
             faq("Windows ou macOS refuse de lancer le client",
                 "<p>Le client n'est pas signé (c'est payant) : Windows affiche « Windows a protégé votre ordinateur » → "

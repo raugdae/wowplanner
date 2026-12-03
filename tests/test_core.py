@@ -1388,14 +1388,14 @@ def test_sync_steps_without_armory(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="wowplanner.cogs.sync"):
         lines = asyncio.run(cog._run_steps(full=True, name="Synchro complète (site)"))
     logged = [r.getMessage() for r in caplog.records]
-    assert logged[0] == "Synchro complète (site) lancée (9 étapes)"
-    assert any(m.startswith("Synchro complète (site) 1/9 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
-    assert any("2/9 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
+    assert logged[0] == "Synchro complète (site) lancée (10 étapes)"
+    assert any(m.startswith("Synchro complète (site) 1/10 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
+    assert any("2/10 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
     assert any(r.levelno == logging.WARNING and "Priorités de stats" in r.getMessage() for r in caplog.records)
     assert logged[-1].startswith("Synchro complète (site) terminée en 0 min") and "1 étape(s) à vérifier" in logged[-1]
     assert lines[0] == "✅ **Donjons et raids (wiki)** : 37 donjons et raids"
     assert lines[1].startswith("⚠️") and "anciennes priorités gardées" in lines[1]
-    assert len(lines) == 9 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
+    assert len(lines) == 10 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
     assert cog._last_run() is not None  # la synchro de nuit ne sera pas rattrapée au prochain démarrage
 
 

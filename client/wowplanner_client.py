@@ -7,6 +7,9 @@ réseau).
   Data.lua (pris par le jeu à la connexion ou au /reload : « /wp maj » en jeu).
 - Dès que le jeu enregistre ce que l'addon a vu (déconnexion, /reload), envoie l'inventaire, les métiers, les
   recettes et les relevés de la chasse au trésor (donneurs de quêtes, suites de quêtes, butin des boss) au site.
+- Si le joueur l'a coché : envoie ses journaux de combat (Logs/WoWCombatLog*.txt) au site, compressés, quelques
+  minutes après la dernière écriture du jeu ; et s'il l'a coché aussi, les range ensuite dans Logs/Archives/
+  (un zip par jour) à la place du fichier d'origine.
 
 Python 3.10+, sans dépendance (tkinter pour la fenêtre). `--once` : une synchro sans fenêtre (réglages déjà
 enregistrés), pour tester ou lancer depuis une tâche planifiée.
@@ -34,10 +37,10 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
-TERMS_VERSION = "5"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
+TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
 TERMS = f"""WoW Planner (client {VERSION} et addon) est gratuit, sans publicité ni abonnement, et libre : licence MIT,
 tu peux l'utiliser, le copier, le modifier et le partager en gardant cette licence.
 
@@ -50,7 +53,10 @@ dossier du jeu que tu choisis et le met à jour depuis le site,
 y écrit les prix de l'hôtel des ventes et les quêtes de donjon, et envoie au site, avec ton jeton, ce que l'addon
 a noté pour tes persos déclarés (sacs, banque, argent, niveau, métiers, recettes) ainsi que les quêtes que les PNJ
 t'ont proposées (PNJ, ta position à ce moment-là, niveaux, suites de quêtes), les quêtes qui avancent dans un
-donjon et le butin des boss que tu lootes, pour la chasse au trésor de la guilde. Rien d'autre ne quitte ton ordinateur. Détails : page Confidentialité du site.
+donjon et le butin des boss que tu lootes, pour la chasse au trésor de la guilde. Si tu coches « Envoyer mes journaux
+de combat », il envoie aussi les journaux de combat du jeu (Logs/WoWCombatLog) : tes combats et ceux des joueurs
+autour de toi (noms, sorts, dégâts, soins, et en journal avancé équipement, talents et positions). Rien d'autre ne
+quitte ton ordinateur. Détails : page Confidentialité du site.
 
 Projet de fans, sans lien avec Blizzard Entertainment ni WoW Forever.
 
@@ -71,6 +77,14 @@ MAX_CLIENT_SIZE = 80 * 1024 * 1024
 MAX_ADDON_SIZE = 5 * 1024 * 1024  # garde-fou : l'addon pèse quelques dizaines de Ko (hors prix)
 ADDON_FILE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")  # fichiers à plat dans WowPlanner/, sans chemin
 GAME_FOLDERS = ("_classic_era_", "_classic_", "_anniversary_", "_retail_")
+# Journaux de combat : envoyés quand le jeu n'y a plus écrit depuis LOG_IDLE (sauf « Envoyer maintenant »), rangés
+# dans Logs/Archives après ARCHIVE_IDLE, ignorés au-delà de LOG_MAX_AGE (le site ne garde pas les fichiers plus longtemps).
+LOG_PATTERN = re.compile(r"^WoWCombatLog.*\.txt$", re.IGNORECASE)
+LOG_IDLE = 5 * 60
+ARCHIVE_IDLE = 60 * 60
+LOG_MAX_AGE = 90 * 86400
+LOGS_PER_PASS = 3
+MAX_LOG_UPLOAD = 300 * 1024 * 1024  # compressé, comme la limite du site
 
 
 # ====================================================================== réglages
@@ -92,6 +106,10 @@ class Settings:
     prices_etag: str = ""
     accepted: str = ""  # version des conditions acceptées (TERMS_VERSION)
     sent: dict[str, float] = field(default_factory=dict)  # fichier SavedVariables -> date du dernier envoi
+    send_logs: bool = False  # envoyer les journaux de combat (choix du joueur)
+    archive_logs: bool = False  # puis les ranger dans Logs/Archives (un zip par jour) à la place des originaux
+    logs_dir: str = ""  # dossier des journaux ; vide : Logs dans le dossier du jeu
+    logs_sent: dict[str, list[float]] = field(default_factory=dict)  # journal -> [taille, date] du dernier envoi
 
     @classmethod
     def load(cls) -> Settings:
@@ -129,6 +147,64 @@ def game_root(chosen: str | Path) -> Path | None:
 
 def addons_dir(root: Path) -> Path:
     return root / "Interface" / "AddOns"
+
+
+def logs_folder(settings: Settings, root: Path | None) -> Path | None:
+    """Dossier des journaux de combat : celui choisi, sinon Logs dans le dossier du jeu."""
+    if settings.logs_dir:
+        return Path(settings.logs_dir).expanduser()
+    return root / "Logs" if root is not None else None
+
+
+def combat_logs(folder: Path) -> list[Path]:
+    """Journaux de combat du dossier (pas ceux déjà rangés dans Archives), du plus ancien au plus récent."""
+    try:
+        files = [p for p in folder.iterdir() if p.is_file() and LOG_PATTERN.match(p.name)]
+    except OSError:
+        return []
+    return sorted(files, key=lambda p: p.stat().st_mtime)
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def gzip_file(source: Path, target: Path) -> int:
+    """Compresse source dans target (gzip), en continu ; renvoie la taille compressée."""
+    import gzip
+
+    with open(source, "rb") as src, gzip.open(target, "wb", compresslevel=6) as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
+    return target.stat().st_size
+
+
+def tz_offset_minutes(ts: float) -> int:
+    """Décalage de l'heure locale (celle qu'écrit le jeu) à cette date, en minutes à l'est d'UTC."""
+    offset = datetime.fromtimestamp(ts).astimezone().utcoffset()
+    return int(offset.total_seconds() // 60) if offset else 0
+
+
+def archive_log(path: Path) -> Path:
+    """Range un journal dans Logs/Archives/AAAA-MM-JJ.zip (date de sa dernière écriture), vérifie la copie, puis
+    supprime l'original. PermissionError si le jeu l'a encore ouvert (on réessaiera plus tard)."""
+    day = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d")
+    target = path.parent / "Archives" / f"{day}.zip"
+    target.parent.mkdir(exist_ok=True)
+    with zipfile.ZipFile(target, "a", zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        if path.name not in zf.namelist():
+            zf.write(path, path.name)
+    with zipfile.ZipFile(target) as zf:  # relu en entier (contrôle CRC) avant de supprimer l'original
+        with zf.open(path.name) as member:
+            while member.read(1 << 20):
+                pass
+        if zf.getinfo(path.name).file_size != path.stat().st_size:
+            raise OSError(f"copie de {path.name} incomplète dans {target.name}")
+    path.unlink()
+    return target
 
 
 def saved_variables(root: Path) -> list[Path]:
@@ -448,6 +524,25 @@ class Api:
     def me(self) -> dict[str, Any]:
         return json.loads(self.request("GET", "/api/addon/moi")[2])
 
+    def upload(self, path: str, packed: Path, headers: dict[str, str]) -> dict[str, Any]:
+        """Envoie un fichier (corps de la requête, lu en continu) ; renvoie la réponse JSON du site."""
+        with open(packed, "rb") as fh:
+            req = urllib.request.Request(self.server + path, data=fh, method="POST", headers={
+                "Authorization": f"Bearer {self.token}", "User-Agent": f"WowPlannerClient/{VERSION}",
+                "Content-Type": "application/gzip", "Content-Length": str(packed.stat().st_size), **headers,
+            })
+            try:
+                with urllib.request.urlopen(req, timeout=120, context=self._ssl) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as exc:
+                try:
+                    message = json.loads(exc.read()).get("error") or exc.reason
+                except ValueError:
+                    message = exc.reason
+                raise ApiError(f"{exc.code} : {message}") from None
+            except (urllib.error.URLError, OSError) as exc:
+                raise ApiError(f"site injoignable ({getattr(exc, 'reason', exc)})") from None
+
 
 # ====================================================================== mise à jour du client
 
@@ -579,6 +674,8 @@ class Sync:
         self.last_prices = 0.0
         self.last_client_check = 0.0
         self.told_version: str | None = None
+        self.told_logs: str | None = None
+        self.logs_now = False  # « Envoyer maintenant » : aussi le journal en cours d'écriture
         # Appelé avec le client mis à jour à relancer (fenêtre) ; None : mise à jour seulement signalée (--once).
         self.restart: Callable[[Path], None] | None = None
 
@@ -633,6 +730,99 @@ class Sync:
             self.update_addon(api, root)
             self.prices(api, root, force_prices)
         self.inventory(api, root)
+        if self.settings.send_logs:
+            now_too, self.logs_now = self.logs_now, False
+            self.combat_logs(api, root, now_too)
+
+    def combat_logs(self, api: Api, root: Path, now_too: bool = False) -> None:
+        """Envoie les journaux de combat que le jeu a fini d'écrire (tous, même celui en cours, avec « Envoyer
+        maintenant »), puis range dans Logs/Archives ceux déjà envoyés si le joueur l'a choisi."""
+        folder = logs_folder(self.settings, root)
+        if folder is None or not folder.is_dir():
+            if self.told_logs != str(folder):
+                self.told_logs = str(folder)
+                self.log(f"Dossier des journaux de combat introuvable ({folder}) : le jeu le crée au premier "
+                         "/combatlog, ou choisis-le dans « Journaux ».")
+            return
+        sent, now, done = self.settings.logs_sent, time.time(), 0
+        files = combat_logs(folder)
+        for key in [k for k in sent if not Path(k).exists()]:
+            del sent[key]  # rangé ou supprimé depuis
+        for path in files:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            key, mark = str(path), [float(st.st_size), st.st_mtime]
+            if st.st_size == 0 or now - st.st_mtime > LOG_MAX_AGE or sent.get(key) == mark:
+                continue
+            if now - st.st_mtime < LOG_IDLE and not now_too:
+                continue  # le jeu y écrit sans doute encore : envoyé dans quelques minutes
+            if done >= LOGS_PER_PASS:
+                break
+            done += 1
+            if not self.send_log(api, path, st):
+                break  # site injoignable ou quota atteint : on réessaiera au prochain tour
+            sent[key] = mark
+            self.settings.save()
+        if self.settings.archive_logs:
+            for path in files:
+                try:
+                    st = path.stat()
+                except OSError:
+                    continue
+                if sent.get(str(path)) != [float(st.st_size), st.st_mtime] or now - st.st_mtime < ARCHIVE_IDLE:
+                    continue
+                try:
+                    target = archive_log(path)
+                except PermissionError:
+                    continue  # encore ouvert par le jeu
+                except (OSError, zipfile.BadZipFile) as exc:
+                    self.log(f"{path.name} non archivé : {exc}")
+                    continue
+                del sent[str(path)]
+                self.settings.save()
+                self.log(f"{path.name} rangé dans Archives/{target.name}.")
+
+    def send_log(self, api: Api, path: Path, st: os.stat_result) -> bool:
+        """Envoie un journal (s'il n'est pas déjà sur le site). False : réessayer plus tard."""
+        try:
+            sha = file_sha256(path)
+            state = json.loads(api.request("GET", f"/api/addon/journaux/etat?sha256={sha}")[2])
+        except ApiError as exc:
+            if str(exc).startswith("404"):
+                self.log("Le site ne reçoit pas encore les journaux de combat.")
+            else:
+                self.log(f"Journal de combat non envoyé : {exc}")
+            return False
+        except (OSError, ValueError) as exc:
+            self.log(f"{path.name} illisible : {exc}")
+            return True  # on n'insiste pas sur ce fichier tant qu'il ne change pas
+        if state.get("known"):
+            return True
+        packed = config_dir() / "journal-envoi.txt.gz"
+        try:
+            packed.parent.mkdir(parents=True, exist_ok=True)
+            size = gzip_file(path, packed)
+            if size > MAX_LOG_UPLOAD:
+                self.log(f"{path.name} trop gros pour le site ({size / 1e6:.0f} Mo compressé) : pas envoyé.")
+                return True
+            self.log(f"Envoi du journal de combat {path.name} ({size / 1e6:.1f} Mo compressé)…")
+            result = api.upload("/api/addon/journaux", packed, {
+                "X-Sha256": sha, "X-File-Name": path.name, "X-Raw-Size": str(st.st_size),
+                "X-File-Mtime": str(int(st.st_mtime)), "X-Tz-Offset": str(tz_offset_minutes(st.st_mtime)),
+            })
+        except ApiError as exc:
+            self.log(f"Journal de combat non envoyé : {exc}")
+            return False
+        except OSError as exc:
+            self.log(f"{path.name} non envoyé : {exc}")
+            return False
+        finally:
+            packed.unlink(missing_ok=True)
+        if not result.get("duplicate"):
+            self.log(f"Journal {path.name} envoyé : les runs apparaîtront sur le site (Journaux) dans un instant.")
+        return True
 
     def update_addon(self, api: Api, root: Path) -> None:
         """Installe l'addon du site s'il est plus récent que celui du jeu."""
@@ -792,7 +982,7 @@ def run_window(settings: Settings) -> None:
 
     window = tk.Tk()
     window.title(f"WoW Planner {VERSION}")
-    window.minsize(600, 460)
+    window.minsize(640, 620)
     logo = None
     try:
         logo = tk.PhotoImage(file=str(bundled_file("logo.png")))
@@ -908,16 +1098,63 @@ def run_window(settings: Settings) -> None:
     ttk.Entry(frame, textvariable=game).grid(row=3, column=1, sticky="ew", pady=3)
     ttk.Button(frame, text="Parcourir…", command=browse).grid(row=3, column=2, padx=(6, 0), pady=3)
     ttk.Label(frame, textvariable=found, foreground="#666").grid(row=4, column=0, columnspan=3, sticky="w")
+
+    # Journaux de combat : envoi (au choix du joueur), dossier, archivage.
+    logs = ttk.LabelFrame(frame, text="Journaux de combat", padding=(8, 4))
+    logs.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+    logs.columnconfigure(1, weight=1)
+    send_logs = tk.BooleanVar(value=settings.send_logs)
+    archive = tk.BooleanVar(value=settings.archive_logs)
+    logs_dir = tk.StringVar(value=settings.logs_dir)
+
+    def save_logs(*_: Any) -> None:
+        settings.send_logs, settings.archive_logs = send_logs.get(), archive.get()
+        settings.logs_dir = logs_dir.get().strip()
+        settings.save()
+        archive_box.configure(state="normal" if send_logs.get() else "disabled")
+
+    def browse_logs() -> None:
+        auto = logs_folder(Settings(), game_root(game.get()) if game.get() else None)
+        chosen = filedialog.askdirectory(title="Dossier des journaux de combat (Logs)", mustexist=True,
+                                         initialdir=logs_dir.get() or (str(auto) if auto and auto.is_dir() else None))
+        if chosen:
+            logs_dir.set(chosen)
+            save_logs()
+
+    def send_now() -> None:
+        save_logs()
+        if not send_logs.get():
+            log("Coche d'abord « Envoyer mes journaux de combat ».")
+            return
+        sync.logs_now = True
+        force.set()
+        wake.set()
+
+    ttk.Checkbutton(logs, text="Envoyer mes journaux de combat au site (page Journaux)", variable=send_logs,
+                    command=save_logs).grid(row=0, column=0, columnspan=3, sticky="w")
+    archive_box = ttk.Checkbutton(logs, text="Archiver les journaux envoyés (un zip par jour dans Logs/Archives, "
+                                  "puis suppression de l'original)", variable=archive, command=save_logs)
+    archive_box.grid(row=1, column=0, columnspan=3, sticky="w")
+    ttk.Label(logs, text="Dossier").grid(row=2, column=0, sticky="w", pady=3)
+    logs_entry = ttk.Entry(logs, textvariable=logs_dir)
+    logs_entry.grid(row=2, column=1, sticky="ew", pady=3, padx=(6, 0))
+    logs_entry.bind("<FocusOut>", save_logs)
+    ttk.Button(logs, text="Parcourir…", command=browse_logs).grid(row=2, column=2, padx=(6, 0), pady=3)
+    ttk.Label(logs, text="Vide : le dossier Logs du jeu. Envoyé 5 min après la fin d'un donjon ; en jeu, "
+              "/wp reglages pour activer le journal.", foreground="#666").grid(row=3, column=0, columnspan=2, sticky="w")
+    ttk.Button(logs, text="Envoyer maintenant", command=send_now).grid(row=3, column=2, padx=(6, 0), pady=(0, 3))
+    save_logs()
+
     buttons = ttk.Frame(frame)
-    buttons.grid(row=5, column=0, columnspan=3, sticky="w", pady=(8, 8))
+    buttons.grid(row=6, column=0, columnspan=3, sticky="w", pady=(8, 8))
     ttk.Button(buttons, text="Enregistrer et synchroniser", command=save_and_sync).pack(side="left")
     ttk.Label(buttons, text="  Prix toutes les 20 min · inventaire envoyé après chaque /reload ou déconnexion",
               foreground="#666").pack(side="left")
     journal = tk.Text(frame, height=14, wrap="word", state="disabled")
-    journal.grid(row=6, column=0, columnspan=3, sticky="nsew")
-    frame.rowconfigure(6, weight=1)
+    journal.grid(row=7, column=0, columnspan=3, sticky="nsew")
+    frame.rowconfigure(7, weight=1)
     ttk.Label(frame, text="Gratuit et libre (MIT), sans garantie · logo : ideapub · développé avec l'IA Claude Code",
-              foreground="#888").grid(row=7, column=0, columnspan=3, sticky="w", pady=(6, 0))
+              foreground="#888").grid(row=8, column=0, columnspan=3, sticky="w", pady=(6, 0))
 
     def pump() -> None:
         while not messages.empty():

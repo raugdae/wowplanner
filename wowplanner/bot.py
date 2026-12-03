@@ -43,6 +43,7 @@ class WowPlannerBot(commands.Bot):
         self.ephemeral = EphemeralCleaner()
         self.website = WebSite(self.db, lambda: self.config.guild_id)
         self.website.auction_house = config.auction_house_id
+        self.website.data_dir = config.data_dir
         self._member_cache: dict[int, tuple[float, bool]] = {}
 
     async def setup_hook(self) -> None:

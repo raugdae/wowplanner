@@ -292,6 +292,53 @@ CREATE TABLE IF NOT EXISTS site_delegations (
     granted_at INTEGER NOT NULL,
     PRIMARY KEY (guild_id, user_id)
 );
+-- Journaux de combat envoyés par le client local : fichier brut compressé (gardé 90 jours) et son analyse.
+CREATE TABLE IF NOT EXISTS combat_uploads (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id        INTEGER NOT NULL,
+    sha256         TEXT    NOT NULL UNIQUE,  -- empreinte du fichier d'origine (non compressé) : doublons
+    file_name      TEXT    NOT NULL,
+    raw_size       INTEGER NOT NULL,
+    stored_size    INTEGER NOT NULL,
+    path           TEXT    NOT NULL,         -- relatif à DATA_DIR
+    tz_offset      INTEGER NOT NULL DEFAULT 0,  -- minutes à l'est d'UTC, sur le PC qui a enregistré
+    file_mtime     INTEGER NOT NULL DEFAULT 0,
+    uploaded_at    INTEGER NOT NULL,
+    status         TEXT    NOT NULL DEFAULT 'pending',  -- pending, done, error
+    message        TEXT,
+    build          TEXT,
+    advanced       INTEGER,
+    first_ts       INTEGER,
+    last_ts        INTEGER,
+    runs           INTEGER NOT NULL DEFAULT 0,
+    raw_deleted_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS combat_uploads_user ON combat_uploads (user_id, file_name);
+-- Un run de donjon ou de raid ; plusieurs membres du groupe peuvent l'avoir enregistré : un seul run, plusieurs sources.
+CREATE TABLE IF NOT EXISTS combat_runs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    instance_id INTEGER NOT NULL,
+    zone        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL,  -- donjon, raid
+    difficulty  INTEGER NOT NULL,
+    start_ts    REAL    NOT NULL,
+    end_ts      REAL    NOT NULL,
+    players     TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{guid, name}]
+    encounters  TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{id, name, start, end, success, …}]
+    updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS combat_runs_start ON combat_runs (start_ts);
+CREATE TABLE IF NOT EXISTS combat_run_sources (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id    INTEGER NOT NULL REFERENCES combat_runs (id) ON DELETE CASCADE,
+    upload_id INTEGER NOT NULL REFERENCES combat_uploads (id) ON DELETE CASCADE,
+    start_ts  REAL    NOT NULL,
+    end_ts    REAL    NOT NULL,
+    lines     INTEGER NOT NULL,
+    data      TEXT    NOT NULL  -- JSON : le run tel que l'analyse de ce fichier l'a vu
+);
+CREATE INDEX IF NOT EXISTS combat_run_sources_run ON combat_run_sources (run_id);
+CREATE INDEX IF NOT EXISTS combat_run_sources_upload ON combat_run_sources (upload_id);
 """
 
 
@@ -1625,3 +1672,165 @@ class Database:
             (user_id, user_id, closed_limit),
         ).fetchall()
         return [self._row_to_order(r) for r in [*active, *closed]]
+
+
+    # ------------------------------------------------------------ journaux de combat
+
+    COMBAT_MERGE_MARGIN = 10 * 60  # deux enregistrements du même run se chevauchent à 10 minutes près
+
+    def combat_upload_by_sha(self, sha256: str) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM combat_uploads WHERE sha256 = ?", (sha256,)).fetchone()
+
+    def combat_upload(self, upload_id: int) -> sqlite3.Row | None:
+        return self.conn.execute("SELECT * FROM combat_uploads WHERE id = ?", (upload_id,)).fetchone()
+
+    def add_combat_upload(self, user_id: int, sha256: str, file_name: str, raw_size: int, stored_size: int,
+                          path: str, tz_offset: int, file_mtime: int, now: int) -> int:
+        with self.conn:
+            cur = self.conn.execute(
+                """INSERT INTO combat_uploads (user_id, sha256, file_name, raw_size, stored_size, path, tz_offset,
+                   file_mtime, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, sha256, file_name, raw_size, stored_size, path, tz_offset, file_mtime, now),
+            )
+        return int(cur.lastrowid)
+
+    def combat_uploads_superseded(self, upload_id: int) -> list[sqlite3.Row]:
+        """Envois plus petits du même fichier par le même joueur (journal envoyé pendant qu'il s'écrivait encore) :
+        le nouvel envoi les remplace."""
+        row = self.combat_upload(upload_id)
+        if row is None:
+            return []
+        return self.conn.execute(
+            "SELECT * FROM combat_uploads WHERE user_id = ? AND file_name = ? AND id != ? AND raw_size < ?",
+            (row["user_id"], row["file_name"], upload_id, row["raw_size"]),
+        ).fetchall()
+
+    def combat_uploaded_bytes(self, user_id: int, since: int) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(stored_size), 0) FROM combat_uploads WHERE user_id = ? AND uploaded_at >= ?",
+            (user_id, since),
+        ).fetchone()
+        return int(row[0])
+
+    def combat_pending_uploads(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM combat_uploads WHERE status = 'pending' AND raw_deleted_at IS NULL ORDER BY id"
+        ).fetchall()
+
+    def user_combat_uploads(self, user_id: int, limit: int = 10) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM combat_uploads WHERE user_id = ? ORDER BY uploaded_at DESC, id DESC LIMIT ?", (user_id, limit)
+        ).fetchall()
+
+    def set_combat_upload_status(self, upload_id: int, status: str, message: str | None = None) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE combat_uploads SET status = ?, message = ? WHERE id = ?",
+                              (status, message, upload_id))
+
+    def store_combat_analysis(self, upload_id: int, analysis: dict[str, Any], now: int) -> list[int]:
+        """Range l'analyse d'un envoi : chaque run rejoint le run déjà connu qu'il recoupe (même instance, heures qui
+        se chevauchent, au moins un joueur en commun), sinon en crée un. Réanalyser un envoi remplace ses runs.
+        Renvoie les runs touchés."""
+        runs = analysis.get("runs") or []
+        with self.conn:
+            touched = self._detach_combat_upload(upload_id)
+            for run in runs:
+                guids = {p["guid"] for p in run.get("players") or []}
+                candidates = self.conn.execute(
+                    """SELECT * FROM combat_runs WHERE instance_id = ? AND zone = ? AND start_ts <= ? AND end_ts >= ?
+                       ORDER BY start_ts""",
+                    (run["instance_id"], run["zone"], run["end"] + self.COMBAT_MERGE_MARGIN,
+                     run["start"] - self.COMBAT_MERGE_MARGIN),
+                ).fetchall()
+                run_id = next(
+                    (int(c["id"]) for c in candidates if guids & {p["guid"] for p in json.loads(c["players"])}), None
+                )
+                if run_id is None:
+                    run_id = int(self.conn.execute(
+                        """INSERT INTO combat_runs (instance_id, zone, kind, difficulty, start_ts, end_ts, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                        (run["instance_id"], run["zone"], run["kind"], run["difficulty"], run["start"], run["end"], now),
+                    ).lastrowid)
+                self.conn.execute(
+                    """INSERT INTO combat_run_sources (run_id, upload_id, start_ts, end_ts, lines, data)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (run_id, upload_id, run["start"], run["end"], run.get("lines") or 0, json.dumps(run)),
+                )
+                touched.add(run_id)
+            for run_id in touched:
+                self._refresh_combat_run(run_id, now)
+            first, last = analysis.get("first"), analysis.get("last")
+            self.conn.execute(
+                """UPDATE combat_uploads SET status = 'done', message = NULL, build = ?, advanced = ?, first_ts = ?,
+                   last_ts = ?, runs = ? WHERE id = ?""",
+                (analysis.get("build") or None, None if analysis.get("advanced") is None else int(analysis["advanced"]),
+                 int(first) if first else None, int(last) if last else None, len(runs), upload_id),
+            )
+        return sorted(touched)
+
+    def delete_combat_upload(self, upload_id: int, now: int) -> None:
+        """Retire un envoi et ses runs (les runs vus aussi par d'autres membres restent, avec leurs sources)."""
+        with self.conn:
+            touched = self._detach_combat_upload(upload_id)
+            self.conn.execute("DELETE FROM combat_uploads WHERE id = ?", (upload_id,))
+            for run_id in touched:
+                self._refresh_combat_run(run_id, now)
+
+    def _detach_combat_upload(self, upload_id: int) -> set[int]:
+        touched = {int(r[0]) for r in self.conn.execute(
+            "SELECT DISTINCT run_id FROM combat_run_sources WHERE upload_id = ?", (upload_id,))}
+        self.conn.execute("DELETE FROM combat_run_sources WHERE upload_id = ?", (upload_id,))
+        return touched
+
+    def _refresh_combat_run(self, run_id: int, now: int) -> None:
+        """Recalcule un run d'après ses sources : début et fin les plus larges, tous les joueurs vus, les combats de
+        boss de la source la plus complète, plus ceux que seules les autres ont vus. Sans source : supprimé."""
+        sources = [json.loads(r["data"]) for r in self.conn.execute(
+            "SELECT data FROM combat_run_sources WHERE run_id = ? ORDER BY lines DESC, id", (run_id,))]
+        if not sources:
+            self.conn.execute("DELETE FROM combat_runs WHERE id = ?", (run_id,))
+            return
+        players: dict[str, str] = {}
+        encounters: list[dict[str, Any]] = []
+        for src in sources:
+            for p in src.get("players") or []:
+                players.setdefault(p["guid"], p["name"])
+            for e in src.get("encounters") or []:
+                if not any(o["id"] == e["id"] and abs(o["start"] - e["start"]) < 60 for o in encounters):
+                    encounters.append(e)
+        encounters.sort(key=lambda e: e["start"])
+        self.conn.execute(
+            """UPDATE combat_runs SET start_ts = ?, end_ts = ?, players = ?, encounters = ?, updated_at = ?
+               WHERE id = ?""",
+            (min(s["start"] for s in sources), max(s["end"] for s in sources),
+             json.dumps([{"guid": g, "name": n} for g, n in sorted(players.items(), key=lambda x: x[1])]),
+             json.dumps(encounters), now, run_id),
+        )
+
+    def combat_runs(self, kind: str | None = None, limit: int = 60) -> list[dict[str, Any]]:
+        """Derniers runs (les plus récents d'abord), avec la liste des membres qui les ont envoyés."""
+        where, args = ("WHERE kind = ?", [kind]) if kind else ("", [])
+        rows = self.conn.execute(
+            f"SELECT * FROM combat_runs {where} ORDER BY start_ts DESC LIMIT ?", (*args, limit)
+        ).fetchall()
+        return [self._combat_run_dict(r) for r in rows]
+
+    def combat_run(self, run_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM combat_runs WHERE id = ?", (run_id,)).fetchone()
+        return self._combat_run_dict(row) if row else None
+
+    def _combat_run_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+        uploaders = [int(r[0]) for r in self.conn.execute(
+            """SELECT DISTINCT u.user_id FROM combat_run_sources s JOIN combat_uploads u ON u.id = s.upload_id
+               WHERE s.run_id = ?""", (row["id"],))]
+        return {**dict(row), "players": json.loads(row["players"]), "encounters": json.loads(row["encounters"]),
+                "uploaders": uploaders}
+
+    def combat_raw_expired(self, before: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM combat_uploads WHERE raw_deleted_at IS NULL AND uploaded_at < ?", (before,)
+        ).fetchall()
+
+    def mark_combat_raw_deleted(self, upload_id: int, now: int) -> None:
+        with self.conn:
+            self.conn.execute("UPDATE combat_uploads SET raw_deleted_at = ? WHERE id = ?", (now, upload_id))

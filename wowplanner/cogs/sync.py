@@ -21,7 +21,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
-from .. import backup
+from .. import backup, webcombat
 from .. import quests as quest_data
 from ..armory import ArmoryError
 from ..db import SOURCE_WEB
@@ -164,6 +164,13 @@ class SyncCog(commands.Cog):
                 "après une déconnexion. Vérifie le nom (prénom et nom) et rajoute-le depuis le site.",
             )
         return OK, f"{len(doomed)} perso(s) introuvable(s) retiré(s) : " + ", ".join(c.name for c in doomed)
+
+    async def _combat_logs(self, full: bool) -> StepResult:
+        if self.bot.db is None:
+            return SKIP, "pas de base"
+        count, freed = await asyncio.to_thread(webcombat.purge_raw, self.bot.db, Path(self.bot.config.data_dir))
+        return OK, (f"{count} fichier(s) supprimé(s), {freed / 1e6:.0f} Mo libérés (les runs restent)" if count
+                    else "rien à supprimer")
 
     async def _backup(self, full: bool) -> StepResult:
         data_dir = Path(self.bot.config.data_dir)
@@ -324,6 +331,7 @@ class SyncCog(commands.Cog):
             ("Détails des recettes (Blizzard)", self._recipes),
             ("Quêtes de donjon (Blizzard)", self._quests),
             ("Butin des boss (journal Blizzard)", self._journal),
+            ("Journaux de combat : fichiers bruts de plus de 90 jours", self._combat_logs),
             ("Sauvegarde de la base", self._backup),
         ]
         lines: list[str] = []
