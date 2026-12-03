@@ -25,7 +25,8 @@ from urllib.parse import quote
 
 import aiohttp
 
-from .gamedata import BLIZZARD_CLASS_IDS, BLIZZARD_PROFESSION_IDS, BLIZZARD_RACE_IDS
+from .gamedata import BLIZZARD_CLASS_IDS, BLIZZARD_PROFESSION_IDS, BLIZZARD_RACE_IDS, TALENT_TREES
+from .recipes import normalize as _plain
 
 TOKEN_URL = "https://oauth.battle.net/token"
 # Les données d'un perso changent à sa déconnexion : inutile de les redemander à chaque commande.
@@ -348,6 +349,68 @@ class ArmorySheet:
                 })
             groups.append({"active": bool(group.get("is_active")), "specs": specs})
         return groups
+
+    def combat_info(self, item_levels: dict[int, int] | None = None) -> dict[str, Any]:
+        """Résumé pour les journaux de combat : {"class", "spec" (arbre le plus rempli), "ilvl" (moyenne de
+        l'équipement porté), "points" (par arbre, dans l'ordre du jeu), "level"} ; les champs inconnus sont absents.
+        `item_levels` : niveau des objets (catalogue), que Forever ne donne pas avec l'équipement."""
+        info: dict[str, Any] = {}
+        if self.class_key:
+            info["class"] = self.class_key
+        ilvl = (self.profile.get("equipped_item_level") or self.profile.get("average_item_level")
+                or self.worn_ilvl(item_levels))
+        if isinstance(ilvl, (int, float)) and ilvl > 0:
+            info["ilvl"] = int(round(ilvl))
+        if isinstance(self.level, int):
+            info["level"] = self.level
+        groups = self.talents or []
+        group = next((g for g in groups if g["active"]), groups[0] if groups else None)
+        specs = [s for s in (group or {}).get("specs") or [] if s.get("name")]
+        if specs:
+            best = max(specs, key=lambda s: int(s["points"] or 0))
+            if int(best["points"] or 0) > 0:
+                info["spec"] = best["name"]
+            # L'armurerie ne liste que les arbres où il y a des points, et sous leur nom complet (« Magie de
+            # l'ombre ») : rangés dans l'ordre du jeu d'après le nom court (« Ombre »).
+            trees = TALENT_TREES.get(self.class_key or "")
+            if trees:
+                points = [0, 0, 0]
+                for s in specs:
+                    key = _plain(s["name"])
+                    n = next((i for i, t in enumerate(trees) if _plain(t) == key), None)
+                    if n is None:
+                        n = next((i for i, t in enumerate(trees) if _plain(t) in key), None)
+                    if n is not None:
+                        points[n] += int(s["points"] or 0)
+                info["points"] = points
+        return info
+
+    def worn_item_ids(self) -> list[int]:
+        """Objets portés comptés dans le niveau d'objet (sans chemise ni tabard)."""
+        return [i["item"]["id"] for i in self._worn() if isinstance((i.get("item") or {}).get("id"), int)]
+
+    def _worn(self) -> list[dict[str, Any]]:
+        return [i for i in (self.equipment or {}).get("equipped_items") or []
+                if (i.get("slot") or {}).get("type") not in (None, "SHIRT", "TABARD")]
+
+    def worn_ilvl(self, item_levels: dict[int, int] | None = None) -> float | None:
+        """Niveau d'objet moyen de l'équipement porté (sans chemise ni tabard ; une arme à deux mains compte deux
+        fois quand la main gauche est vide, comme dans le jeu). Forever ne donne pas le niveau des objets portés :
+        `item_levels` (catalogue des objets) le complète."""
+        def level(i: dict[str, Any]) -> float | None:
+            value = (i.get("level") or {}).get("value") or (item_levels or {}).get((i.get("item") or {}).get("id"))
+            return value if isinstance(value, (int, float)) and value > 0 else None
+
+        items = self._worn()
+        levels = [v for v in (level(i) for i in items) if v is not None]
+        if not levels:
+            return None
+        slots = {(i.get("slot") or {}).get("type") for i in items}
+        main = next((i for i in items if (i.get("slot") or {}).get("type") == "MAIN_HAND"), None)
+        if (main is not None and (main.get("inventory_type") or {}).get("type") == "TWOHWEAPON"
+                and "OFF_HAND" not in slots and level(main) is not None):
+            levels.append(level(main))
+        return sum(levels) / len(levels)
 
     @property
     def reputation_list(self) -> list[dict[str, Any]] | None:

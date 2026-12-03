@@ -341,3 +341,52 @@ def test_details_and_player_pages(tmp_path):
     assert "Instantané" in text
     assert "Sorts offensifs" in text and "Revanche" in text and "fiche du perso" in text
     assert got["nobody"][0] == 404
+
+
+# Réponses réelles de l'armurerie de Forever (décembre 2026), réduites : pas de niveau d'objet dans l'équipement, et
+# seuls les arbres où il y a des points, sous leur nom complet.
+PROFILE = {"name": "Hollie", "surname": "Tétine", "level": 41, "character_class": {"id": 5}}
+SPECS = {"specialization_groups": [{"is_active": True, "specializations": [
+    {"specialization_name": "Magie de l'ombre", "spent_points": 32, "talents": []}]}]}
+EQUIPMENT = {"equipped_items": [
+    {"slot": {"type": "HEAD"}, "item": {"id": 10289}, "inventory_type": {"type": "HEAD"}},
+    {"slot": {"type": "SHIRT"}, "item": {"id": 45}, "inventory_type": {"type": "BODY"}},
+    {"slot": {"type": "MAIN_HAND"}, "item": {"id": 2000}, "inventory_type": {"type": "TWOHWEAPON"}},
+]}
+
+
+def test_combat_players_from_the_armory(tmp_path):
+    """Joueurs des runs : classe, spé, points par arbre et niveau d'objet lus dans l'armurerie, sur les pages."""
+    from wowplanner.armory import ArmoryError, ArmorySheet
+
+    sheet = ArmorySheet(PROFILE, equipment=EQUIPMENT, specializations=SPECS)
+    assert sheet.worn_item_ids() == [10289, 2000]  # sans la chemise
+    # Arme à deux mains, main gauche vide : comptée deux fois, (30 + 40 + 40) / 3.
+    assert sheet.combat_info({10289: 30, 2000: 40}) == {
+        "class": "pretre", "ilvl": 37, "level": 41, "spec": "Magie de l'ombre", "points": [0, 0, 32]}
+
+    db = Database(tmp_path / "t.db")
+    now = int(time.time())
+    up = db.add_combat_upload(1, "a" * 64, "WoWCombatLog-1.txt", 100, 10, "x", 60, 0, now)
+    db.store_combat_analysis(up, _analysis(LOG), now)
+    assert sorted(db.combat_players_to_fetch(now, 10)) == sorted([(ME, "Elwyn-Forever"), (MATE, "Bram-Forever")])
+
+    class FakeClient:
+        async def character(self, name, endpoint=""):
+            if name == "Bram":
+                raise ArmoryError(404, "x", "introuvable")
+            return {"": PROFILE, "/specializations": SPECS, "/equipment": EQUIPMENT}[endpoint]
+
+    from wowplanner.cogs import armory as armory_cog
+    db.conn.execute("INSERT INTO ah_items (id, name, search, level) VALUES (10289, 'Casque', 'x', 30), "
+                    "(2000, 'Bâton', 'x', 40)")
+    cog = object.__new__(armory_cog.ArmoryCog)
+    cog.db, cog.client, cog._combat_players_busy = db, FakeClient(), False
+    armory_cog.COMBAT_PLAYERS_PAUSE = 0
+    assert asyncio.run(cog.fetch_combat_players()) == (1, 1, 0)
+    assert db.combat_players_to_fetch(int(time.time()), 10) == []  # rien à relire tout de suite
+    run = next(r for r in db.combat_runs() if r["zone"] == "Les Mortemines")
+    info = run["details"]["players"]
+    assert info[ME] == {"class": "pretre", "ilvl": 37, "level": 41, "spec": "Magie de l'ombre", "points": [0, 0, 32]}
+    assert MATE not in info  # introuvable : rien d'inventé
+    db.close()

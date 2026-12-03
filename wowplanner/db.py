@@ -354,6 +354,15 @@ CREATE TABLE IF NOT EXISTS spell_icons (
     game_locale TEXT,
     game_read_at INTEGER  -- NULL : pas encore lu en jeu ; lu mais vide : sort inconnu du jeu
 );
+-- Joueurs vus dans les journaux de combat, lus dans l'armurerie (classe, spé, niveau d'objet, points par arbre) :
+-- complète les pages des runs, y compris pour les joueurs hors guilde. found = 0 : introuvable (redemandé plus tard).
+CREATE TABLE IF NOT EXISTS combat_players (
+    guid       TEXT    PRIMARY KEY,
+    name       TEXT    NOT NULL,
+    found      INTEGER NOT NULL,
+    info       TEXT,  -- JSON : {"class", "spec", "ilvl", "points": [arbre 1, 2, 3], "level"}
+    fetched_at INTEGER NOT NULL
+);
 -- Commissions d'artisan (réputation Administration commerciale d'Azeroth, voir commerce.py) : API Blizzard, objet
 -- demandé retrouvé par son nom ; quantité (et objet exact) relevés en jeu par l'addon (target_seen = 1).
 CREATE TABLE IF NOT EXISTS commerce_writs (
@@ -1878,8 +1887,64 @@ class Database:
         uploaders = [int(r[0]) for r in self.conn.execute(
             """SELECT DISTINCT u.user_id FROM combat_run_sources s JOIN combat_uploads u ON u.id = s.upload_id
                WHERE s.run_id = ?""", (row["id"],))]
-        return {**dict(row), "players": json.loads(row["players"]), "encounters": json.loads(row["encounters"]),
-                "details": json.loads(row["details"]) if row["details"] else None, "uploaders": uploaders}
+        players = json.loads(row["players"])
+        details = json.loads(row["details"]) if row["details"] else None
+        if details is not None:
+            # Ce que le journal ne dit pas (classe, spé, niveau d'objet, talents) : fiche de l'armurerie.
+            known = details.setdefault("players", {})
+            for guid, info in self.combat_player_infos([p["guid"] for p in players]).items():
+                known[guid] = {**info, **{k: v for k, v in (known.get(guid) or {}).items() if v}}
+        return {**dict(row), "players": players, "encounters": json.loads(row["encounters"]),
+                "details": details, "uploaders": uploaders}
+
+    # Fiches de l'armurerie des joueurs des journaux : relues au bout de COMBAT_PLAYER_MAX_AGE, les introuvables
+    # (hors Forever, niveau < 10, jamais déconnecté) au bout de COMBAT_PLAYER_RETRY.
+    COMBAT_PLAYER_MAX_AGE = 3 * 86400
+    COMBAT_PLAYER_RETRY = 86400
+
+    def combat_player_infos(self, guids: list[str]) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(guids), 500):
+            chunk = guids[start:start + 500]
+            for r in self.conn.execute(
+                f"SELECT guid, info FROM combat_players WHERE found = 1 AND guid IN ({','.join('?' * len(chunk))})",
+                chunk,
+            ):
+                out[r["guid"]] = json.loads(r["info"]) if r["info"] else {}
+        return out
+
+    def combat_players_to_fetch(self, now: int, limit: int) -> list[tuple[str, str]]:
+        """(GUID, nom du journal) des joueurs des runs, les plus récents d'abord, sans fiche ou à relire."""
+        known = {r["guid"]: (r["found"], r["fetched_at"]) for r in self.conn.execute(
+            "SELECT guid, found, fetched_at FROM combat_players")}
+        out: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for row in self.conn.execute("SELECT players FROM combat_runs ORDER BY start_ts DESC"):
+            for p in json.loads(row["players"]):
+                guid = p.get("guid")
+                if not guid or guid in seen:
+                    continue
+                seen.add(guid)
+                found, at = known.get(guid, (None, 0))
+                age = self.COMBAT_PLAYER_MAX_AGE if found else self.COMBAT_PLAYER_RETRY
+                if found is None or now - at > age:
+                    out.append((guid, p.get("name") or ""))
+                    if len(out) >= limit:
+                        return out
+        return out
+
+    def store_combat_player(self, guid: str, name: str, info: dict[str, Any] | None, now: int) -> None:
+        """Fiche lue (info), ou introuvable (None : l'ancienne fiche trouvée est gardée)."""
+        with self.conn:
+            if info is None:
+                self.conn.execute(
+                    """INSERT INTO combat_players (guid, name, found, info, fetched_at) VALUES (?, ?, 0, NULL, ?)
+                       ON CONFLICT (guid) DO UPDATE SET fetched_at = excluded.fetched_at""", (guid, name, now))
+            else:
+                self.conn.execute(
+                    """INSERT INTO combat_players (guid, name, found, info, fetched_at) VALUES (?, ?, 1, ?, ?)
+                       ON CONFLICT (guid) DO UPDATE SET name = excluded.name, found = 1, info = excluded.info,
+                           fetched_at = excluded.fetched_at""", (guid, name, json.dumps(info), now))
 
     def set_combat_run_details(self, run_id: int, details: dict[str, Any] | None) -> None:
         """Range les détails d'un run, et note les sorts qu'il cite pour aller chercher leurs icônes."""

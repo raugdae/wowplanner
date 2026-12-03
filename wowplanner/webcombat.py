@@ -40,7 +40,7 @@ from aiohttp import web
 
 from . import combatlog
 from .roles import LABELS as ROLE_LABELS
-from .gamedata import class_label
+from .gamedata import TALENT_TREES, class_label
 from .combatview import (
     CAST_TIMELINE_SCRIPT,
     SPELL_TIP_SCRIPT,
@@ -171,14 +171,6 @@ td.num, th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabu
 </style>"""
 
 
-# Arbres de talents de chaque classe, dans l'ordre du jeu (répartition des points dans la bulle d'un joueur).
-TALENT_TREES = {
-    "guerrier": ("Armes", "Fureur", "Protection"), "paladin": ("Sacré", "Protection", "Vindicte"),
-    "chasseur": ("Maîtrise des bêtes", "Précision", "Survie"), "voleur": ("Assassinat", "Combat", "Finesse"),
-    "pretre": ("Discipline", "Sacré", "Ombre"), "chaman": ("Élémentaire", "Amélioration", "Restauration"),
-    "mage": ("Arcanes", "Feu", "Givre"), "demoniste": ("Affliction", "Démonologie", "Destruction"),
-    "druide": ("Équilibre", "Combat farouche", "Restauration"),
-}
 CLASS_NAMES = {k: class_label(k) for k in TALENT_TREES}
 
 
@@ -270,6 +262,17 @@ class CombatPages:
             db.delete_combat_upload(int(old["id"]), now)
         log.info("Journal de combat %s analysé en %.1f s : %d lignes, %d run(s) %s", upload_id,
                  time.monotonic() - started, result["lines"], len(result["runs"]), runs)
+        if runs:
+            self._fetch_players()
+
+    def _fetch_players(self) -> None:
+        """Fiches de l'armurerie des joueurs des runs (classe, spé, niveau d'objet), lues en arrière-plan par le bot."""
+        armory = getattr(getattr(self.site, "actions", None), "armory", None)
+        if armory is None or not hasattr(armory, "fetch_combat_players"):
+            return
+        task = asyncio.create_task(armory.fetch_combat_players())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def _delete_raw(self, row: sqlite3.Row) -> None:
         if self.data_dir is not None:
@@ -736,8 +739,8 @@ dégâts ou des soins pour le détail par sort.</p></section>
                 f' · {"membre de la guilde" if c else "hors guilde"}</small>'
                 f'{f"<div class=tree>{trees}</div>" if trees else ""}'
                 f'<small>Niveau d\'objet : <b>{p.get("ilvl") or "—"}</b></small><br>'
-                '<small class="muted">Arbre complet : lu dans l\'armurerie au survol (bientôt). Clique pour tout son '
-                "combat.</small></span></span>")
+                f'<small class="muted">{"Spé, talents et niveau d’objet : armurerie Blizzard. " if p else ""}'
+                "Clique pour tout son combat.</small></span></span>")
 
     @staticmethod
     def _role(player: dict[str, Any], guild: dict[str, Any]) -> str:

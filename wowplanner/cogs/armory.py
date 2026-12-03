@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from discord.ext import commands
@@ -20,6 +21,7 @@ from ..armory import (
     CACHE_SECONDS, ArmoryClient, ArmoryError, ArmorySheet, parse_item, parse_recipe, parse_talent_index,
     parse_talent_tree,
 )
+from .. import combatlog
 from ..db import Character
 from ..gear import parse_equipment, parse_stats
 from ..gamedata import class_label, race_label
@@ -33,6 +35,9 @@ log = logging.getLogger(__name__)
 SYNC_PAUSE_SECONDS = 1.0
 # Requêtes simultanées pour récupérer les composants des recettes.
 RECIPE_FETCH_CONCURRENCY = 5
+# Joueurs des journaux de combat lus dans l'armurerie par passage (après une analyse, ou la nuit).
+COMBAT_PLAYERS_PER_RUN = 40
+COMBAT_PLAYERS_PAUSE = 0.3
 # Arbres de talents (données de jeu) : redemandés chaque semaine, au cas où un patch les change.
 TALENT_TREES_MAX_AGE = 7 * 24 * 3600
 TALENT_FETCH_PAUSE = 0.1
@@ -88,6 +93,7 @@ class ArmoryCog(commands.Cog):
         self.db = bot.db
         self.client: ArmoryClient | None = None
         self._talents_lock = asyncio.Lock()
+        self._combat_players_busy = False
 
     @property
     def available(self) -> bool:
@@ -196,6 +202,48 @@ class ArmoryCog(commands.Cog):
                 report.missing.append(character)
             await asyncio.sleep(SYNC_PAUSE_SECONDS)
         return report
+
+    async def fetch_combat_players(self, limit: int = COMBAT_PLAYERS_PER_RUN) -> tuple[int, int, int]:
+        """Fiches de l'armurerie des joueurs vus dans les journaux de combat (sans fiche, ou fiche trop vieille) :
+        classe, spé, niveau d'objet, points de talents. Trois requêtes par joueur (fiche, talents, équipement).
+        Renvoie (lus, introuvables, sans réponse)."""
+        if self.client is None or self._combat_players_busy:
+            return 0, 0, 0
+        self._combat_players_busy = True
+        found = missing = failed = 0
+        try:
+            for guid, full in self.db.combat_players_to_fetch(int(time.time()), limit):
+                name = combatlog.player_name(full)
+                try:
+                    profile = await self.client.character(name)
+                    parts: dict[str, Any] = {}
+                    for endpoint in ("/specializations", "/equipment"):
+                        try:
+                            parts[endpoint] = await self.client.character(name, endpoint)
+                        except ArmoryError:
+                            parts[endpoint] = None
+                except ArmoryError as exc:
+                    if exc.status == 404:
+                        self.db.store_combat_player(guid, full, None, int(time.time()))
+                        missing += 1
+                    else:
+                        failed += 1
+                    continue
+                except (aiohttp.ClientError, asyncio.TimeoutError):
+                    failed += 1
+                    continue
+                sheet = ArmorySheet(profile, equipment=parts["/equipment"], specializations=parts["/specializations"])
+                catalog = self.db.ah_items_map(sheet.worn_item_ids())
+                info = sheet.combat_info({i: r["level"] for i, r in catalog.items() if r["level"]})
+                self.db.store_combat_player(guid, full, info, int(time.time()))
+                found += 1
+                await asyncio.sleep(COMBAT_PLAYERS_PAUSE)
+        finally:
+            self._combat_players_busy = False
+        if found or missing or failed:
+            log.info("Joueurs des journaux de combat : %d fiche(s) lue(s), %d introuvable(s), %d sans réponse",
+                     found, missing, failed)
+        return found, missing, failed
 
     async def lookup(self, name: str) -> tuple[ArmorySheet | None, bool | None]:
         """Fiche seule (une requête, sans cache) : le perso existe-t-il ? Pour la vérification au fil de la frappe

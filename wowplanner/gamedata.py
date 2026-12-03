@@ -104,3 +104,13 @@ REPUTATION_TIERS = [
     ("Détesté", "#c0392b"), ("Hostile", "#e74c3c"), ("Inamical", "#e67e22"), ("Neutre", "#c9a227"),
     ("Amical", "#27ae60"), ("Honoré", "#16a085"), ("Révéré", "#2e86c1"), ("Exalté", "#8e44ad"),
 ]
+
+
+# Arbres de talents de chaque classe, dans l'ordre du jeu (journaux de combat, armurerie).
+TALENT_TREES = {
+    "guerrier": ("Armes", "Fureur", "Protection"), "paladin": ("Sacré", "Protection", "Vindicte"),
+    "chasseur": ("Maîtrise des bêtes", "Précision", "Survie"), "voleur": ("Assassinat", "Combat", "Finesse"),
+    "pretre": ("Discipline", "Sacré", "Ombre"), "chaman": ("Élémentaire", "Amélioration", "Restauration"),
+    "mage": ("Arcanes", "Feu", "Givre"), "demoniste": ("Affliction", "Démonologie", "Destruction"),
+    "druide": ("Équilibre", "Combat farouche", "Restauration"),
+}

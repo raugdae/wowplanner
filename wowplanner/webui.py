@@ -395,6 +395,64 @@ def news_toast_html() -> str:
 </aside>"""
 
 
+# Bulles des attributs title, au style du site à la place de celle du navigateur : au survol, au focus clavier, ou d'un
+# toucher sur mobile (fermée au bout de 3 s). Le texte passe dans data-tip (le navigateur n'affiche plus la sienne) ;
+# un élément sans texte garde son nom pour les lecteurs d'écran (aria-label). data-tip marche aussi directement.
+TIP_SCRIPT = """
+<script>
+(() => {
+  const tip = document.createElement("div");
+  tip.className = "wp-tip"; tip.id = "wp-tip"; tip.setAttribute("role", "tooltip"); tip.hidden = true;
+  document.body.append(tip);
+  let current = null, timer = null;
+  const find = node => {
+    const el = node && node.closest ? node.closest("[title], [data-tip]") : null;
+    return el && !el.closest("svg") && el !== document.documentElement ? el : null;
+  };
+  const place = el => {
+    const r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
+    const x = Math.max(8, Math.min(r.left + r.width / 2 - t.width / 2, innerWidth - t.width - 8));
+    let y = r.top - t.height - 10;
+    const below = y < 8;
+    if (below) y = r.bottom + 10;
+    tip.classList.toggle("below", below);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+    tip.style.setProperty("--ax", Math.max(12, Math.min(r.left + r.width / 2 - x, t.width - 12)) + "px");
+  };
+  const hide = () => {
+    if (current) current.removeAttribute("aria-describedby");
+    current = null; tip.hidden = true; clearTimeout(timer);
+  };
+  const show = (el, touch) => {
+    const title = el.getAttribute("title");
+    if (title) {
+      el.dataset.tip = title; el.removeAttribute("title");
+      if (!el.getAttribute("aria-label") && !el.textContent.trim()) el.setAttribute("aria-label", title);
+    }
+    if (!el.dataset.tip) return hide();
+    if (current && current !== el) current.removeAttribute("aria-describedby");
+    current = el; tip.textContent = el.dataset.tip; tip.hidden = false;
+    el.setAttribute("aria-describedby", "wp-tip");
+    tip.style.animation = "none"; void tip.offsetWidth; tip.style.animation = "";  // rejoue l'apparition
+    place(el);
+    clearTimeout(timer);
+    if (touch) timer = setTimeout(hide, 3000);
+  };
+  document.addEventListener("pointerover", e => {
+    const el = find(e.target);
+    if (!el) return hide();
+    if (el !== current) show(el, e.pointerType === "touch");
+  });
+  document.addEventListener("pointerout", e => { if (!e.relatedTarget || !find(e.relatedTarget)) hide(); });
+  document.addEventListener("focusin", e => { const el = find(e.target); if (el) show(el, false); });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
+  addEventListener("scroll", hide, { passive: true, capture: true });
+  addEventListener("resize", hide);
+})();
+</script>"""
+
+
 NEWS_SCRIPT = """
 <script>
 (() => {
@@ -437,7 +495,7 @@ def page(title: str, active: str, body: str, scripts: str = "") -> web.Response:
 <a href="https://ideapub.ch/" target="_blank" rel="noopener">ideapub</a> · Développé avec l'IA
 <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a></p></footer>
 {news_toast_html()}
-{THEME_SCRIPT}{MENU_SCRIPT}{NEWS_SCRIPT}{scripts}</body></html>"""
+{THEME_SCRIPT}{MENU_SCRIPT}{NEWS_SCRIPT}{TIP_SCRIPT}{scripts}</body></html>"""
     return web.Response(text=document, content_type="text/html")
 
 

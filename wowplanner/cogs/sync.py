@@ -172,6 +172,17 @@ class SyncCog(commands.Cog):
         return OK, (f"{count} fichier(s) supprimé(s), {freed / 1e6:.0f} Mo libérés (les runs restent)" if count
                     else "rien à supprimer")
 
+    async def _combat_players(self, full: bool) -> StepResult:
+        """Joueurs vus dans les journaux de combat : classe, spé, niveau d'objet et talents lus dans l'armurerie."""
+        armory = self._armory
+        if armory is None or armory.client is None:
+            return SKIP, NO_ARMORY
+        found, missing, failed = await armory.fetch_combat_players(200)
+        if not (found or missing or failed):
+            return OK, "rien à relire"
+        text = f"{found} fiche(s) lue(s)" + (f", {missing} introuvable(s)" if missing else "")
+        return (WARN if failed else OK), text + (f", {failed} sans réponse" if failed else "")
+
     async def _spell_icons(self, full: bool) -> StepResult:
         """Icônes des sorts vus dans les journaux de combat, demandées une fois (au plus 400 par synchro)."""
         armory = self._armory
@@ -404,6 +415,7 @@ class SyncCog(commands.Cog):
             ("Butin des boss (journal Blizzard)", self._journal),
             ("Journaux de combat : fichiers bruts de plus de 90 jours", self._combat_logs),
             ("Icônes des sorts des journaux de combat (Blizzard)", self._spell_icons),
+            ("Joueurs des journaux de combat (armurerie)", self._combat_players),
             ("Sauvegarde de la base", self._backup),
         ]
         lines: list[str] = []

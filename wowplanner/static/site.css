@@ -772,3 +772,26 @@ form.inline { display:inline; }
   line-height:1; cursor:pointer; padding:4px; }
 .news-x:hover { color:var(--text); }
 @media (max-width:600px) { .news-toast { left:16px; right:16px; bottom:12px; max-width:none; } }
+/* ---- Infobulles : un seul style pour toutes (bulles du site, équipement, talents, stats, prix, journaux). Fond
+   dégradé aux couleurs du thème, liseré d'accent, ombre et halo du thème, petite apparition. ---- */
+body :is(.tt, .spark-pop, .pcard, .stip, .wp-tip) {
+  background:linear-gradient(180deg, color-mix(in srgb, var(--panel2) 88%, #000) 0%,
+    color-mix(in srgb, var(--bg) 94%, #000) 100%);
+  color:var(--text); border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-top:2px solid var(--accent); border-radius:10px;
+  box-shadow:0 14px 34px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.05), 0 0 30px -8px var(--glow);
+  -webkit-backdrop-filter:blur(8px) saturate(1.2); backdrop-filter:blur(8px) saturate(1.2);
+  animation:wp-tip-in .14s ease-out;
+}
+body :is(.tt, .pcard, .stip) b:first-child { letter-spacing:.01em; }
+@keyframes wp-tip-in { from { opacity:0; transform:translateY(4px) scale(.98); } to { opacity:1; transform:none; } }
+@media (prefers-reduced-motion:reduce) { body :is(.tt, .spark-pop, .pcard, .stip, .wp-tip) { animation:none; } }
+body:has(.combat) .stip { border-radius:0; }  /* pages des journaux : design carré */
+/* Bulle des attributs title (remplace celle du navigateur) : au-dessus de l'élément, flèche vers lui. */
+.wp-tip { position:fixed; z-index:60; max-width:300px; padding:7px 11px; font-size:13px; line-height:1.45;
+  pointer-events:none; white-space:pre-line; overflow:visible; }
+.wp-tip::after { content:""; position:absolute; left:var(--ax, 50%); bottom:-6px; width:10px; height:10px;
+  margin-left:-5px; transform:rotate(45deg); background:color-mix(in srgb, var(--bg) 94%, #000);
+  border-right:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  border-bottom:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.wp-tip.below::after { bottom:auto; top:-7px; transform:rotate(225deg); background:var(--accent); border-color:var(--accent); }
