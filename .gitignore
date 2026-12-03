@@ -224,3 +224,6 @@ data/
 
 # Journaux de combat d'exemple (noms de joueurs) : jamais dans le dépôt
 combatlog-samples/
+
+# Configuration de la sauvegarde vers le NAS (identifiants)
+deploy/backup-nas.conf

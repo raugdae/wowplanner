@@ -1,0 +1,22 @@
+# Configuration de deploy/backup-nas.sh : copier en backup-nas.conf (jamais commité), puis chmod 600.
+
+# Où envoyer, sur le NAS :
+#   sftp://utilisateur@nas.example.ch:22/sauvegardes/wowplanner   (recommandé, avec une clé SSH)
+#   ftps://nas.example.ch/sauvegardes/wowplanner                  (FTP chiffré)
+#   ftp://nas.example.ch/sauvegardes/wowplanner                   (FTP en clair : à éviter hors réseau local)
+NAS_URL=
+
+# SFTP : clé privée SSH à utiliser (vide = la clé par défaut de l'utilisateur qui lance le script).
+SSH_KEY=
+
+# FTP / FTPS seulement (vide = ~/.netrc).
+NAS_USER=
+NAS_PASSWORD=
+
+# Nombre de sauvegardes gardées sur le NAS (une par jour).
+NAS_KEEP=30
+
+# Docker : nom du conteneur (vide = installation sans Docker, avec le venv .venv du projet).
+CONTAINER=wowplanner
+# Dossier data du serveur (monté en /app/data dans le conteneur).
+DATA_DIR_HOST=/opt/wowplanner/data

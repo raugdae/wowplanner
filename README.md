@@ -100,13 +100,16 @@ Intégrations → WoW Planner → `/admin`*. Le bot revérifie la permission à 
 
 ### Synchro des données (nuit et `/admin sync`)
 
-Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 6 étapes :
+Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 9 étapes :
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
 4. tous les persos déclarés : métiers, recettes, équipement, stats, talents, réputations, images (armurerie) ;
 5. le **nettoyage** des persos ajoutés depuis Discord et toujours introuvables dans l'armurerie (voir plus bas) ;
-6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard).
+6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard) ;
+7. les quêtes de donjon (Blizzard) ;
+8. le butin des boss (journal des rencontres Blizzard) ;
+9. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
 
 **Nettoyage des persos introuvables** : un perso déclaré sur Discord (`/ajouter perso` ou `/admin ajouter perso`)
 que l'armurerie ne connaît toujours pas **2 jours après son ajout** est retiré, et son joueur est prévenu en MP.
@@ -117,7 +120,7 @@ Seule une réponse « introuvable » compte : une armurerie qui ne répond pas n
 - **Chaque nuit à 4 h** (fuseau `TIMEZONE`), tout seul. Les talents ne sont redemandés que s'ils ont plus d'une semaine, et seules les recettes nouvelles sont demandées. Si le bot était éteint à 4 h (ou au premier lancement), la synchro est rattrapée au démarrage dès que la dernière a plus de 20 h. Le bilan est dans les logs.
 - **`/admin sync`** : la même chose tout de suite, mais en forçant les talents et **toutes** les recettes. L'avancement s'affiche étape par étape. Si ça dépasse 15 minutes, Discord ne permet plus de mettre à jour la réponse : le bilan arrive en MP.
 
-Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 6 sont sautées. Une seule synchro à la fois.
+Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 8 sont sautées. Une seule synchro à la fois.
 
 **Quotas Blizzard** : 100 requêtes par seconde et 36 000 par heure. Le bot fait au plus 5 requêtes en parallèle et marque une pause d'une seconde entre deux persos ; s'il reçoit malgré tout un refus pour excès de requêtes, il patiente puis réessaie. Ordre de grandeur pour un `/admin sync` : environ 550 requêtes pour les talents, 6 par perso, 2 par recette. Avec 50 persos et 1 000 recettes, ça fait environ 3 000 requêtes, moins de 10 % du quota horaire. La synchro de nuit en fait beaucoup moins (persos et recettes nouvelles seulement).
 
@@ -202,7 +205,7 @@ docker compose up -d --build
 docker compose logs -f
 ```
 
-`restart: unless-stopped` relance le bot après un crash ou un redémarrage du serveur. La base SQLite et le cache des instances sont dans `./data` : sauvegarde ce dossier.
+`restart: unless-stopped` relance le bot après un crash ou un redémarrage du serveur. La base SQLite et le cache des instances sont dans `./data` (voir [Sauvegarde](#sauvegarde)).
 
 ### Sans Docker (systemd, Linux)
 
@@ -216,6 +219,31 @@ sudo cp deploy/wowplanner.service /etc/systemd/system/
 sudo systemctl enable --now wowplanner
 journalctl -u wowplanner -f
 ```
+
+### Sauvegarde
+
+Chaque nuit, la dernière étape de la synchro fait une **copie cohérente de la base** (API de sauvegarde de SQLite,
+sûre même pendant que le bot écrit), compressée et datée : `data/backups/wowplanner-AAAA-MM-JJ.db.gz`. Les 14 dernières
+sont gardées. `python -m wowplanner.backup` (ou `docker exec wowplanner python -m wowplanner.backup`) en fait une
+tout de suite.
+
+**Copie sur un NAS** : `deploy/backup-nas.sh` fait une sauvegarde fraîche et l'envoie en **SFTP** (recommandé, avec une
+clé SSH) ou en **FTP/FTPS** (avec curl), sous un nom temporaire renommé à la fin ; sur le NAS, il garde les 30 dernières.
+
+```bash
+cp deploy/backup-nas.conf.example deploy/backup-nas.conf && chmod 600 deploy/backup-nas.conf
+nano deploy/backup-nas.conf          # NAS_URL=sftp://moi@mon-nas:22/sauvegardes/wowplanner, DATA_DIR_HOST…
+ssh-keygen -t ed25519 && ssh-copy-id -p 22 moi@mon-nas   # SFTP : connexion par clé, sans mot de passe
+deploy/backup-nas.sh                 # essai
+crontab -e                           # 30 5 * * * /opt/wowplanner/deploy/backup-nas.sh >> /var/log/wowplanner-backup.log 2>&1
+```
+
+`deploy/backup-nas.conf` n'est jamais commité (identifiants). Le NAS doit être joignable depuis le serveur : à la maison,
+il faut en général ouvrir un port sur la box vers le NAS (SFTP sur un port non standard), ou passer par un VPN
+(WireGuard, Tailscale…).
+
+**Restaurer** : arrêter le bot, `gunzip -c wowplanner-AAAA-MM-JJ.db.gz > data/wowplanner.db`, supprimer
+`data/wowplanner.db-wal` et `data/wowplanner.db-shm` s'ils existent, relancer.
 
 ### En local (développement)
 
@@ -590,6 +618,7 @@ wowplanner/
   bot.py               client Discord : extensions, site web, connexion au site, appartenance au serveur
   config.py            lecture du .env
   db.py                SQLite : tout l'accès à la base (sorties, persos, recettes, commandes, hôtel des ventes…)
+  backup.py            sauvegarde de la base (chaque nuit, et python -m wowplanner.backup), rotation
 
   # Discord (cogs/)
   cogs/commands.py     déclaration de toutes les commandes slash (/ajouter, /supprimer, /liste, /admin, /commander)
@@ -618,6 +647,8 @@ wowplanner/
   recipes.py           recettes : recherche, regroupement, composants dépliés
   orders.py            règles des commandes de l'atelier (recettes commandables, droits, composants)
   auctions.py          hôtel des ventes : agrégation des annonces, prix, base des objets
+  quests.py            quêtes de donjon : liste Blizzard et chasse au trésor relevée par l'addon
+  assistant.py         Conseiller IA : outils du serveur MCP (prix, recettes, persos, butin), en lecture seule
   profit.py            rentabilité des métiers et calculatrice (recettes, récolte, prix des marchands)
   armory.py            client de l'API Blizzard (armurerie, hôtel des ventes, catalogue des objets)
   armory_probe.py      script de test de l'armurerie
@@ -638,9 +669,12 @@ wowplanner/
   weblegal.py          conditions d'utilisation et politique de confidentialité
   addon.py             addon WoW : jetons, lecture de ce qu'envoie le client (inventaire, métiers, recettes)
   webaddon.py          page Addon WoW (jeton, téléchargement) et API du client local
+  webquests.py         quêtes des fiches de donjon, compteur de la chasse au trésor
+  webassistant.py      page Conseiller IA (jeton personnel) et serveur MCP (POST /mcp)
   static/aide/         captures de la page d'aide (+ shots.json : tailles et repères)
 addon/WowPlanner/      addon WoW (Lua) : prix dans les infobulles, relevé de l'inventaire
 client/                client local (lien entre l'addon et le site), construit par .github/workflows/client.yml
+deploy/                service systemd, envoi des sauvegardes sur un NAS (backup-nas.sh)
 tools/aide/            base et site de démonstration, prise des captures de l'aide (Playwright)
 tests/test_core.py
 tests/test_addon.py

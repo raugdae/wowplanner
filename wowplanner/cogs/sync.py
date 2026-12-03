@@ -4,6 +4,7 @@
   s'ils ont plus d'une semaine, et seulement les recettes nouvelles. Les persos ajoutés depuis Discord et
   introuvables dans l'armurerie depuis plus de 2 jours sont retirés (leur joueur est prévenu en MP). Au démarrage, si la dernière synchro
   date de plus de 20 h (bot éteint pendant la nuit, premier lancement), elle est rattrapée.
+- DerniÃ¨re Ã©tape de la nuit (et de /admin sync) : sauvegarde de la base dans DATA_DIR/backups (voir backup.py).
 - **/admin sync** : la même chose tout de suite, en forçant les talents et toutes les recettes, avec
   l'avancement affiché.
 """
@@ -20,6 +21,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
+from .. import backup
 from .. import quests as quest_data
 from ..armory import ArmoryError
 from ..db import SOURCE_WEB
@@ -162,6 +164,14 @@ class SyncCog(commands.Cog):
                 "après une déconnexion. Vérifie le nom (prénom et nom) et rajoute-le depuis le site.",
             )
         return OK, f"{len(doomed)} perso(s) introuvable(s) retiré(s) : " + ", ".join(c.name for c in doomed)
+
+    async def _backup(self, full: bool) -> StepResult:
+        data_dir = Path(self.bot.config.data_dir)
+        db_path = data_dir / "wowplanner.db"
+        if not db_path.exists():
+            return SKIP, "pas encore de base"
+        path = await asyncio.to_thread(backup.snapshot, db_path, data_dir / "backups")
+        return OK, f"{path.name} ({path.stat().st_size / 1e6:.1f} Mo, {backup.KEEP_DAYS} derniÃ¨res gardÃ©es)"
 
     async def _tell_owner(self, user_id: int, text: str) -> None:
         try:
@@ -314,6 +324,7 @@ class SyncCog(commands.Cog):
             ("Détails des recettes (Blizzard)", self._recipes),
             ("Quêtes de donjon (Blizzard)", self._quests),
             ("Butin des boss (journal Blizzard)", self._journal),
+            ("Sauvegarde de la base", self._backup),
         ]
         lines: list[str] = []
         started = time.monotonic()

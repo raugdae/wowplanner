@@ -2,3 +2,5 @@
 *.ico binary
 *.png binary
 *.webp binary
+# Scripts du serveur : toujours en fins de ligne Unix (bash refuse les retours chariot)
+*.sh text eol=lf
