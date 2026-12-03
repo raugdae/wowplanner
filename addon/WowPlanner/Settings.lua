@@ -55,7 +55,7 @@ local function setLogging(want, quiet, tries, serie)
     end
   elseif tries < RETRY_MAX and C_Timer and C_Timer.After then
     C_Timer.After(RETRY_DELAY, function() setLogging(want, quiet, tries + 1, serie) end)
-  else
+  elseif not quiet then
     say("le jeu a refusé " .. (want and "d'activer" or "d'arrêter") .. " le journal de combat : tape /combatlog.")
   end
 end
@@ -221,7 +221,9 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 events:RegisterEvent("PLAYER_ALIVE")    -- ressuscité (sorti de l'état de fantôme ou relevé sur place)
 events:RegisterEvent("PLAYER_UNGHOST")
-events:SetScript("OnEvent", function(_, event)
-  ns.applyCombatLog(event == "PLAYER_ENTERING_WORLD" and not inGroupInstance())
+events:SetScript("OnEvent", function()
+  -- Changement de zone : un message seulement en donjon ou en raid (en extérieur, le jeu relance son journal à chaque
+  -- zone en mode « tout le temps » : rien à dire). Un changement de réglage, lui, est toujours annoncé.
+  ns.applyCombatLog(not inGroupInstance())
   if panel and panel.IsShown and panel:IsShown() then refresh() end
 end)

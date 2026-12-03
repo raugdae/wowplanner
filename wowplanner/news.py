@@ -34,6 +34,9 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 3), "1.5.2", None, (
+        "Journal de combat : plus de message à chaque changement de zone en extérieur, seulement en donjon et en raid.",
+    )),
     News(date(2026, 12, 3), "1.5.1", None, (
         "Textes des sorts lus <b>tout seuls</b> : l'addon note les sorts vus en combat (toi et ton groupe) et lit leur "
         "texte une fois sorti du combat, plus besoin du bouton.",

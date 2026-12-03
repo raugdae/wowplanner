@@ -282,6 +282,11 @@ def test_addon_combat_log_settings():
 
     wp("journal on")
     assert g.logging is True
+    # En extérieur, le jeu coupe le journal à un changement de zone : relancé sans message.
+    before = len(g.printed)
+    g.logging = False
+    fire("ZONE_CHANGED_NEW_AREA")
+    assert g.logging is True and len(g.printed) == before
     wp("journal off")
     assert g.logging is False  # l'addon coupe ce qu'il avait lancé…
     g.logging = True
