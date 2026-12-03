@@ -259,11 +259,24 @@ def test_addon_combat_log_settings():
     assert g.logging is False  # sorti : arrêté
 
     # Forever ignore le journal quelques secondes après le chargement d'un donjon : l'addon réessaie.
+    while g.runTimers():  # vérifications après les chargements précédents (dehors : rien à relancer)
+        pass
+    assert g.logging is False
     g.instance, g.ignored = "party", 3
     fire("PLAYER_ENTERING_WORLD")
-    assert g.logging is False and len(g.timers) == 1
+    assert g.logging is False and len(g.timers) >= 1
     while g.runTimers():
         pass
+    assert g.logging is True
+    # Le jeu coupe le journal en silence peu après le chargement (Monastère écarlate) : l'addon le relance, après
+    # quelques secondes ou au début du combat suivant.
+    fire("PLAYER_ENTERING_WORLD")
+    g.logging = False
+    while g.runTimers():
+        pass
+    assert g.logging is True
+    g.logging = False
+    fire("PLAYER_REGEN_DISABLED")
     assert g.logging is True
     # Mort, fantôme qui revient depuis l'entrée : le journal reste ; ressuscité dehors : arrêté.
     g.dead, g.instance = True, "none"

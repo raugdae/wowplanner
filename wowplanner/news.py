@@ -34,6 +34,10 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 3), "1.5.3", None, (
+        "Journal de combat : le jeu le coupait parfois en silence juste après l'entrée dans un donjon (run entier "
+        "perdu). L'addon revérifie après chaque chargement et au début de chaque combat, et le relance.",
+    )),
     News(date(2026, 12, 3), "1.5.2", None, (
         "Journal de combat : plus de message à chaque changement de zone en extérieur, seulement en donjon et en raid.",
     )),

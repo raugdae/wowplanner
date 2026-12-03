@@ -63,22 +63,46 @@ end
 -- Met le journal de combat dans l'état voulu par le réglage. Mode « off » : l'addon n'y touche plus (un /combatlog
 -- tapé à la main reste respecté), sauf juste après avoir quitté un autre mode (il coupe alors ce qu'il avait lancé).
 -- Mode « donjons » : un mort qui court vers son corps depuis l'entrée garde son journal (le run continue).
+local function wanted(s)
+  if s.combatLog == "always" then return true end
+  if s.combatLog == "instances" then return inGroupInstance() or (deadOrGhost() and isLogging()) end
+  return nil
+end
+
 function ns.applyCombatLog(quiet)
   if not LoggingCombat then return end
   local s = settings()
-  local want
-  if s.combatLog == "always" then
-    want = true
-  elseif s.combatLog == "instances" then
-    want = inGroupInstance() or (deadOrGhost() and isLogging())
-  elseif s.managedLog then
+  local want = wanted(s)
+  if want == nil then
+    if not s.managedLog then return end
     want = false
-  else
-    return
   end
   s.managedLog = s.combatLog ~= "off" or nil
   attempt = attempt + 1
   setLogging(want, quiet, 1, attempt)
+end
+
+-- Forever coupe parfois le journal quelques secondes après le chargement d'un donjon, sans rien écrire ni prévenir
+-- (vu au Monastère écarlate : 25 minutes de run perdues). L'addon revérifie donc après chaque chargement et au
+-- début de chaque combat, et relance le journal s'il le faut. Il ne fait que relancer : jamais d'arrêt ici.
+local WATCH_DELAYS = { 5, 15, 30, 60 }
+local watchSerie = 0
+
+function ns.checkCombatLog()
+  if not LoggingCombat or isLogging() then return end
+  if wanted(settings()) then
+    attempt = attempt + 1
+    setLogging(true, not inGroupInstance(), 1, attempt)
+  end
+end
+
+local function watchCombatLog()
+  if not (C_Timer and C_Timer.After) or settings().combatLog == "off" then return end
+  watchSerie = watchSerie + 1
+  local serie = watchSerie
+  for _, delay in ipairs(WATCH_DELAYS) do
+    C_Timer.After(delay, function() if serie == watchSerie then ns.checkCombatLog() end end)
+  end
 end
 
 function ns.advancedLog()
@@ -221,9 +245,15 @@ events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 events:RegisterEvent("PLAYER_ALIVE")    -- ressuscité (sorti de l'état de fantôme ou relevé sur place)
 events:RegisterEvent("PLAYER_UNGHOST")
-events:SetScript("OnEvent", function()
+events:RegisterEvent("PLAYER_REGEN_DISABLED")  -- début d'un combat : le journal tourne-t-il toujours ?
+events:SetScript("OnEvent", function(_, event)
+  if event == "PLAYER_REGEN_DISABLED" then
+    ns.checkCombatLog()
+    return
+  end
   -- Changement de zone : un message seulement en donjon ou en raid (en extérieur, le jeu relance son journal à chaque
   -- zone en mode « tout le temps » : rien à dire). Un changement de réglage, lui, est toujours annoncé.
   ns.applyCombatLog(not inGroupInstance())
+  watchCombatLog()
   if panel and panel.IsShown and panel:IsShown() then refresh() end
 end)
