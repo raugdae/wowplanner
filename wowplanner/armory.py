@@ -171,6 +171,20 @@ class ArmoryClient:
             payload = await resp.json()
         return [r.get("data") or {} for r in payload.get("results") or []]
 
+    async def search_items_named(self, name: str, page: int = 1) -> tuple[list[dict[str, Any]], int]:
+        """Objets de Forever dont le nom français contient `name` (100 par page) : (objets, nombre de pages)."""
+        token = await self.get_token()
+        params = {"namespace": f"static-forever-{self.region}", "name.fr_FR": name, "orderby": "id",
+                  "_pageSize": "100", "_page": str(page)}
+        async with self.session.get(
+            f"{self.base_url}/data/wow/search/item", params=params, headers={"Authorization": f"Bearer {token}"},
+            timeout=aiohttp.ClientTimeout(total=max(self.timeout, 60)),
+        ) as resp:
+            if resp.status != 200:
+                raise ArmoryError(resp.status, f"{self.base_url}/data/wow/search/item", (await resp.text())[:200])
+            payload = await resp.json()
+        return [r.get("data") or {} for r in payload.get("results") or []], int(payload.get("pageCount") or 1)
+
     async def character(self, name: str, endpoint: str = "") -> dict[str, Any]:
         """Fiche d'un perso (endpoint vide) ou une sous-ressource : « /statistics », « /professions »…"""
         slug = quote(character_slug(name))

@@ -184,6 +184,10 @@ class Details:
         elif event in ("SPELL_AURA_APPLIED", "SPELL_AURA_REFRESH", "SPELL_AURA_REMOVED") and len(f) >= 13:
             self._aura(ts, event, f, src, dst)
         elif event in ("UNIT_DIED", "UNIT_DESTROYED", "SPELL_INSTAKILL") and dst in self.players:
+            # Dernier champ de UNIT_DIED à 1 : inconscient, pas mort (Feindre la mort du chasseur : il tire encore
+            # la seconde d'après). Vu sur Forever 1.60.1 ; les vraies morts ont 0.
+            if event == "UNIT_DIED" and len(f) >= 10 and f[9] == "1":
+                return
             if event == "SPELL_INSTAKILL":
                 self.last_hit[dst] = (ts, src_name)
             if not self.deaths or self.deaths[-1]["guid"] != dst or ts - self.deaths[-1]["ts"] > 2:
@@ -321,8 +325,15 @@ class Details:
 
     # ------------------------------------------------------------ résultat
 
+    def _kept_segments(self) -> list[dict[str, Any]]:
+        return [s for s in self.segments if s["end"] > s["start"] or s["kind"] == "boss"]
+
+    def has_combat(self) -> bool:
+        """Au moins un combat (paquet de trash ou boss) : sinon le run n'est qu'un passage dans l'instance."""
+        return bool(self.segments)
+
     def result(self) -> dict[str, Any] | None:
-        segments = [s for s in self.segments if s["end"] > s["start"] or s["kind"] == "boss"]
+        segments = self._kept_segments()
         if not segments:
             return None
         for (guid, spell_id), (start, kind) in list(self.open_auras.items()):

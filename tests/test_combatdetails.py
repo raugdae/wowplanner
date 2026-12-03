@@ -100,12 +100,17 @@ HEAD = """\
 MTIME = datetime(2026, 12, 3, 17, 0, tzinfo=timezone.utc).timestamp()
 
 
-def details():
+def details(death: str = DEATH):
     beat, rest = BEAR.split("12/3/2026 17:02:42.1311", 1)
-    lines = (HEAD + WOLF_GROUP + beat + DEATH + "12/3/2026 17:02:42.1311" + rest).splitlines(keepends=True)
+    lines = (HEAD + WOLF_GROUP + beat + death + "12/3/2026 17:02:42.1311" + rest).splitlines(keepends=True)
     result = combatlog.parse_lines(lines, combatlog.Clock(60, MTIME))
     assert result.unreadable == 0 and len(result.runs) == 1
     return result.runs[0].as_dict()["details"]
+
+
+def test_feign_death_is_not_a_death():
+    """UNIT_DIED terminé par 1 : inconscient (Feindre la mort du chasseur, vu sur Forever), pas une mort."""
+    assert details(DEATH.replace(",0x80000000,0\n", ",0x80000000,1\n"))["deaths"] == []
 
 
 def test_advanced_block_found_by_shape():

@@ -19,7 +19,7 @@ Les montants (dégâts, soins), les morts, les lancers et les effets de chaque s
 de trash) : voir combatdetails.py, calé sur un vrai journal de Forever.
 
 Un run : la suite des lignes passées dans une même instance de donjon ou de raid. Un aller-retour dehors (mort,
-retour en fantôme) de moins de REENTRY_GAP ne coupe pas le run.
+retour en fantôme) de moins de REENTRY_GAP ne coupe pas le run. Un passage sans aucun combat n'est pas un run.
 
 `analyze(path, …)` lit un fichier compressé (gzip) en continu, sans le charger en mémoire : prévu pour tourner dans
 un processus à part (un gros journal prend plusieurs secondes).
@@ -203,7 +203,9 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
 
     def close() -> None:
         nonlocal run, encounter
-        if run is not None and run.end - run.start >= MIN_RUN_SECONDS and run.players:
+        # Gardé s'il a duré, avec des joueurs, et qu'on s'y est battu (pas un simple aller-retour dans l'instance).
+        if (run is not None and run.end - run.start >= MIN_RUN_SECONDS and run.players
+                and (run.encounters or run.details is None or run.details.has_combat())):
             result.runs.append(run)
         run, encounter = None, None
 

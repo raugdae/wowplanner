@@ -593,6 +593,22 @@ lui-même.</li>
 {tip("Pas de métier de fabrication ? La calculatrice donne quand même la valeur de ton stock vendu brut. Pour le faire "
      "transformer par quelqu'un, passe par l'atelier.")}
 {go("/calculatrice", "Ouvrir la calculatrice")}"""),
+        Section("commerce", "Réputation Commerce", f"""
+<p>La page {ui('Commerce')} (menu du haut) cherche la façon la moins chère de monter la réputation
+<b>Administration commerciale d'Azeroth</b> (<b>Transports logistiques Durotar</b> côté Horde), aux prix actuels de
+l'HdV. Les coûts sont donnés pour <b>1 000 points de réputation</b>.</p>
+<ul class="hlist">
+<li><b>Commissions d'artisan</b> : la commission (achetée à l'HdV) plus l'objet demandé, acheté ou fabriqué par la
+guilde si c'est moins cher. Chaque commission se rend une fois par jour.</li>
+<li><b>Faux reçu + caisse vide</b> : à partir d'Amical, 15 Faveurs marchandes et une caisse vide donnent 50 de
+réputation, sans limite.</li>
+<li><b>Caisses et Faveurs</b> : ce que coûte une Faveur marchande avec chaque caisse détournée à remplir.</li>
+<li>En jeu : {ui('/wp commerce')} (ou clic droit sur le bouton de la minimap) ouvre la même liste, et les infobulles
+des commissions et des caisses donnent leur réputation et leur coût.</li>
+</ul>
+{tip("La quantité demandée par une commission n'est pas donnée par Blizzard : l'addon la note quand tu prends ou "
+     "rends une commission. Une * sur la page = pas encore vue, 1 supposé.")}
+{go("/commerce", "Ouvrir la page Commerce")}"""),
     ])
 
     donjons = Chapter("donjons", "🏰", "Donjons", "Quels donjons à quel niveau, où est l'entrée, quels boss, quelles quêtes.", [

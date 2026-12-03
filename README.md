@@ -338,6 +338,12 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   **courbe des 7 derniers jours** ; un clic ouvre la **fiche de l'objet** : sa courbe sur 24 h, 3, 7, 30 ou 90 jours
   (prix le plus bas en trait plein, médian en pointillé, valeurs au survol), le tableau des relevés, son prix chez le
   marchand, qui le fabrique sur le serveur (avec « Commander ») et dans quelles recettes il sert ;
+- **Commerce** (menu du haut) : la réputation Administration commerciale d'Azeroth / Transports logistiques Durotar au
+  meilleur prix, pour 1 000 points : chaque commission d'artisan (commission + objet demandé, à l'HdV ou fabriqué par
+  la guilde), le faux reçu sur une caisse vide, les commissions scellées, et le prix d'une Faveur marchande avec
+  chaque caisse détournée. Commissions (rang, réputation, objet demandé) lues dans l'API Blizzard à la synchro de
+  nuit ; contenu des caisses dans `wowplanner/commerce.py` ; quantité demandée relevée en jeu par l'addon. Aussi dans
+  l'addon : `/wp commerce` et les infobulles ;
 - **Rentabilité de mes métiers** (menu du compte, et lien depuis l'hôtel des ventes) : pour un de ses persos, ce que
   rapportent ses métiers aux prix de l'hôtel des ventes.
   - *Fabrication* (alchimie, forge, couture, cuisine…) : chaque recette connue, de la plus rentable à la moins
@@ -705,6 +711,8 @@ wowplanner/
   webmember.py         Sorties, Mes persos, Atelier, Administration (formulaires des membres)
   webauction.py        Hôtel des ventes (liste, favoris, fiche avec courbe des prix et ventes estimées)
   webprofit.py         Rentabilité de mes métiers, Calculatrice HdV
+  commerce.py          réputation Commerce : commissions, caisses, calcul du moins cher, bloc de Data.lua
+  webcommerce.py       page Commerce
   webhelp.py           page d'aide (chapitres, captures annotées, recherche)
   weblegal.py          conditions d'utilisation et politique de confidentialité
   addon.py             addon WoW : jetons, lecture de ce qu'envoie le client (inventaire, métiers, recettes)

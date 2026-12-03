@@ -505,7 +505,7 @@ def lua_string(text: str) -> str:
 
 def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]],
              places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None,
-             spells: list[int] | None = None) -> str:
+             spells: list[int] | None = None, commerce: str | None = None) -> str:
     """Data.lua complet de l'addon : prix de l'HdV (même format qu'avant) et quêtes de donjon.
 
     quests : id -> {"title", "area_id", "faction", "quest_level", "min_level", "npc_name", "zone", "map_id", "x", "y",
@@ -585,5 +585,7 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
         lines.append(f"[{lua_string(group)}]={{{','.join(parts)}}},")
     lines.append("},")
     lines.append(f"spells = {{{','.join(str(int(i)) for i in spells or [])}}},")
+    if commerce:  # bloc déjà prêt (commerce.lua_commerce)
+        lines.append(commerce)
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

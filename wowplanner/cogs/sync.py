@@ -21,7 +21,7 @@ import aiohttp
 import discord
 from discord.ext import commands, tasks
 
-from .. import backup, webcombat
+from .. import backup, commerce, webcombat
 from .. import quests as quest_data
 from ..armory import ArmoryError
 from ..db import SOURCE_WEB
@@ -261,6 +261,55 @@ class SyncCog(commands.Cog):
             text += f", {failed_areas} zone(s) sans réponse"
         return (WARN if failed or failed_areas else OK), text
 
+    async def _commerce(self, full: bool) -> StepResult:
+        """Commissions d'artisan (réputation Administration commerciale d'Azeroth) : rang, réputation et objet demandé.
+        Les nouvelles la nuit, toutes avec /admin sync."""
+        armory = self._armory
+        if armory is None or armory.client is None:
+            return SKIP, NO_ARMORY
+        client, db = armory.client, self.bot.db
+        found: dict[int, str] = {}
+        page, pages = 1, 1
+        while page <= pages:
+            try:
+                results, pages = await client.search_items_named(commerce.WRIT_PREFIX, page)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                return WARN, f"recherche des commissions injoignable ({exc})"
+            for data in results:
+                name = data.get("name")
+                name = name.get("fr_FR") if isinstance(name, dict) else name
+                if isinstance(data.get("id"), int) and isinstance(name, str) and commerce.writ_wanted(name):
+                    found[data["id"]] = name
+            page += 1
+        known = db.commerce_writ_ids()
+        todo = sorted(found) if full else sorted(set(found) - known)
+        names = db.item_ids_by_name({commerce.norm(commerce.writ_wanted(n)) for n in found.values()}, commerce.norm)
+        rows, failed = [], 0
+        for item_id in todo:
+            try:
+                item = await client.item(item_id)
+                preview = item.get("preview_item") or {}
+                quest_id = ((preview.get("item_starts_quest") or {}).get("quest") or {}).get("id")
+                quest = await client.get(f"/data/wow/quest/{quest_id}", "static-forever") if quest_id else None
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
+                failed += 1
+                continue
+            row = commerce.parse_writ(item, quest)
+            if row is None:
+                continue
+            row["target_id"] = commerce.find_target(item_id, row["name"], names)
+            rows.append(row)
+            await asyncio.sleep(0.05)
+        if rows:
+            db.store_commerce_writs(rows, int(time.time()))
+        missing = sum(1 for r in rows if r["target_id"] is None)
+        text = f"{len(found)} commission(s), {len(rows)} lue(s)" + ("" if full else " (nouvelles)")
+        if missing:
+            text += f", {missing} sans objet reconnu"
+        if failed:
+            text += f", {failed} sans réponse"
+        return (WARN if failed or missing else OK), text
+
     async def _journal(self, full: bool) -> StepResult:
         """Butin des boss dans le journal des rencontres de Blizzard : vide pour Forever pour l'instant, vérifié chaque
         nuit. Dès qu'il se remplit, son butin est rangé avec celui de la chasse (lu une fois, puis avec /admin sync)."""
@@ -351,6 +400,7 @@ class SyncCog(commands.Cog):
             ("Nettoyage des persos Discord introuvables", self._cleanup),
             ("Détails des recettes (Blizzard)", self._recipes),
             ("Quêtes de donjon (Blizzard)", self._quests),
+            ("Commissions d'artisan, réputation Commerce (Blizzard)", self._commerce),
             ("Butin des boss (journal Blizzard)", self._journal),
             ("Journaux de combat : fichiers bruts de plus de 90 jours", self._combat_logs),
             ("Icônes des sorts des journaux de combat (Blizzard)", self._spell_icons),

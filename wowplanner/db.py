@@ -6,7 +6,7 @@ import sqlite3
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .roles import ROLES
 
@@ -353,6 +353,20 @@ CREATE TABLE IF NOT EXISTS spell_icons (
     game_description TEXT,
     game_locale TEXT,
     game_read_at INTEGER  -- NULL : pas encore lu en jeu ; lu mais vide : sort inconnu du jeu
+);
+-- Commissions d'artisan (réputation Administration commerciale d'Azeroth, voir commerce.py) : API Blizzard, objet
+-- demandé retrouvé par son nom ; quantité (et objet exact) relevés en jeu par l'addon (target_seen = 1).
+CREATE TABLE IF NOT EXISTS commerce_writs (
+    item_id     INTEGER PRIMARY KEY,
+    quest_id    INTEGER,
+    name        TEXT    NOT NULL,
+    rank        TEXT,
+    rep         INTEGER,
+    target_id   INTEGER,
+    target_qty  INTEGER NOT NULL DEFAULT 1,
+    target_seen INTEGER NOT NULL DEFAULT 0,
+    fetched_at  INTEGER NOT NULL,
+    seen_at     INTEGER
 );
 """
 
@@ -1702,7 +1716,7 @@ class Database:
     # ------------------------------------------------------------ journaux de combat
 
     COMBAT_MERGE_MARGIN = 10 * 60  # deux enregistrements du même run se chevauchent à 10 minutes près
-    COMBAT_ANALYSIS = 2  # 2 : dégâts, soins, morts, lancers et effets (combatdetails.py)
+    COMBAT_ANALYSIS = 3  # 2 : dégâts, soins, morts, lancers et effets (combatdetails.py) ; 3 : runs sans combat écartés
 
     def combat_upload_by_sha(self, sha256: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM combat_uploads WHERE sha256 = ?", (sha256,)).fetchone()
@@ -1921,6 +1935,68 @@ class Database:
             "SELECT spell_id FROM spell_icons WHERE game_read_at IS NULL ORDER BY spell_id LIMIT ?", (limit,)
         ).fetchall()
         return [int(r[0]) for r in rows]
+
+    # ------------------------------------------------------------------ commerce (commissions d'artisan)
+
+    def commerce_writs(self) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """SELECT item_id, quest_id, name, rank, rep, target_id, target_qty, target_seen AS qty_seen, seen_at
+               FROM commerce_writs ORDER BY name""").fetchall()
+        return [dict(r) for r in rows]
+
+    def commerce_writ_ids(self) -> set[int]:
+        return {r[0] for r in self.conn.execute("SELECT item_id FROM commerce_writs")}
+
+    def store_commerce_writs(self, writs: list[dict[str, Any]], now: int) -> None:
+        """Commissions lues dans l'API. Ce que l'addon a relevé en jeu (objet exact, quantité) est gardé."""
+        with self.conn:
+            self.conn.executemany(
+                """INSERT INTO commerce_writs (item_id, quest_id, name, rank, rep, target_id, fetched_at)
+                   VALUES (:item_id, :quest_id, :name, :rank, :rep, :target_id, :now)
+                   ON CONFLICT (item_id) DO UPDATE SET quest_id = excluded.quest_id, name = excluded.name,
+                       rank = excluded.rank, rep = excluded.rep, fetched_at = excluded.fetched_at,
+                       target_id = CASE WHEN target_seen THEN target_id ELSE excluded.target_id END""",
+                [{**w, "now": now} for w in writs],
+            )
+
+    def item_ids_by_name(self, names: set[str], normalize: Callable[[str], str]) -> dict[str, list[int]]:
+        """Objets du catalogue dont le nom normalisé est dans `names` : nom normalisé → identifiants."""
+        out: dict[str, list[int]] = {}
+        for item_id, name in self.conn.execute("SELECT id, name FROM ah_items"):
+            key = normalize(name)
+            if key in names:
+                out.setdefault(key, []).append(item_id)
+        return out
+
+    def store_writ_reports(self, reports: list[tuple[int, int | None, str | None, int]], now: int,
+                           normalize: Callable[[str], str]) -> int:
+        """Relevés de l'addon (quête, objet, nom, quantité) : objet exact et quantité des commissions. Renvoie le nombre
+        de commissions corrigées."""
+        changed = 0
+        with self.conn:
+            for quest_id, item, name, qty in reports:
+                row = self.conn.execute(
+                    "SELECT item_id, target_id, target_qty, target_seen FROM commerce_writs WHERE quest_id = ?",
+                    (quest_id,)).fetchone()
+                if row is None:
+                    continue
+                target = item
+                if target is None and name:
+                    found = self.item_ids_by_name({normalize(name)}, normalize).get(normalize(name))
+                    target = min(found) if found else row["target_id"]
+                if (target, qty, 1) != (row["target_id"], row["target_qty"], row["target_seen"]):
+                    changed += 1
+                self.conn.execute(
+                    """UPDATE commerce_writs SET target_id = ?, target_qty = ?, target_seen = 1, seen_at = ?
+                       WHERE item_id = ?""", (target, qty, now, row["item_id"]))
+        return changed
+
+    def commerce_version(self) -> str:
+        """Change quand les commissions changent (ETag de Data.lua)."""
+        row = self.conn.execute(
+            "SELECT COUNT(*) || '.' || COALESCE(MAX(fetched_at), 0) || '.' || COALESCE(MAX(seen_at), 0) "
+            "FROM commerce_writs").fetchone()
+        return str(row[0])
 
     def spells_version(self) -> str:
         """Change quand la liste des sorts à lire en jeu change (ETag de Data.lua)."""

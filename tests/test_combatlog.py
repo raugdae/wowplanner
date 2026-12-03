@@ -95,6 +95,18 @@ def test_runs_shorter_than_a_minute_are_dropped():
     assert combatlog.parse_lines(lines, combatlog.Clock(0, MTIME)).runs == []
 
 
+def test_runs_without_combat_are_dropped():
+    """Entrée dans l'instance puis sortie sans combat (seulement des buffs) : pas un run. Un boss suffit."""
+    buff = (f'SPELL_AURA_APPLIED,{ME},"Elwyn-Forever",0x511,0x0,{ME},"Elwyn-Forever",0x511,0x0,'
+            '10157,"Intelligence des arcanes",0x40,BUFF')
+    lines = ['12/3 21:00:00.000  ZONE_CHANGE,36,"Les Mortemines",1', f"12/3 21:00:10.000  {buff}",
+             f"12/3 21:02:00.000  {buff}", '12/3 21:02:30.000  ZONE_CHANGE,0,"Marche de l\'Ouest",0']
+    assert combatlog.parse_lines(lines, combatlog.Clock(0, MTIME)).runs == []
+    boss = lines[:2] + ['12/3 21:01:00.000  ENCOUNTER_START,2741,"Rhahk\'Zor",1,5,36',
+                        '12/3 21:01:30.000  ENCOUNTER_END,2741,"Rhahk\'Zor",1,5,0,30000'] + lines[2:]
+    assert len(combatlog.parse_lines(boss, combatlog.Clock(0, MTIME)).runs) == 1
+
+
 def _analysis(lines):
     return combatlog.parse_lines(lines, combatlog.Clock(60, MTIME)).as_dict()
 

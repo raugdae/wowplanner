@@ -1269,7 +1269,7 @@ def test_website_guest_access(tmp_path):
     assert got["good_pass"][0] == 302 and got["good_pass"][2] == "/"
     status, text, _ = got["home"]
     assert status == 200 and "Hollie Tétine" in text and "Invité" in text and "lecture seule" in text
-    assert "Administration" not in text
+    assert "🛠️ Administration" not in text and 'href="/admin"' not in text
     assert "Persos dans la tranche" in got["dungeons"][1]
     assert got["post"][0] == 403 and "Lecture seule" in got["post"][1] and chars == []
     assert got["revoked"][0] == 401
@@ -1392,14 +1392,14 @@ def test_sync_steps_without_armory(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="wowplanner.cogs.sync"):
         lines = asyncio.run(cog._run_steps(full=True, name="Synchro complète (site)"))
     logged = [r.getMessage() for r in caplog.records]
-    assert logged[0] == "Synchro complète (site) lancée (11 étapes)"
-    assert any(m.startswith("Synchro complète (site) 1/11 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
-    assert any("2/11 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
+    assert logged[0] == "Synchro complète (site) lancée (12 étapes)"
+    assert any(m.startswith("Synchro complète (site) 1/12 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
+    assert any("2/12 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
     assert any(r.levelno == logging.WARNING and "Priorités de stats" in r.getMessage() for r in caplog.records)
     assert logged[-1].startswith("Synchro complète (site) terminée en 0 min") and "1 étape(s) à vérifier" in logged[-1]
     assert lines[0] == "✅ **Donjons et raids (wiki)** : 37 donjons et raids"
     assert lines[1].startswith("⚠️") and "anciennes priorités gardées" in lines[1]
-    assert len(lines) == 11 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
+    assert len(lines) == 12 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
     assert cog._last_run() is not None  # la synchro de nuit ne sera pas rattrapée au prochain démarrage
 
 

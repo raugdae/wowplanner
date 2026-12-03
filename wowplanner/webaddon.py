@@ -27,12 +27,13 @@ from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
 
-from . import news
+from . import commerce, news
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
 from .quests import AREAS, lua_data, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
+from .webcommerce import CommercePages
 from .weblegal import REPO
 from .webui import COPY_SCRIPT, PAGE_TABS_SCRIPT, _VIEWER, esc, page_tabs
 
@@ -311,13 +312,18 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         db = self.site.db
         snapshot = db.ah_snapshot_time() or 0
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
-        etag = f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}"'
+        etag = (f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}-'
+                f'{db.commerce_version()}"')
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
         prices = {"ts": snapshot, "generated": now, "items": db.addon_prices(now)}
         loot = merge_loot(db.boss_loot_by_source(), wiki_loot())
-        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read())
+        trade = None
+        if db.commerce_writs():
+            trade = commerce.lua_commerce(CommercePages(self.site, self.pages).data()[0])
+        text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read(),
+                        trade)
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
@@ -411,6 +417,12 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         places = parse_places(payload.get("hunt"))
         if places and db.store_places(places, now):
             log.info("Chasse au trésor : quêtes vues avancer en donjon (%s)", owner)
+        writs = commerce.parse_writ_reports(payload.get("hunt"))
+        if writs:
+            fixed = db.store_writ_reports(writs, now, commerce.norm)
+            result["writs"] = {"seen": len(writs), "fixed": fixed}
+            if fixed:
+                log.info("Commerce : %d commission(s) précisée(s) en jeu par %s", fixed, owner)
         drops = parse_loot(payload.get("hunt"))
         new_loot = 0
         for group, boss, item, who in drops:
