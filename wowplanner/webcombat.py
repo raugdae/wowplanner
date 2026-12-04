@@ -109,6 +109,13 @@ def class_icon(wow_class: str | None) -> str:
             'width="18" height="18">')
 
 
+def level_tag(level: int | None) -> str:
+    """Petit niveau à côté du nom (relevé dans l'armurerie juste après le run) ; rien s'il est inconnu."""
+    if not isinstance(level, int) or level <= 0:
+        return ""
+    return f' <small class="plvl" title="Niveau au moment du run">{level}</small>'
+
+
 def role_icon(role: str | None, label: bool = False) -> str:
     """Icône du rôle (tank, heal, DPS), nom du rôle en bulle ; avec label=True, le nom écrit à côté."""
     text = ROLE_LABELS.get(role or "", "")
@@ -192,6 +199,7 @@ td.num, th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabu
 .meter .val { text-align:right; font-variant-numeric:tabular-nums; }
 .meter .ps { text-align:right; color:var(--muted); font-variant-numeric:tabular-nums; }
 .cicon { width:18px; height:18px; vertical-align:-4px; margin-right:5px; border:1px solid rgba(0,0,0,.5); }
+.plvl { color:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; margin-left:4px; }
 .phead h2 .cicon { width:26px; height:26px; vertical-align:-5px; margin-right:8px; }
 .group-wrap { overflow:visible; }  /* la bulle d'un joueur dépasse du tableau */
 .gear-log { display:grid; grid-template-columns:minmax(0,1fr) 260px; gap:16px; align-items:start; }
@@ -489,12 +497,13 @@ class CombatPages:
             c = guild.get(name.lower())
             role = (info.get(p["guid"]) or {}).get("role") or (c.preferred_role if c else None)
             wow_class = (info.get(p["guid"]) or {}).get("class") or (c.wow_class if c else "")
-            people.append((order.get(role, 3), name.lower(), name, role, wow_class, c is not None))
+            level = (info.get(p["guid"]) or {}).get("level")
+            people.append((order.get(role, 3), name.lower(), name, role, wow_class, c is not None, level))
         players = "".join(
             f'<li>{role_icon(role)}{class_icon(wow_class)}'
             f'<span style="color:{CLASS_COLORS.get(wow_class, "inherit")}">{esc(name)}</span>'
-            f'{"" if member else " <small class=muted>(hors guilde)</small>"}</li>'
-            for _, _, name, role, wow_class, member in sorted(people)
+            f'{level_tag(level)}{"" if member else " <small class=muted>(hors guilde)</small>"}</li>'
+            for _, _, name, role, wow_class, member, level in sorted(people)
         )
         enc = run["encounters"]
         names = {e["name"] for e in enc}
@@ -678,6 +687,7 @@ plus sur le site (gardé 90 jours).</p></section>
             died[d["guid"]] = died.get(d["guid"], 0) + 1
         header = "".join(
             f"<tr><td>{self._name(run, sel, g, guild)}</td><td>{role_icon(sel.info(g).get('role'), True)}</td>"
+            f'<td class="num">{sel.info(g).get("level") or "—"}</td>'
             f'<td class="num">{sel.info(g).get("ilvl") or "—"}</td>'
             f'<td class="num">{_n(spell_sum(damage.get(g, {})) / sel.seconds)}</td>'
             f'<td class="num">{_n(spell_sum(healing.get(g, {})) / sel.seconds)}</td>'
@@ -723,7 +733,8 @@ plus sur le site (gardé 90 jours).</p></section>
 <div class="kpi"><small>Boss vaincus</small><b>{sel.kills} / {len(sel.boss_names)}</b>{f"<small>{sel.wipes} échec(s)</small>" if sel.wipes else ""}</div>
 <div class="kpi"><small>Morts</small><b>{len(sel.deaths)}</b>{f"<small>dont {len(sel.party_wipes)} wipe(s)</small>" if sel.party_wipes else ""}</div></div>
 <section class="card admin-sec"><h2>Le groupe</h2>
-<div class="table-wrap group-wrap"><table><thead><tr><th>Perso</th><th>Rôle</th><th class="num">Niveau d'objet</th>
+<div class="table-wrap group-wrap"><table><thead><tr><th>Perso</th><th>Rôle</th><th class="num">Niveau</th>
+<th class="num">Niveau d'objet</th>
 <th class="num">DPS</th><th class="num">HPS</th><th class="num">Morts</th></tr></thead><tbody>{header}</tbody></table></div>
 <p class="muted">Survole un nom pour sa spé et ses talents, clique dessus pour tout son combat. Clique sur une ligne des
 dégâts ou des soins pour le détail par sort.</p></section>
@@ -827,7 +838,7 @@ dégâts ou des soins pour le détail par sort.</p></section>
         body = f"""{self._head(run, sel, back=True)}
 <div class="phead"><h2 style="color:{color}">{class_icon(wow_class)}{esc(name)}</h2>
 <span class="muted">{esc(full)} · {esc(" ".join(x for x in (p.get("spec") or "", CLASS_NAMES.get(wow_class, "")) if x))}
-· {role_icon(p.get("role"), True)} · niveau d'objet {p.get("ilvl") or "—"}{f" · {trees}" if trees else ""}
+· {role_icon(p.get("role"), True)}{f" · niveau {p['level']}" if p.get("level") else ""} · niveau d'objet {p.get("ilvl") or "—"}{f" · {trees}" if trees else ""}
 · {member}</span></div>
 <div class="kpis"><div class="kpi"><small>Dégâts</small><b>{_n(dmg)}</b><small>{_n(dmg / sel.seconds)} DPS · {dmg / group_dmg:.0%} du groupe</small></div>
 <div class="kpi"><small>Soins</small><b>{_n(heal)}</b><small>{_n(heal / sel.seconds)} HPS · {heal / group_heal:.0%} du groupe</small></div>
@@ -880,12 +891,13 @@ dégâts ou des soins pour le détail par sort.</p></section>
         )
         spec = " · ".join(x for x in (esc(p.get("spec") or ""), esc(CLASS_NAMES.get(wow_class, ""))) if x)
         href = f"/journaux/{run['id']}/joueur/{quote(guid)}" + (f"?section={sel.wanted}" if sel.wanted != "tout" else "")
+        level = f'Niveau <b>{p["level"]}</b> · ' if p.get("level") else ""
         return (f'{class_icon(wow_class)}<span class="pname"><a href="{href}" style="color:{color}">{esc(name)}</a>'
                 f'<span class="pcard">'
                 f'<b style="color:{color}">{esc(full)}</b><br><small>{spec or "classe inconnue"}'
                 f' · {"membre de la guilde" if c else "hors guilde"}</small>'
                 f'{f"<div class=tree>{trees}</div>" if trees else ""}'
-                f'<small>Niveau d\'objet : <b>{p.get("ilvl") or "—"}</b></small><br>'
+                f'<small>{level}Niveau d\'objet : <b>{p.get("ilvl") or "—"}</b></small><br>'
                 f'<small class="muted">{"Talents et équipement du journal de combat. " if p.get("nodes") else "Spé, talents et niveau d’objet : armurerie Blizzard. " if p else ""}'
                 "Clique pour tout son combat.</small></span></span>")
 

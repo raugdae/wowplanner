@@ -364,6 +364,14 @@ CREATE TABLE IF NOT EXISTS combat_players (
     info       TEXT,  -- JSON : {"class", "spec", "ilvl", "points": [arbre 1, 2, 3], "level"}
     fetched_at INTEGER NOT NULL
 );
+-- Niveau de chaque joueur au moment d'un run : le journal ne le donne pas (le dernier champ du bloc avancé est le
+-- niveau d'objet), l'armurerie seulement le niveau actuel : relevé juste après le run, puis gardé.
+CREATE TABLE IF NOT EXISTS combat_run_levels (
+    run_id INTEGER NOT NULL,
+    guid   TEXT    NOT NULL,
+    level  INTEGER NOT NULL,
+    PRIMARY KEY (run_id, guid)
+) WITHOUT ROWID;
 -- Commissions d'artisan (réputation Administration commerciale d'Azeroth, voir commerce.py) : API Blizzard, objet
 -- demandé retrouvé par son nom ; quantité (et objet exact) relevés en jeu par l'addon (target_seen = 1).
 CREATE TABLE IF NOT EXISTS commerce_writs (
@@ -1915,13 +1923,17 @@ class Database:
             # Ce que le journal ne dit pas (classe, spé, niveau d'objet, talents) : fiche de l'armurerie.
             known = details.setdefault("players", {})
             for guid, info in self.combat_player_infos([p["guid"] for p in players]).items():
+                info = {k: v for k, v in info.items() if k != "level"}  # niveau actuel : pas celui du run
                 known[guid] = {**info, **{k: v for k, v in (known.get(guid) or {}).items() if v}}
+            for r in self.conn.execute("SELECT guid, level FROM combat_run_levels WHERE run_id = ?", (row["id"],)):
+                known.setdefault(r["guid"], {})["level"] = r["level"]
         return {**dict(row), "players": players, "encounters": json.loads(row["encounters"]),
                 "details": details, "uploaders": uploaders}
 
     # Fiches de l'armurerie des joueurs des journaux : relues au bout de COMBAT_PLAYER_MAX_AGE, les introuvables
     # (hors Forever, niveau < 10, jamais déconnecté) au bout de COMBAT_PLAYER_RETRY.
     COMBAT_PLAYER_MAX_AGE = 3 * 86400
+    COMBAT_LEVEL_WINDOW = 2 * 86400  # niveau relevé pour un run terminé depuis moins longtemps (sinon : inconnu)
     COMBAT_PLAYER_RETRY = 86400
 
     def combat_player_infos(self, guids: list[str]) -> dict[str, dict[str, Any]]:
@@ -1936,12 +1948,15 @@ class Database:
         return out
 
     def combat_players_to_fetch(self, now: int, limit: int) -> list[tuple[str, str]]:
-        """(GUID, nom du journal) des joueurs des runs, les plus récents d'abord, sans fiche ou à relire."""
+        """(GUID, nom du journal) des joueurs des runs, les plus récents d'abord, sans fiche ou à relire ; aussi ceux
+        d'un run récent dont le niveau n'a pas encore été relevé (lus plus d'une heure avant)."""
         known = {r["guid"]: (r["found"], r["fetched_at"]) for r in self.conn.execute(
             "SELECT guid, found, fetched_at FROM combat_players")}
+        leveled = {(r[0], r[1]) for r in self.conn.execute("SELECT run_id, guid FROM combat_run_levels")}
         out: list[tuple[str, str]] = []
         seen: set[str] = set()
-        for row in self.conn.execute("SELECT players FROM combat_runs ORDER BY start_ts DESC"):
+        for row in self.conn.execute("SELECT id, end_ts, players FROM combat_runs ORDER BY start_ts DESC"):
+            recent = now - row["end_ts"] < self.COMBAT_LEVEL_WINDOW
             for p in json.loads(row["players"]):
                 guid = p.get("guid")
                 if not guid or guid in seen:
@@ -1949,14 +1964,25 @@ class Database:
                 seen.add(guid)
                 found, at = known.get(guid, (None, 0))
                 age = self.COMBAT_PLAYER_MAX_AGE if found else self.COMBAT_PLAYER_RETRY
-                if found is None or now - at > age:
+                no_level = recent and found and (row["id"], guid) not in leveled and now - at > 3600
+                if found is None or now - at > age or no_level:
                     out.append((guid, p.get("name") or ""))
                     if len(out) >= limit:
                         return out
         return out
 
     def store_combat_player(self, guid: str, name: str, info: dict[str, Any] | None, now: int) -> None:
-        """Fiche lue (info), ou introuvable (None : l'ancienne fiche trouvée est gardée)."""
+        """Fiche lue (info), ou introuvable (None : l'ancienne fiche trouvée est gardée). Le niveau lu est aussi noté
+        pour les runs récents de ce joueur qui ne l'ont pas encore (COMBAT_LEVEL_WINDOW)."""
+        level = (info or {}).get("level")
+        if isinstance(level, int) and level > 0:
+            runs = [r["id"] for r in self.conn.execute(
+                "SELECT id, players FROM combat_runs WHERE end_ts >= ? AND players LIKE ?",
+                (now - self.COMBAT_LEVEL_WINDOW, f'%"{guid}"%'))]
+            with self.conn:
+                self.conn.executemany(
+                    "INSERT OR IGNORE INTO combat_run_levels (run_id, guid, level) VALUES (?, ?, ?)",
+                    [(run_id, guid, level) for run_id in runs])
         with self.conn:
             if info is None:
                 self.conn.execute(

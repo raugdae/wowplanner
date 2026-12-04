@@ -366,6 +366,7 @@ def test_combat_players_from_the_armory(tmp_path):
         "class": "pretre", "ilvl": 37, "level": 41, "spec": "Magie de l'ombre", "points": [0, 0, 32]}
 
     db = Database(tmp_path / "t.db")
+    db.COMBAT_LEVEL_WINDOW = 10 ** 10  # les runs du journal datent de décembre 2026 : « récents » quel que soit le jour
     now = int(time.time())
     up = db.add_combat_upload(1, "a" * 64, "WoWCombatLog-1.txt", 100, 10, "x", 60, 0, now)
     db.store_combat_analysis(up, _analysis(LOG), now)
@@ -389,6 +390,15 @@ def test_combat_players_from_the_armory(tmp_path):
     info = run["details"]["players"]
     assert info[ME] == {"class": "pretre", "ilvl": 37, "level": 41, "spec": "Magie de l'ombre", "points": [0, 0, 32]}
     assert MATE not in info  # introuvable : rien d'inventé
+    # Le niveau est celui du moment du run : le perso qui monte ensuite ne change pas les runs déjà relevés…
+    later = dict(info[ME], level=45)
+    db.store_combat_player(ME, "Elwyn-Forever", later, int(time.time()))
+    assert all(r["details"]["players"][ME]["level"] == 41 for r in db.combat_runs() if r["details"])
+    # … et un run trop ancien n'en a pas (le niveau actuel n'est pas celui du run).
+    db.COMBAT_LEVEL_WINDOW = 0
+    db.conn.execute("DELETE FROM combat_run_levels")
+    db.store_combat_player(ME, "Elwyn-Forever", later, int(time.time()))
+    assert all("level" not in r["details"]["players"][ME] for r in db.combat_runs() if r["details"])
     db.close()
 
 
