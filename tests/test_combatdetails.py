@@ -160,6 +160,19 @@ def test_floors_from_the_game_maps():
     assert {m["instance"] for m in maps.values()} >= {36, 189, 230}  # Mortemines, Monastère écarlate, Rochenoire
 
 
+def test_forever_icons_and_weapons():
+    """Icônes lues dans le client de Forever : talents d'origine (Connexion spirituelle), Peste dévorante (sort de
+    base de Forever) ; l'attaque et les tirs prennent l'icône de l'arme portée."""
+    from wowplanner.gameicons import item_icon, spell_icon, weapon_icons
+
+    assert spell_icon(15271).endswith("/136188.jpg") and spell_icon(19277).endswith("/252997.jpg")
+    assert spell_icon(999999999) is None
+    info = {"gear": [[0, 10504, 60], [15, 12784, 63], [17, 18738, 63]]}
+    assert weapon_icons(info) == {0: item_icon(12784), 75: item_icon(18738), 3018: item_icon(18738),
+                                  5019: item_icon(18738), 2764: item_icon(18738)}
+    assert weapon_icons({}) == {}
+
+
 def test_damage_healing_and_taken_from_a_real_forever_log():
     d = details()
     trash, boss = d["segments"]
@@ -253,6 +266,12 @@ def test_stored_and_shown_on_the_site(tmp_path):
     carte = json.loads(pages["carte"][1])
     assert {u["kind"] for u in carte["units"]} == {"player", "mob", "boss"}
     assert [s["name"] for s in carte["segments"]] == ["Trash 1", "Ours Griffeglace"] and "1426" in carte["background"]
+    # Panneau Combat : lancers des joueurs (heure, joueur, sort, interrompu), sorts avec icône, dégâts par tranche.
+    assert [c[1:] for c in carte["casts"] if c[1] == HOLLIE][:2] == [[HOLLIE, 2767, 0], [HOLLIE, 19277, 0]]
+    assert carte["spells"]["19277"][0] == "Peste dévorante" and carte["spells"]["19277"][1].endswith("/252997.jpg")
+    assert carte["meter"]["step"] == 5 and HOLLIE in carte["meter"]["damage"]
+    # Un perso suivi : ses dégâts par sort sur chaque combat (Mot de l'ombre : Douleur, 95 sur l'ours).
+    assert [2767, 95] in carte["meter"]["spells"]["damage"]["s2"][HOLLIE]
     db.close()
 
 

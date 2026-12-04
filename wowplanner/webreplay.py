@@ -92,8 +92,11 @@ def map_outline(all_tracks: list[dict[str, Any]]) -> dict[str, list[list[float]]
 
 
 def replay_data(run: dict[str, Any], tracks: dict[str, Any] | None, others: list[dict[str, Any]],
-                colors: dict[str, str], roles: dict[str, str | None]) -> dict[str, Any]:
-    """Tout ce qu'il faut au replay, heures en secondes depuis tracks["t0"]."""
+                colors: dict[str, str], roles: dict[str, str | None], icons: dict[int, str] | None = None,
+                weapons: dict[str, dict[int, str]] | None = None) -> dict[str, Any]:
+    """Tout ce qu'il faut au replay, heures en secondes depuis tracks["t0"] : positions, sections, morts, plans ;
+    pour le panneau Combat, les lancers des joueurs (heure, joueur, sort, interrompu ?), le nom et l'icône des sorts
+    (icons ; attaque et tirs : l'arme de chacun, weapons) et les dégâts et soins par tranche de chaque section."""
     if not tracks:
         return {"units": []}
     floors = instance_floors(int(run.get("instance_id") or 0))
@@ -108,16 +111,36 @@ def replay_data(run: dict[str, Any], tracks: dict[str, Any] | None, others: list
             row["name"] = combatlog.player_name(names.get(guid, unit["name"]))
             row["color"] = colors.get(guid, "#888")
             row["role"] = roles.get(guid)
+            if weapons and weapons.get(guid):
+                row["weapons"] = weapons[guid]
         if unit.get("died") is not None:
             row["died"] = unit["died"]
         units.append(row)
-    segments = [{"name": s["name"], "kind": s["kind"], "success": s.get("success"),
+    segments = [{"key": s["key"], "name": s["name"], "kind": s["kind"], "success": s.get("success"),
                  "start": round(s["start"] - t0, 1), "end": round(s["end"] - t0, 1)}
                 for s in details.get("segments") or []]
+    starts = {s["key"]: s["start"] for s in details.get("segments") or []}
+    casts = sorted(
+        [round(starts[key] + e[0] - t0, 2), guid, e[1], 1 if e[4] == "interrupted" else 0]
+        for key, by_player in (details.get("events") or {}).items() if key in starts
+        for guid, events in by_player.items() if guid in names
+        for e in events
+    )
+    spell_info = details.get("spell_info") or {}
+    icons = icons or {}
+    spells = {k: [v.get("name") or "?", icons.get(int(k)), v.get("school") or ""] for k, v in spell_info.items()}
+    timeline = details.get("timeline") or {}
+    meter = {"step": timeline.get("step") or 5,
+             **{kind: {g: v for g, v in (timeline.get(kind) or {}).items() if g in names}
+                for kind in ("damage", "healing")},
+             # Par sort, sur tout le combat : {genre: {section: {joueur: [[sort, montant], …]}}}
+             "spells": {kind: {key: {g: [[r[0], r[2]] for r in rows] for g, rows in by_player.items() if g in names}
+                               for key, by_player in (details.get(kind) or {}).items()}
+                        for kind in ("damage", "healing")}}
     deaths = [{"id": d["guid"], "t": round(d["ts"] - t0, 1), "by": d.get("by") or "",
                "name": combatlog.player_name(names.get(d["guid"], "?"))} for d in details.get("deaths") or []]
     return {"t0": t0, "start": round(run["start_ts"] - t0, 1), "end": round(run["end_ts"] - t0, 1),
-            "units": units, "segments": segments, "deaths": deaths,
+            "units": units, "segments": segments, "deaths": deaths, "casts": casts, "spells": spells, "meter": meter,
             "background": map_outline([tracks, *(assign_floors(o, floors) for o in others)]),
             "maps": {str(ui): {"url": f"/static/maps/{ui}.webp", "bounds": m["bounds"], "name": m["name"],
                                "order": m["order"]} for ui, m in floors.items()}}
@@ -131,6 +154,15 @@ def replay_panel(src: str, at: float | None) -> str:
 <div class="rp-top"><span class="rp-phase">Chargement de la carte…</span><span class="rp-floors"></span></div>
 <div class="rp-stage"><canvas aria-label="Carte du run : positions des joueurs et des monstres"></canvas>
 <p class="rp-msg" hidden></p>
+<aside class="rp-side"><button type="button" class="rp-fold" aria-expanded="true">Combat <span>▸</span></button>
+<div class="rp-side-body">
+<div class="rp-mhead"><span class="rp-mtabs"><button type="button" data-k="damage" class="on">DPS</button><button type="button"
+data-k="healing">HPS</button></span><small class="rp-mwhat"></small></div>
+<select class="rp-who" aria-label="Joueur suivi"><option value="">Tout le groupe</option></select>
+<div class="rp-gauge"><b class="rp-total">—</b><span class="rp-gbar"><i></i></span><small class="rp-gwhat"></small></div>
+<ol class="rp-meter"></ol>
+<h4 class="rp-feedtitle">Sorts lancés</h4><ol class="rp-feed"></ol>
+</div></aside>
 <div class="rp-legend"><span><i class="dot pl"></i>joueurs (couleur de classe)</span><span><i class="dot mob"></i>monstres</span>
 <span><i class="dot boss"></i>boss</span><span>✕ mort</span></div></div>
 <div class="rp-bar"><button type="button" class="rp-play" aria-label="Lecture">▶</button>
@@ -162,6 +194,42 @@ REPLAY_STYLE = """<style>
 .rp-legend .dot.pl { background:linear-gradient(90deg,#c79c6e,#3fc7eb,#fff468); }
 .rp-legend .dot.mob { background:#d9443a; }
 .rp-legend .dot.boss { background:#d9443a; width:13px; height:13px; box-shadow:0 0 0 2px var(--accent); vertical-align:-3px; }
+.rp-side { position:absolute; top:8px; right:8px; width:270px; max-height:calc(100% - 16px); display:flex;
+  flex-direction:column; background:color-mix(in srgb, var(--panel) 92%, transparent); border:1px solid var(--line);
+  font-size:13px; cursor:default; }
+.rp-side.folded { width:auto; }
+.rp-side.folded .rp-side-body { display:none; }
+.rp-fold { background:var(--panel2); color:var(--text); border:0; border-bottom:1px solid var(--line); padding:5px 10px;
+  font:inherit; font-weight:700; text-align:left; cursor:pointer; display:flex; justify-content:space-between; gap:12px; }
+.rp-side-body { overflow:auto; padding:8px 10px 10px; }
+.rp-mhead { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.rp-mtabs button { background:transparent; color:var(--muted); border:1px solid var(--line); padding:1px 8px; font:inherit;
+  cursor:pointer; }
+.rp-mtabs button.on { color:var(--accent); border-color:var(--accent); }
+.rp-mwhat, .rp-gwhat { color:var(--muted); font-size:11px; }
+.rp-gauge { margin:8px 0 6px; }
+.rp-who { width:100%; margin-top:6px; background:var(--panel2); color:var(--text); border:1px solid var(--line);
+  border-radius:0; padding:3px 6px; font:inherit; }
+.rp-meter li { cursor:pointer; }
+.rp-meter li.spell { cursor:default; }
+.rp-meter li img, .rp-meter li .ph { position:relative; width:16px; height:16px; flex:none; display:inline-block; }
+.rp-meter li .nm { display:flex; align-items:center; gap:5px; min-width:0; }
+.rp-meter small { position:relative; color:var(--muted); }
+.rp-total { font-size:22px; font-variant-numeric:tabular-nums; }
+.rp-gbar { display:block; height:8px; background:var(--panel2); margin:3px 0 2px; }
+.rp-gbar i { display:block; height:100%; width:0; background:var(--accent); transition:width .2s; }
+.rp-meter, .rp-feed { list-style:none; margin:0; padding:0; }
+.rp-meter li { position:relative; display:flex; justify-content:space-between; gap:8px; padding:2px 5px; margin:2px 0;
+  background:var(--panel2); font-variant-numeric:tabular-nums; }
+.rp-meter li i { position:absolute; left:0; top:0; bottom:0; opacity:.45; }
+.rp-meter li span, .rp-meter li b { position:relative; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rp-side h4 { margin:10px 0 4px; font-size:12px; color:var(--muted); font-weight:600; }
+.rp-feed li { display:flex; align-items:center; gap:6px; padding:1px 0; white-space:nowrap; overflow:hidden; }
+.rp-feed li small { color:var(--muted); font-variant-numeric:tabular-nums; flex:none; }
+.rp-feed li img, .rp-feed li .ph { width:18px; height:18px; flex:none; }
+.rp-feed li .ph { display:inline-block; }
+.rp-feed li em { font-style:normal; overflow:hidden; text-overflow:ellipsis; }
+.rp-feed li.cut em { text-decoration:line-through; color:var(--muted); }
 .rp-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .rp-play { min-width:42px; }
 .rp-clock { font-variant-numeric:tabular-nums; }
@@ -198,6 +266,13 @@ REPLAY_SCRIPT = r"""<script>
   const MOB = "#d9443a", CORPSE = 8, TRAIL = 8, HOLD_MOB = 20, EARLY = 15;
   let data = null, units = [], t = 0, tMin = 0, tMax = 1, playing = false, last = 0;
   let floor = null, autoFloor = true, view = null, drag = null, W = 0, H = 0;
+  let meterKind = "damage", lastSide = 0, bestGroup = {damage: 1, healing: 1}, focus = "";
+  const bestPlayer = {damage: {}, healing: {}};
+  const who = root.querySelector(".rp-who");
+  const side = root.querySelector(".rp-side"), feed = root.querySelector(".rp-feed"), meterEl = root.querySelector(".rp-meter");
+  const iconCache = {};
+  const SCHOOL = {physical: "#c7a26b", holy: "#f5e17a", fire: "#ff7a2f", nature: "#5fd36a", frost: "#6fd1ff",
+                  shadow: "#9b6bff", arcane: "#ff8cf2"};
   const paths = {}, fitted = {}, images = {};
 
   const fmt = s => {
@@ -250,6 +325,8 @@ REPLAY_SCRIPT = r"""<script>
     range.min = tMin; range.max = tMax;
     const wanted = parseFloat(root.dataset.at);
     t = isNaN(wanted) ? tMin : Math.min(tMax, Math.max(tMin, wanted - data.t0 - 1));
+    const asked = parseFloat(new URLSearchParams(location.search).get("t"));  // ?t=secondes depuis le début du run
+    if (!isNaN(asked)) t = Math.min(tMax, Math.max(tMin, tMin + asked));
     // Étages : du plus fréquenté au moins fréquenté.
     const counts = {};
     units.forEach(u => u.pts.forEach(p => { counts[p[3]] = (counts[p[3]] || 0) + (u.kind === "player" ? 1 : .2); }));
@@ -273,6 +350,24 @@ REPLAY_SCRIPT = r"""<script>
       }));
     }
     floor = floors[0];
+    // Panneau Combat : meilleur total du groupe par seconde sur une section (pour la jauge), lancers par joueur.
+    const m = data.meter || {};
+    ["damage", "healing"].forEach(k => data.segments.forEach(s => {
+      const len = Math.max(1, s.end - s.start);
+      const sum = Object.values(m[k] || {}).reduce((a, bySeg) => a + (bySeg[s.key] || []).reduce((x, y) => x + y, 0), 0);
+      bestGroup[k] = Math.max(bestGroup[k], sum / len);
+      Object.entries(m[k] || {}).forEach(([id, bySeg]) => {
+        const mine = (bySeg[s.key] || []).reduce((x, y) => x + y, 0) / len;
+        bestPlayer[k][id] = Math.max(bestPlayer[k][id] || 1, mine);
+      });
+    }));
+    who.innerHTML += players.map(u => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join("");
+    const named = (new URLSearchParams(location.search).get("joueur") || "").toLowerCase();  // ?joueur=Nom
+    const pick = named && players.find(u => u.id.toLowerCase() === named || u.name.toLowerCase() === named);
+    if (pick) { focus = pick.id; who.value = focus; }
+    data.casts = data.casts || [];
+    players.forEach(u => { u.casts = data.casts.filter(c => c[1] === u.id); });
+    if (W < 700) side.classList.add("folded");
     timeline();
     sync();
   }
@@ -425,10 +520,28 @@ REPLAY_SCRIPT = r"""<script>
       }
       const [x, y] = screen(p);
       const dead = deadAt(u, t);
+      const dim = focus && u.id !== focus;
+      ctx.globalAlpha = dim ? .3 : 1;
+      if (focus && !dim) {
+        ctx.beginPath(); ctx.arc(x, y, 11, 0, 7);
+        ctx.lineWidth = 2.5; ctx.strokeStyle = accent; ctx.stroke();
+      }
+      // Sort lancé dans la dernière seconde et demie : son icône à côté du joueur.
+      const c = !dead && u.casts && (() => {
+        let lo = 0, hi = u.casts.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (u.casts[mid][0] <= t) lo = mid + 1; else hi = mid; }
+        return lo && t - u.casts[lo - 1][0] < 1.5 ? u.casts[lo - 1] : null;
+      })();
+      const pic = c && icon(spellOf(u, c[2])[1]);
+      if (pic) {
+        ctx.drawImage(pic, x + 8, y - 8, 16, 16);
+        ctx.lineWidth = 1; ctx.strokeStyle = "#000"; ctx.strokeRect(x + 8, y - 8, 16, 16);
+      }
       ctx.beginPath(); ctx.arc(x, y, 6.5, 0, 7);
       ctx.fillStyle = dead ? "#555" : u.color; ctx.fill();
       ctx.lineWidth = 2; ctx.strokeStyle = "#0b0f19"; ctx.stroke();
       label((dead ? "✝ " : "") + u.name, x, y - 11, dead ? muted : text, false);
+      ctx.globalAlpha = 1;
     });
   }
 
@@ -441,10 +554,115 @@ REPLAY_SCRIPT = r"""<script>
     phase.className = "rp-phase" + (seg && seg.kind === "boss" ? " boss" : "");
     phase.textContent = seg ? (seg.kind === "boss" ? "⚔ " : "") + seg.name
       : "Hors combat" + (next ? " · ensuite : " + next.name : "");
+    const now = performance.now();
+    if (!playing || now - lastSide > 200) { lastSide = now; panel(); }
     playBtn.textContent = playing ? "❚❚" : "▶";
     playBtn.setAttribute("aria-label", playing ? "Pause" : "Lecture");
     draw();
   }
+
+  function icon(url) {
+    if (!url) return null;
+    if (!iconCache[url]) { const img = new Image(); img.onload = () => draw(); img.src = url; iconCache[url] = img; }
+    return iconCache[url].complete && iconCache[url].naturalWidth ? iconCache[url] : null;
+  }
+
+  function spellOf(u, id) {
+    const s = (data.spells || {})[id] || ["?", null, ""];
+    return [s[0], (u && u.weapons && u.weapons[id]) || s[1], s[2]];
+  }
+
+  const num = v => Math.round(v).toLocaleString("fr-FR");
+
+  // Jauge et classement du combat en cours (ou du dernier), lancers récents.
+  function panel() {
+    if (side.classList.contains("folded")) return;
+    const m = data.meter || {}, step = m.step || 5;
+    let seg = data.segments.find(s => s.start <= t && t <= s.end), done = false;
+    if (!seg) { seg = [...data.segments].reverse().find(s => s.end < t); done = true; }
+    const players = units.filter(u => u.kind === "player");
+    const what = root.querySelector(".rp-mwhat"), gwhat = root.querySelector(".rp-gwhat");
+    if (!seg) {
+      what.textContent = ""; gwhat.textContent = "pas encore de combat";
+      root.querySelector(".rp-total").textContent = "—"; root.querySelector(".rp-gbar i").style.width = "0";
+      meterEl.innerHTML = "";
+    } else {
+      const elapsed = Math.max(1, Math.min(t, seg.end) - seg.start);
+      const rows = players.map(u => {
+        const bins = ((m[meterKind] || {})[u.id] || {})[seg.key] || [];
+        const full = Math.floor(elapsed / step);
+        let sum = 0;
+        for (let i = 0; i < Math.min(full, bins.length); i++) sum += bins[i];
+        if (full < bins.length) sum += bins[full] * (elapsed - full * step) / step;
+        return [sum / elapsed, u];
+      }).sort((a, b) => b[0] - a[0]);
+      const unit = meterKind === "damage" ? " DPS" : " HPS";
+      const mine = focus && rows.find(r => r[1].id === focus);
+      const total = mine ? mine[0] : rows.reduce((a, r) => a + r[0], 0);
+      const best = mine ? bestPlayer[meterKind][focus] || 1 : bestGroup[meterKind];
+      const top = Math.max(1, rows[0] ? rows[0][0] : 1);
+      root.querySelector(".rp-total").textContent = num(total) + unit;
+      root.querySelector(".rp-gbar i").style.width = Math.min(100, total / best * 100) + "%";
+      root.querySelector(".rp-gbar i").style.background = mine ? mine[1].color : "";
+      const rank = mine ? rows.indexOf(mine) + 1 : 0;
+      gwhat.textContent = (mine ? mine[1].name + " · " + (rank === 1 ? "1er" : rank + "e") + " du groupe" : "groupe") + " · " + (done ? "dernier combat : " : "") + seg.name + " · " + fmt(elapsed);
+      what.textContent = done ? "terminé" : "en cours";
+      if (mine) {  // ses sorts sur tout le combat (le journal ne les découpe pas dans le temps)
+        const list = (((m.spells || {})[meterKind] || {})[seg.key] || {})[focus] || [];
+        const sum = list.reduce((a, r) => a + r[1], 0) || 1, high = Math.max(1, ...list.map(r => r[1]));
+        meterEl.innerHTML = [...list].sort((a, b) => b[1] - a[1]).map(([id, amount]) => {
+          const [name, url, school] = spellOf(mine[1], id);
+          const pic = url ? `<img src="${esc(url)}" alt="">`
+                          : `<span class="ph" style="background:${SCHOOL[school] || "#777"}"></span>`;
+          return `<li class="spell" title="${esc(name)} : ${num(amount)}"><i style="width:${(amount / high * 100).toFixed(1)}%;` +
+                 `background:${mine[1].color}"></i><span class="nm">${pic}<span>${esc(name)}</span></span>` +
+                 `<b>${(amount / sum * 100).toFixed(0)} %</b></li>`;
+        }).join("") + '<li class="spell"><small>Répartition sur tout le combat.</small></li>';
+      } else {
+        meterEl.innerHTML = rows.filter(r => r[0] > 0).map(([v, u]) =>
+          `<li data-id="${esc(u.id)}" title="Suivre ${esc(u.name)}"><i style="width:${(v / top * 100).toFixed(1)}%;` +
+          `background:${u.color}"></i><span>${esc(u.name)}</span><b>${num(v)}</b></li>`).join("");
+      }
+    }
+    // Les 12 derniers lancers avant t.
+    let hi = data.casts.length;
+    { let lo = 0; while (lo < hi) { const mid = (lo + hi) >> 1; if (data.casts[mid][0] <= t) lo = mid + 1; else hi = mid; } }
+    const byId = Object.fromEntries(players.map(u => [u.id, u]));
+    const pool = focus ? (byId[focus] && byId[focus].casts) || [] : data.casts;
+    if (focus) { hi = 0; while (hi < pool.length && pool[hi][0] <= t) hi++; }
+    const recent = pool.slice(Math.max(0, hi - 12), hi).reverse();
+    root.querySelector(".rp-feedtitle").textContent = focus && byId[focus] ? "Sorts de " + byId[focus].name : "Sorts lancés";
+    feed.innerHTML = recent.map(([ct, id, spell, cut]) => {
+      const u = byId[id], [name, url, school] = spellOf(u, spell);
+      const pic = url ? `<img src="${esc(url)}" alt="" loading="lazy">`
+                      : `<span class="ph" style="background:${SCHOOL[school] || "#777"}"></span>`;
+      return `<li class="${cut ? "cut" : ""}" title="${esc(name)}${cut ? " (interrompu)" : ""}"><small>${fmt(ct - tMin)}</small>${pic}` +
+             `<span style="color:${u ? u.color : "inherit"}">${esc(u ? u.name : "?")}</span><em>${esc(name)}</em></li>`;
+    }).join("") || '<li class="muted">Aucun sort pour l’instant.</li>';
+  }
+
+  root.querySelector(".rp-fold").addEventListener("click", () => {
+    const folded = side.classList.toggle("folded");
+    root.querySelector(".rp-fold").setAttribute("aria-expanded", String(!folded));
+    root.querySelector(".rp-fold span").textContent = folded ? "◂" : "▸";
+    if (data) panel();
+  });
+  function follow(id) {
+    focus = id || "";
+    who.value = focus;
+    if (data) { panel(); draw(); }
+  }
+  who.addEventListener("change", () => follow(who.value));
+  meterEl.addEventListener("click", e => {
+    const li = e.target.closest("li[data-id]");
+    if (li) follow(li.dataset.id);
+  });
+  root.querySelectorAll(".rp-mtabs button").forEach(b => b.addEventListener("click", () => {
+    meterKind = b.dataset.k;
+    root.querySelectorAll(".rp-mtabs button").forEach(x => x.classList.toggle("on", x === b));
+    if (data) panel();
+  }));
+  ["pointerdown", "wheel", "dblclick"].forEach(ev => side.addEventListener(ev, e => e.stopPropagation()));
 
   function frame(now) {
     if (!playing) return;

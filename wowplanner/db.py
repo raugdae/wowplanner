@@ -2117,6 +2117,9 @@ class Database:
         return done
 
     def spell_icons(self, ids: set[int] | list[int]) -> dict[int, str]:
+        """Icônes des sorts : celle du client de Forever (gameicons) d'abord, sinon celle trouvée chez Blizzard."""
+        from .gameicons import spell_icon
+
         ids = [int(i) for i in ids]
         if not ids:
             return {}
@@ -2124,4 +2127,9 @@ class Database:
             f"SELECT spell_id, url FROM spell_icons WHERE url IS NOT NULL AND spell_id IN ({','.join('?' * len(ids))})",
             ids,
         ).fetchall()
-        return {int(r[0]): r[1] for r in rows}
+        found = {int(r[0]): r[1] for r in rows}
+        for spell_id in ids:
+            url = spell_icon(spell_id)
+            if url:
+                found[spell_id] = url
+        return found

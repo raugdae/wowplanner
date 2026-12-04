@@ -191,6 +191,11 @@ SPELL_FACTS = {
 }
 AURA_SCHOOL = {"buff": "holy", "proc": "arcane", "debuff": "shadow"}
 
+# Armes (emplacement 15 : main droite, 17 : distance) : icônes de l'attaque et des tirs.
+WEAPONS = {"Grom": [(15, 12784)], "Gwoo": [(15, 12940)], "Elwyn": [(15, 12592), (17, 13534)],
+           "Brokksson": [(15, 11931), (17, 13534)], "Feuille": [(15, 13216), (17, 11748)], "Tarvak": [(17, 18738)],
+           "Aelys": [(15, 12583)], "Ogrin": [(15, 12939)], "Sylène": [(17, 13534)], "Brindille": [(15, 11931)]}
+
 GROUP_BUFFS = [(1243, "Mot de pouvoir : Robustesse", "buff"), (1459, "Intelligence des Arcanes", "buff")]
 
 
@@ -441,7 +446,8 @@ def build_run(zone, instance, kind, difficulty, days_ago, hour, bosses, wiped):
             deaths.append({"guid": guid(victim), "ts": t + length * rng.uniform(.3, .9),
                            "by": name if kind_seg == "boss" else "Ouvrier sombrefer"})
         t += length + rng.uniform(25, 90)  # pause, déplacement
-    players = {guid(p[0]): {"class": p[1], "spec": p[2], "role": p[3], "ilvl": p[4], "points": p[5]} for p in members}
+    players = {guid(p[0]): {"class": p[1], "spec": p[2], "role": p[3], "ilvl": p[4], "points": p[5],
+                            "gear": [[slot, item, p[4]] for slot, item in WEAPONS.get(p[0], [])]} for p in members}
     run = {
         "instance_id": instance, "zone": zone, "kind": kind, "difficulty": difficulty, "start": start, "end": t,
         "lines": 100000, "players": [{"guid": guid(p[0]), "name": f"{p[0]}-Forever"} for p in members],

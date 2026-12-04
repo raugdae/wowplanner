@@ -58,6 +58,7 @@ from .combatview import (
 )
 from .webauction import item_icon
 from .webcharacter import talent_tree_html
+from .gameicons import weapon_icons
 from .webreplay import MAPS_DIR, REPLAY_SCRIPT, REPLAY_STYLE, replay_data, replay_panel
 from .webui import CLASS_COLORS, PAGE_TABS_SCRIPT, QUALITY_COLORS, esc, page_tabs
 
@@ -639,7 +640,9 @@ plus sur le site (gardé 90 jours).</p></section>
         sel, guild = Selection(run, "tout"), self._guild()
         colors = {g: self._color(sel, g, guild) for g in sel.names}
         roles = {g: sel.info(g).get("role") for g in sel.names}
-        return web.json_response(replay_data(run, tracks, others, colors, roles),
+        icons = db.spell_icons({int(k) for k in sel.details.get("spell_info") or {}})
+        weapons = {g: weapon_icons(sel.info(g)) for g in sel.names}
+        return web.json_response(replay_data(run, tracks, others, colors, roles, icons, weapons),
                                  headers={"Cache-Control": "private, max-age=300"})
 
     # ------------------------------------------------------------ détail : dégâts et soins
@@ -665,7 +668,7 @@ plus sur le site (gardé 90 jours).</p></section>
 <span class="who">{role_icon(sel.info(guid).get("role"))}{self._name(run, sel, guid, guild)}</span>
 <span class="bar"><i style="width:{amount / best:.1%};background:{self._color(sel, guid, guild)}"></i></span>
 <span class="val">{_n(amount)}</span><span class="ps">{_n(amount / sel.seconds)} {unit}</span>
-<span class="ps">{amount / total:.0%}</span></summary>{spell_table(spells, amount, False, icons, spell_info)}</details>""")
+<span class="ps">{amount / total:.0%}</span></summary>{spell_table(spells, amount, False, {**icons, **weapon_icons(sel.info(guid))}, spell_info)}</details>""")
             return "".join(rows)
 
         order = {"tank": 0, "heal": 1, "dps": 2}
@@ -758,7 +761,7 @@ dégâts ou des soins pour le détail par sort.</p></section>
         spell_info = sel.details.get("spell_info") or {}
         events, spans = sel.player_events(guid)
         ids = {int(k) for k in spell_info} | set(damage) | set(healing)
-        icons = self.site.db.spell_icons(ids)
+        icons = {**self.site.db.spell_icons(ids), **weapon_icons(p)}  # attaque et tirs : l'arme portée
         tips = self._spell_tips(sel, ids)
 
         def slabel(spell_id: int, label: str) -> str:
