@@ -38,7 +38,7 @@ from urllib.parse import quote
 
 from aiohttp import web
 
-from . import combatlog
+from . import __version__, combatlog
 from .recipes import normalize
 from .roles import LABELS as ROLE_LABELS
 from .gamedata import TALENT_TREES, class_label
@@ -58,6 +58,7 @@ from .combatview import (
 )
 from .webauction import item_icon
 from .webcharacter import talent_tree_html
+from .webreplay import MAPS_DIR, REPLAY_SCRIPT, REPLAY_STYLE, replay_data, replay_panel
 from .webui import CLASS_COLORS, PAGE_TABS_SCRIPT, QUALITY_COLORS, esc, page_tabs
 
 # Emplacements de COMBATANT_INFO (ordre du jeu, à partir de 0).
@@ -84,12 +85,10 @@ KINDS = {"donjon": "Donjons", "raid": "Raids"}
 WEEKDAYS = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
 MONTHS = ("janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc.")
 
-# Icônes de rôle : celles du jeu (servies par Blizzard) qui les évoquent le mieux ; le jeu n'en publie pas d'autres.
-ROLE_ICONS = {
-    "tank": "https://render.worldofwarcraft.com/eu/icons/56/inv_shield_06.jpg",
-    "heal": "https://render.worldofwarcraft.com/eu/icons/56/spell_holy_flashheal.jpg",
-    "dps": "https://render.worldofwarcraft.com/eu/icons/56/inv_sword_04.jpg",
-}
+# Icônes de rôle du jeu (recherche de groupe : bouclier sur fond bleu, croix blanche sur fond vert, épée sur fond
+# rouge), réduites à 48 px dans static/roles/ et servies par le site.
+ROLES_DIR = Path(__file__).parent / "static" / "roles"
+ROLE_ICONS = {role: f"/static/roles/{role}.png" for role in ("tank", "heal", "dps")}
 
 
 # Icônes de classe du jeu (servies par Blizzard).
@@ -114,8 +113,8 @@ def role_icon(role: str | None, label: bool = False) -> str:
     text = ROLE_LABELS.get(role or "", "")
     if role not in ROLE_ICONS:
         return '<span class="ricon none" title="Rôle inconnu">?</span>' + (" —" if label else "")
-    img = (f'<img class="ricon {role}" src="{ROLE_ICONS[role]}" alt="{esc(text)}" title="{esc(text)}" '
-           'loading="lazy" width="18" height="18">')
+    img = (f'<img class="ricon {role}" src="{ROLE_ICONS[role]}?v={__version__}" alt="{esc(text)}" title="{esc(text)}" '
+           'width="18" height="18">')
     return f'<span class="rlabel">{img}{esc(text)}</span>' if label else img
 
 
@@ -135,9 +134,9 @@ a.card.run-card:hover { border-color:var(--accent); transform:translateY(-2px); 
 .rtag { flex:none; font-size:10px; font-weight:700; text-transform:uppercase; border-radius:4px; padding:1px 4px;
   width:34px; text-align:center; background:var(--panel2); color:var(--muted); }
 .rtag.tank { color:#8fb3ff; } .rtag.heal { color:#7fff7f; } .rtag.dps { color:#ff9f7f; }
-.ricon { flex:none; width:18px; height:18px; vertical-align:-4px; border:1px solid var(--line); box-sizing:border-box; }
-.ricon.tank { border-color:#8fb3ff; } .ricon.heal { border-color:#7fff7f; } .ricon.dps { border-color:#ff9f7f; }
-.ricon.none { display:inline-block; text-align:center; font-size:11px; line-height:16px; color:var(--muted); }
+.ricon { flex:none; display:inline-block; width:18px; height:18px; vertical-align:-4px; }
+.ricon.none { text-align:center; font-size:11px; line-height:16px; color:var(--muted); border:1px solid var(--line);
+  border-radius:50%; box-sizing:border-box; }
 .rlabel { display:inline-flex; align-items:center; gap:6px; }
 .meter .who { display:flex; align-items:center; gap:6px; min-width:0; }
 .run-card .rc-foot { display:flex; align-items:center; gap:8px; margin-top:4px; font-size:13px; color:var(--muted); }
@@ -166,6 +165,9 @@ tr.sgroup th { background:var(--panel); color:var(--muted); text-transform:upper
 .sections a { border:1px solid var(--line); border-radius:8px; padding:4px 10px; color:var(--text); text-decoration:none;
   font-size:14px; background:var(--panel); }
 .sections a.active { border-color:var(--accent); color:var(--accent); font-weight:700; }
+.sections a[data-kind="trash"] { color:var(--muted); border-style:dashed; }
+.sections a[data-kind="trash"].active { color:var(--accent); border-style:solid; }
+.sections a small { margin-left:4px; padding:0 5px; background:var(--panel2); color:var(--muted); font-size:11px; }
 .sections .sep { width:1px; background:var(--line); margin:0 4px; }
 .kpis { display:flex; flex-wrap:wrap; gap:10px; margin:0 0 14px; }
 .kpi { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 14px; min-width:120px; }
@@ -241,6 +243,9 @@ class CombatPages:
         router.add_get("/journaux", self.list_page)
         router.add_get("/journaux/{run_id:\\d+}", self.run_page)
         router.add_get("/journaux/{run_id:\\d+}/joueur/{guid}", self.player_page)
+        router.add_get("/journaux/{run_id:\\d+}/carte.json", self.map_data)
+        router.add_get("/static/roles/{name}", self.role_image)
+        router.add_get("/static/maps/{name}", self.map_image)
         app.on_startup.append(self._resume)
         app.on_cleanup.append(self._shutdown)
 
@@ -604,6 +609,39 @@ plus sur le site (gardé 90 jours).</p></section>
 <section class="card admin-sec"><h2>Combats de boss</h2>{fights_table}</section>"""
         return self.pages._render(request, run["zone"], "journaux", f'<div class="combat">{body}</div>')
 
+    async def role_image(self, request: web.Request) -> web.StreamResponse:
+        name = request.match_info["name"]
+        if not name.endswith(".png") or name.removesuffix(".png") not in ROLE_ICONS:
+            raise web.HTTPNotFound()
+        return web.FileResponse(ROLES_DIR / name, headers={"Content-Type": "image/png",
+                                                           "Cache-Control": "public, max-age=31536000, immutable"})
+
+    async def map_image(self, request: web.Request) -> web.StreamResponse:
+        """Plan d'un donjon (tools/dungeon_maps.py) ; WebP donné explicitement (voir webhelp.image)."""
+        name = request.match_info["name"]
+        if not name.endswith(".webp") or not name.removesuffix(".webp").isdigit():
+            raise web.HTTPNotFound()
+        path = MAPS_DIR / name
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Content-Type": "image/webp",
+                                               "Cache-Control": "public, max-age=604800"})
+
+    async def map_data(self, request: web.Request) -> web.Response:
+        """Positions du run pour l'onglet Carte (chargées à l'ouverture de l'onglet : elles sont lourdes)."""
+        run_id = int(request.match_info["run_id"])
+        run = self._run(run_id)
+        if run is None or not run.get("details"):
+            raise web.HTTPNotFound(text="Run introuvable.")
+        db = self.site.db
+        tracks = db.combat_run_tracks(run_id)
+        others = [t for t in db.combat_instance_tracks(int(run["instance_id"])) if t.get("t0") != (tracks or {}).get("t0")]
+        sel, guild = Selection(run, "tout"), self._guild()
+        colors = {g: self._color(sel, g, guild) for g in sel.names}
+        roles = {g: sel.info(g).get("role") for g in sel.names}
+        return web.json_response(replay_data(run, tracks, others, colors, roles),
+                                 headers={"Cache-Control": "private, max-age=300"})
+
     # ------------------------------------------------------------ détail : dégâts et soins
 
     def _details_page(self, request: web.Request, run: dict[str, Any]) -> web.Response:
@@ -672,6 +710,8 @@ plus sur le site (gardé 90 jours).</p></section>
              f'<th class="num">Durée</th></tr></thead><tbody>{fights}</tbody></table></div>'),
             ("morts", f"Morts ({len(sel.deaths)})", f"<ul>{death_rows}</ul>" if death_rows
              else '<p class="muted">Personne n\'est mort dans cette sélection. 🎉</p>'),
+            ("carte", "🗺️ Carte", replay_panel(f"/journaux/{run['id']}/carte.json",
+                                               sel.chosen[0]["start"] if sel.wanted != "tout" and sel.chosen else None)),
         ]
         body = f"""{self._head(run, sel)}
 <div class="kpis"><div class="kpi"><small>Temps en combat</small><b>{self._duration(sel.seconds)}</b></div>
@@ -686,8 +726,8 @@ plus sur le site (gardé 90 jours).</p></section>
 dégâts ou des soins pour le détail par sort.</p></section>
 {page_tabs(tabs, "Détail du run", "degats")}"""
         return self.pages._render(request, run["zone"], "journaux",
-                                  f'{CAST_TIMELINE_STYLE}{SPELL_TIP_STYLE}<div class="combat">{body}</div>{tips}',
-                                  PAGE_TABS_SCRIPT + KEEP_TAB_SCRIPT + SPELL_TIP_SCRIPT)
+                                  f'{CAST_TIMELINE_STYLE}{SPELL_TIP_STYLE}{REPLAY_STYLE}<div class="combat">{body}</div>{tips}',
+                                  PAGE_TABS_SCRIPT + KEEP_TAB_SCRIPT + SPELL_TIP_SCRIPT + REPLAY_SCRIPT)
 
     async def player_page(self, request: web.Request) -> web.Response:
         run = self._run(int(request.match_info["run_id"]))
@@ -959,10 +999,14 @@ class Selection:
         self.guid = guid
         segments = self.details.get("segments") or []
         self.bosses = [s for s in segments if s["kind"] == "boss"]
+        self.zones = trash_zones(segments)
+        zone = next((z for z in self.zones if z["key"] == wanted), None)
         if wanted == "boss":
             chosen = self.bosses
         elif wanted == "trash":
             chosen = [s for s in segments if s["kind"] == "trash"]
+        elif zone is not None:
+            chosen = zone["segments"]
         else:
             chosen = [s for s in segments if s["key"] == wanted]
             if not chosen:
@@ -1013,11 +1057,14 @@ class Selection:
             return f'<a href="{self.href(run, key)}" class="{"active" if key == self.wanted else ""}">{label}</a>'
 
         out = chip("tout", "Tout le run") + chip("boss", "Boss") + chip("trash", "Trash")
-        if self.bosses:
-            out += '<span class="sep"></span>' + "".join(
-                chip(s["key"], f'{esc(s["name"])} {"✔" if s.get("success") else "✖" if s.get("success") is False else ""}')
-                for s in self.bosses
-            )
+        # Le run dans l'ordre : chaque tronçon de trash (ses paquets réunis), puis le boss qui le suit.
+        steps: list[tuple[float, str]] = [(z["segments"][0]["start"], chip(z["key"], z["label"]).replace(
+            "<a ", '<a data-kind="trash" title="' + esc(z["title"]) + '" ', 1)) for z in self.zones]
+        steps += [(s["start"], chip(s["key"], f'{esc(s["name"])} '
+                                    f'{"✔" if s.get("success") else "✖" if s.get("success") is False else ""}'))
+                  for s in self.bosses]
+        if len(steps) > 1:
+            out += '<span class="sep"></span>' + "".join(html for _, html in sorted(steps, key=lambda x: x[0]))
         return out
 
     def spells(self, kind: str) -> dict[str, dict[int, list[Any]]]:
@@ -1085,6 +1132,41 @@ class Selection:
             layers = [(*players.get(g, (g, "#888")), {k: v for k, v in by_seg.items() if k in self.keys})
                       for g, by_seg in per_player.items()]
         return timeline_svg(self.chosen, series, step, unit, deaths, label, layers, wipes)
+
+def trash_zones(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Tronçons de trash : les paquets entre deux combats de boss, réunis. {"key": "z1", "label", "title",
+    "segments"}. Libellé d'après le boss qui suit (« Trash → Roccor »), ou le dernier tué pour la fin du run."""
+    zones: list[dict[str, Any]] = []
+    packs: list[dict[str, Any]] = []
+    last_boss = ""
+
+    def close(next_boss: str) -> None:
+        if not packs:
+            return
+        if next_boss and next_boss == last_boss:
+            label = f"Trash avant un nouvel essai sur {next_boss}"
+        elif next_boss:
+            label = f"Trash → {next_boss}"
+        elif last_boss:
+            label = f"Trash après {last_boss}"
+        else:
+            label = "Trash"
+        count = len(packs)
+        minutes = sum(p["end"] - p["start"] for p in packs) / 60
+        zones.append({"key": f"z{len(zones) + 1}", "label": esc(label) + f' <small>{count}</small>',
+                      "title": f"{count} paquet(s) de trash, {minutes:.0f} min de combat",
+                      "segments": list(packs)})
+        packs.clear()
+
+    for seg in sorted(segments, key=lambda s: s["start"]):
+        if seg["kind"] == "trash":
+            packs.append(seg)
+        else:
+            close(seg["name"])
+            last_boss = seg["name"]
+    close("")
+    return zones
+
 
 # ================================================================ rétention (synchro de nuit)
 

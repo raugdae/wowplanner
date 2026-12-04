@@ -4,10 +4,12 @@ décembre 2026), recopiées telles quelles. Seuls changements : l'entrée dans u
 et une mort de Hollie ajoutée (WOLF_GROUP, DEATH)."""
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 
 from wowplanner import combatlog
 from wowplanner.combatdetails import advanced_end
+from wowplanner.webreplay import assign_floors, dungeon_maps, map_outline
 
 ALESHKA = "Player-6941-08D4D2E5"
 HOLLIE = "Player-6939-00C59D62"
@@ -121,6 +123,43 @@ def test_advanced_block_found_by_shape():
     assert advanced_end(plain, 9) == 9
 
 
+WOLF_ID = "Creature-0-6848-0-43943-1131-000091915C"
+BEAR_ID = "Creature-0-6848-0-43943-1196-0000118B14"
+
+
+def test_positions_for_the_map():
+    """Positions du bloc avancé : joueurs du groupe et monstres hostiles (pas les familiers ni les inconnus), au plus
+    une toutes les 4 s sur place ; mort des monstres ; le boss reconnu à son nom."""
+    tracks = details()["tracks"]
+    units = tracks["units"]
+    assert set(units) == {ALESHKA, HOLLIE, WOLF_ID, BEAR_ID}
+    wolf, bear, aleshka = units[WOLF_ID], units[BEAR_ID], units[ALESHKA]
+    assert wolf["kind"] == "mob" and wolf["npc"] == 1131 and wolf["name"] == "Loup blanc"
+    assert wolf["pts"][0] == [0.0, -5377.1, -667.9, 1426] and wolf["died"] == 14.1
+    assert all(b[0] - a[0] >= 4 for a, b in zip(wolf["pts"], wolf["pts"][1:]))  # immobile : toutes les 4 s
+    assert bear["kind"] == "boss" and bear["npc"] == 1196 and bear["died"] == 73.2
+    assert aleshka["kind"] == "player" and aleshka["pts"][0] == [0.0, -5380.7, -668.5, 1426] and "died" not in aleshka
+
+
+def test_map_outline_splits_paths():
+    """Fond de la carte : un trajet par unité et par étage, coupé après un long silence ou un saut."""
+    unit = {"pts": [[0, 0, 0, 1], [1, 0.5, 0, 1], [2, 3, 0, 1], [30, 6, 0, 1], [31, 100, 0, 1], [32, 0, 0, 2]]}
+    assert map_outline([{"units": {"a": unit}}]) == {"1": [[0, 0, 3, 0], [6, 0], [100, 0]], "2": [[0, 0]]}
+
+
+def test_floors_from_the_game_maps():
+    """Forever n'écrit pas la carte des donjons : chaque position va sur le plan qui la contient (le plus petit), en
+    restant sur celui d'avant tant qu'il la contient ; une carte déjà connue est gardée, une position hors plan aussi."""
+    floors = {1: {"bounds": [0, 0, 10, 10]}, 2: {"bounds": [0, 0, 100, 100]}}
+    pts = [[0, 5, 5, 1426], [1, 50, 50, 1426], [2, 5, 5, 1426], [3, 5, 5, 1], [4, 500, 5, 1426]]
+    out = assign_floors({"t0": 0, "units": {"a": {"pts": pts}}}, floors)["units"]["a"]["pts"]
+    assert [p[3] for p in out] == [1, 2, 2, 1, 1426]
+    # Plans livrés avec le site (tools/dungeon_maps.py) : rectangle du monde et taille de chaque image.
+    maps = dungeon_maps()
+    assert maps and all(m["bounds"][0] < m["bounds"][2] and m["bounds"][1] < m["bounds"][3] for m in maps.values())
+    assert {m["instance"] for m in maps.values()} >= {36, 189, 230}  # Mortemines, Monastère écarlate, Rochenoire
+
+
 def test_damage_healing_and_taken_from_a_real_forever_log():
     d = details()
     trash, boss = d["segments"]
@@ -194,15 +233,26 @@ def test_stored_and_shown_on_the_site(tmp_path):
         port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
         async with aiohttp.ClientSession() as s:
             for key, path in (("run", f"/journaux/{run_id}"), ("boss", f"/journaux/{run_id}?section=s2"),
-                              ("player", f"/journaux/{run_id}/joueur/{ALESHKA}")):
+                              ("player", f"/journaux/{run_id}/joueur/{ALESHKA}"),
+                              ("carte", f"/journaux/{run_id}/carte.json")):
                 async with s.get(f"http://127.0.0.1:{port}{path}") as r:
                     pages[key] = (r.status, await r.text())
+            async with s.get(f"http://127.0.0.1:{port}/static/roles/tank.png") as r:
+                pages["icon"] = (r.status, r.headers["Content-Type"])
+            async with s.get(f"http://127.0.0.1:{port}/static/roles/x.png") as r:
+                pages["missing"] = (r.status, "")
         await site.stop()
 
     asyncio.run(scenario())
+    assert pages.pop("missing")[0] == 404 and pages["icon"] == (200, "image/png")  # icônes de rôle du jeu
     assert all(status == 200 for status, _ in pages.values())
     assert "Aleshka" in pages["run"][1] and "Ours Griffeglace" in pages["run"][1] and "démo" not in pages["run"][1]
     assert "Hollie" in pages["boss"][1] and "Familier : Attaque" in pages["player"][1]
+    # Onglet Carte : positions rangées à part (pas dans les détails), servies en JSON à l'ouverture de l'onglet.
+    assert 'data-src="/journaux/' in pages["run"][1] and "tracks" not in run["details"]
+    carte = json.loads(pages["carte"][1])
+    assert {u["kind"] for u in carte["units"]} == {"player", "mob", "boss"}
+    assert [s["name"] for s in carte["segments"]] == ["Trash 1", "Ours Griffeglace"] and "1426" in carte["background"]
     db.close()
 
 

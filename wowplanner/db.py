@@ -327,6 +327,7 @@ CREATE TABLE IF NOT EXISTS combat_runs (
     players     TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{guid, name}]
     encounters  TEXT    NOT NULL DEFAULT '[]',  -- JSON : [{id, name, start, end, success, …}]
     details     TEXT,  -- JSON : sections, joueurs (classe, spé, ilvl), dégâts et soins par section (voir webcombat.py)
+    tracks      TEXT,  -- JSON : positions des joueurs et des monstres pour l'onglet Carte (combatdetails._tracks)
     updated_at  INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS combat_runs_start ON combat_runs (start_ts);
@@ -577,6 +578,8 @@ class Database:
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(combat_runs)")}
         if "details" not in columns:  # v1.38 → v1.39 : dégâts et soins des runs
             self.conn.execute("ALTER TABLE combat_runs ADD COLUMN details TEXT")
+        if "tracks" not in columns:  # v1.43 : positions (onglet Carte)
+            self.conn.execute("ALTER TABLE combat_runs ADD COLUMN tracks TEXT")
         if "analysis" not in {row["name"] for row in self.conn.execute("PRAGMA table_info(combat_uploads)")}:
             self.conn.execute("ALTER TABLE combat_uploads ADD COLUMN analysis INTEGER")
         spell_columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(spell_icons)")}
@@ -1725,7 +1728,8 @@ class Database:
     # ------------------------------------------------------------ journaux de combat
 
     COMBAT_MERGE_MARGIN = 10 * 60  # deux enregistrements du même run se chevauchent à 10 minutes près
-    COMBAT_ANALYSIS = 4  # 2 : dégâts, soins, morts… (combatdetails.py) ; 3 : runs sans combat écartés ; 4 : COMBATANT_INFO
+    COMBAT_ANALYSIS = 5  # 2 : dégâts, soins, morts… (combatdetails.py) ; 3 : runs sans combat écartés ;
+    # 4 : COMBATANT_INFO ; 5 : positions (onglet Carte)
 
     def combat_upload_by_sha(self, sha256: str) -> sqlite3.Row | None:
         return self.conn.execute("SELECT * FROM combat_uploads WHERE sha256 = ?", (sha256,)).fetchone()
@@ -1862,26 +1866,44 @@ class Database:
                     encounters.append(e)
         encounters.sort(key=lambda e: e["start"])
         # Dégâts, soins… : ceux de l'enregistrement le plus complet (chacun ne voit que ce qui se passe près de lui).
-        details = next((s["details"] for s in sources if s.get("details")), None)
+        details = next((dict(s["details"]) for s in sources if s.get("details")), None)
+        tracks = details.pop("tracks", None) if details else None
         self.conn.execute(
             """UPDATE combat_runs SET start_ts = ?, end_ts = ?, players = ?, encounters = ?, updated_at = ?,
-               details = COALESCE(?, details) WHERE id = ?""",
+               details = COALESCE(?, details), tracks = COALESCE(?, tracks) WHERE id = ?""",
             (min(s["start"] for s in sources), max(s["end"] for s in sources),
              json.dumps([{"guid": g, "name": n} for g, n in sorted(players.items(), key=lambda x: x[1])]),
-             json.dumps(encounters), now, json.dumps(details) if details else None, run_id),
+             json.dumps(encounters), now, json.dumps(details) if details else None,
+             json.dumps(tracks) if tracks else None, run_id),
         )
 
     def combat_runs(self, kind: str | None = None, limit: int = 60) -> list[dict[str, Any]]:
         """Derniers runs (les plus récents d'abord), avec la liste des membres qui les ont envoyés."""
         where, args = ("WHERE kind = ?", [kind]) if kind else ("", [])
         rows = self.conn.execute(
-            f"SELECT * FROM combat_runs {where} ORDER BY start_ts DESC LIMIT ?", (*args, limit)
+            f"SELECT {self._COMBAT_RUN_COLUMNS} FROM combat_runs {where} ORDER BY start_ts DESC LIMIT ?", (*args, limit)
         ).fetchall()
         return [self._combat_run_dict(r) for r in rows]
 
     def combat_run(self, run_id: int) -> dict[str, Any] | None:
-        row = self.conn.execute("SELECT * FROM combat_runs WHERE id = ?", (run_id,)).fetchone()
+        row = self.conn.execute(
+            f"SELECT {self._COMBAT_RUN_COLUMNS} FROM combat_runs WHERE id = ?", (run_id,)).fetchone()
         return self._combat_run_dict(row) if row else None
+
+    # Les positions (tracks) sont lourdes : lues à part, seulement pour l'onglet Carte.
+    _COMBAT_RUN_COLUMNS = ("id, instance_id, zone, kind, difficulty, start_ts, end_ts, players, encounters, details, "
+                           "updated_at")
+
+    def combat_run_tracks(self, run_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT tracks FROM combat_runs WHERE id = ?", (run_id,)).fetchone()
+        return json.loads(row[0]) if row and row[0] else None
+
+    def combat_instance_tracks(self, instance_id: int, limit: int = 12) -> list[dict[str, Any]]:
+        """Positions des derniers runs d'une instance : leurs trajets dessinent le plan de l'onglet Carte."""
+        rows = self.conn.execute(
+            """SELECT tracks FROM combat_runs WHERE instance_id = ? AND tracks IS NOT NULL
+               ORDER BY start_ts DESC LIMIT ?""", (instance_id, limit)).fetchall()
+        return [json.loads(r[0]) for r in rows]
 
     def _combat_run_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         uploaders = [int(r[0]) for r in self.conn.execute(
@@ -1947,10 +1969,14 @@ class Database:
                            fetched_at = excluded.fetched_at""", (guid, name, json.dumps(info), now))
 
     def set_combat_run_details(self, run_id: int, details: dict[str, Any] | None) -> None:
-        """Range les détails d'un run, et note les sorts qu'il cite pour aller chercher leurs icônes."""
+        """Range les détails d'un run (positions à part), et note les sorts qu'il cite pour aller chercher leurs
+        icônes."""
+        details = dict(details) if details is not None else None
+        tracks = details.pop("tracks", None) if details else None
         with self.conn:
-            self.conn.execute("UPDATE combat_runs SET details = ? WHERE id = ?",
-                              (json.dumps(details) if details is not None else None, run_id))
+            self.conn.execute("UPDATE combat_runs SET details = ?, tracks = ? WHERE id = ?",
+                              (json.dumps(details) if details is not None else None,
+                               json.dumps(tracks) if tracks else None, run_id))
         if details:
             self.want_spell_icons({int(k): v.get("name", "") for k, v in (details.get("spell_info") or {}).items()})
 

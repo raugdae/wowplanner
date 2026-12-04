@@ -18,6 +18,10 @@ avancé activé, décembre 2026) :
 
 Les montants comptés sont les dégâts réellement infligés (sans le dépassement) et les soins utiles (sans les soins en
 trop). Les familiers comptent pour leur maître (GUID du maître dans le bloc avancé, ou SPELL_SUMMON).
+
+Positions (onglet Carte, replay du run) : le bloc avancé donne x, y et la carte (numéro de carte de l'interface, un
+par étage) de l'unité qu'il décrit. Elles sont relevées pour les joueurs du groupe et les monstres hostiles : au plus
+une toutes les SAMPLE_GAP secondes tant que l'unité bouge peu, et dès qu'elle a bougé de SAMPLE_MOVE mètres.
 """
 from __future__ import annotations
 
@@ -37,6 +41,9 @@ ENVIRONMENT = {"falling": "Chute", "drowning": "Noyade", "fatigue": "Épuisement
 DAMAGE_EVENTS = {"SWING_DAMAGE", "SWING_DAMAGE_LANDED", "RANGE_DAMAGE", "SPELL_DAMAGE", "SPELL_PERIODIC_DAMAGE",
                  "DAMAGE_SHIELD", "DAMAGE_SPLIT", "SPELL_BUILDING_DAMAGE", "ENVIRONMENTAL_DAMAGE"}
 HEAL_EVENTS = {"SPELL_HEAL", "SPELL_PERIODIC_HEAL"}
+FLAG_HOSTILE = 0x40
+SAMPLE_GAP, SAMPLE_MOVE, SAMPLE_MIN = 4.0, 2.0, 0.5  # secondes, mètres, secondes entre deux positions gardées
+MAX_PLAYER_POINTS, MAX_MOB_POINTS, MAX_MOBS = 6000, 400, 2000
 # COMBATANT_INFO (Forever 1.60.1, au début de chaque combat de boss, journal avancé) : GUID, camp, force, agilité,
 # endurance, intelligence, esprit, 16 champs à zéro, armure, spé du jeu, [talents (nœud, ?, rang)], (JcJ),
 # [19 emplacements (objet, niveau d'objet, …)], [effets actifs : GUID de la source, sort, 1 …], …
@@ -101,6 +108,8 @@ class Details:
         self.swings: dict[tuple[str, str, int], float] = {}
         self.last_hit: dict[str, tuple[float, str]] = {}  # joueur → (heure, qui l'a frappé en dernier)
         self.combatants: dict[str, dict[str, Any]] = {}  # joueur → talents, équipement, stats (COMBATANT_INFO)
+        self.tracks: dict[str, dict[str, Any]] = {}  # joueur ou monstre → nom, positions, mort (onglet Carte)
+        self.mobs = 0
         self.end = 0.0
 
     # ------------------------------------------------------------ sections
@@ -196,6 +205,8 @@ class Details:
         spelled = event.startswith(("SPELL_", "RANGE_", "DAMAGE_"))
         i = 12 if spelled else 9
         adv = advanced_end(f, i)
+        if adv > i:
+            self._position(ts, f, i, adv)
         if adv > i and f[i + 1] not in ("0000000000000000", "") and f[i].startswith(("Pet-", "Creature-")):
             self.owners[f[i]] = f[i + 1]
         if event == "SPELL_SUMMON" and src in self.players:
@@ -217,6 +228,8 @@ class Details:
                     self._add_event(seg, src, [0, _int(f[9]), round(ts - started, 2), 0, "interrupted"], started)
         elif event in ("SPELL_AURA_APPLIED", "SPELL_AURA_REFRESH", "SPELL_AURA_REMOVED") and len(f) >= 13:
             self._aura(ts, event, f, src, dst)
+        elif event in ("UNIT_DIED", "UNIT_DESTROYED") and dst in self.tracks and dst not in self.players:
+            self.tracks[dst]["died"] = ts
         elif event in ("UNIT_DIED", "UNIT_DESTROYED", "SPELL_INSTAKILL") and dst in self.players:
             # Dernier champ de UNIT_DIED à 1 : inconscient, pas mort (Feindre la mort du chasseur : il tire encore
             # la seconde d'après). Vu sur Forever 1.60.1 ; les vraies morts ont 0.
@@ -229,6 +242,43 @@ class Details:
                 self.deaths.append({"guid": dst, "ts": round(ts, 3),
                                     "by": hit[1] if hit and ts - hit[0] < 15 else ""})
                 self._segment(ts, True)
+
+    def _position(self, ts: float, f: list[str], i: int, adv: int) -> None:
+        """Position de l'unité du bloc avancé (joueur du groupe ou monstre hostile), échantillonnée."""
+        who = f[i]
+        player = who in self.players
+        if not player:
+            flags = _int(f[3]) if who == f[1] else _int(f[7]) if who == f[5] else 0
+            if not who.startswith(("Creature-", "Vehicle-")) or not flags & FLAG_HOSTILE:
+                return
+        try:
+            x, y, mapid = round(float(f[adv - 5]), 1), round(float(f[adv - 4]), 1), int(f[adv - 3])
+        except ValueError:
+            return
+        unit = self.tracks.get(who)
+        if unit is None:
+            if not player:
+                if self.mobs >= MAX_MOBS:
+                    return
+                self.mobs += 1
+            name = f[2] if who == f[1] else f[6] if who == f[5] else self.players.get(who, "")
+            unit = self.tracks[who] = {"name": name, "pts": [], "seen": None}
+        pts, point = unit["pts"], (ts, x, y, mapid)
+        if pts:
+            lt, lx, ly, lm = pts[-1]
+            moved = (x - lx) ** 2 + (y - ly) ** 2 >= SAMPLE_MOVE ** 2
+            if mapid == lm and ts - lt < (SAMPLE_MIN if moved else SAMPLE_GAP):
+                unit["seen"] = point
+                return
+            if len(pts) >= (MAX_PLAYER_POINTS if player else MAX_MOB_POINTS):
+                return
+            seen = unit["seen"]
+            # Resté sur place jusqu'à la dernière fois qu'on l'a vu : ce point-là d'abord, pour que le replay ne
+            # l'étale pas sur tout le trajet.
+            if moved and seen is not None and seen[0] - lt > SAMPLE_MIN and seen[1:] == (lx, ly, lm):
+                pts.append(seen)
+        pts.append(point)
+        unit["seen"] = None
 
     def _damage(self, ts: float, event: str, f: list[str], src: str, src_name: str, dst: str, dst_name: str,
                 dst_flags: int, spelled: bool, adv: int) -> None:
@@ -416,4 +466,26 @@ class Details:
         for kind in ("damage", "healing", "casts", "taken"):
             out[kind] = {k: {g: list(r.values()) for g, r in self.data[k][kind].items()} for k in keys}
         out["events"] = {k: self.data[k]["events"] for k in keys}
+        out["tracks"] = self._tracks(segments)
         return out
+
+    def _tracks(self, segments: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Positions pour le replay : {t0, units: {GUID: {name, kind (player, mob, boss), npc, pts: [[t, x, y,
+        carte]], died}}}, heures en secondes depuis t0 (le premier point)."""
+        units = {g: u for g, u in self.tracks.items() if u["pts"]}
+        if not units:
+            return None
+        t0 = min(u["pts"][0][0] for u in units.values())
+        bosses = {s["name"] for s in segments if s["kind"] == "boss"}
+        out: dict[str, Any] = {}
+        for guid, unit in units.items():
+            kind = "player" if guid in self.players else "boss" if unit["name"] in bosses else "mob"
+            row: dict[str, Any] = {"name": unit["name"], "kind": kind,
+                                   "pts": [[round(t - t0, 1), x, y, m] for t, x, y, m in unit["pts"]]}
+            if kind != "player":
+                parts = guid.split("-")
+                row["npc"] = _int(parts[5]) if len(parts) > 5 else 0
+            if unit.get("died") is not None:
+                row["died"] = round(unit["died"] - t0, 1)
+            out[guid] = row
+        return {"t0": round(t0, 3), "units": out}

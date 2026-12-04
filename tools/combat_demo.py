@@ -7,6 +7,7 @@ La base de démo est recréée à chaque lancement (combat_demo.db, à côté de
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 import sys
 import time
@@ -193,6 +194,165 @@ AURA_SCHOOL = {"buff": "holy", "proc": "arcane", "debuff": "shadow"}
 GROUP_BUFFS = [(1243, "Mot de pouvoir : Robustesse", "buff"), (1459, "Intelligence des Arcanes", "buff")]
 
 
+MOBS = ["Ouvrier sombrefer", "Garde Rochenoire", "Gargouille", "Fanatique", "Molosse"]
+
+
+# Trajet le long des couloirs des plans du jeu (pixels de l'image 1002×668, relevés à la main), par étage.
+DEMO_ROUTES = {
+    36: [  # Mortemines : entrée, salle de Rhahk'Zor, salle des mâts, fonderie ; puis la crique et le navire
+        (291, [(298, 92), (268, 112), (258, 170), (285, 232), (345, 262), (328, 312), (322, 352), (348, 398),
+               (365, 412), (420, 418), (452, 432), (458, 470), (442, 505), (455, 545), (500, 575), (560, 582),
+               (615, 585), (610, 515), (612, 470)]),
+        (292, [(120, 505), (122, 430), (200, 392), (285, 332), (385, 322), (412, 282), (422, 200), (445, 140),
+               (540, 150), (565, 205), (595, 245), (605, 300)]),
+    ],
+}
+
+
+def invented_layout(segments, instance):
+    """Plan inventé (donjon sans trajet de démo) : une salle par combat au bout d'un couloir droit ; les longs
+    donjons ont un second étage."""
+    floors = [instance * 10 + 1, instance * 10 + 2] if len(segments) > 12 else [instance * 10 + 1]
+    rooms, x, y, heading = [], 0.0, 0.0, rng.uniform(0, 6.28)
+    half = len(segments) // 2
+    for i, seg in enumerate(segments):
+        if len(floors) > 1 and i == half:  # escalier : le second étage repart d'un autre bout
+            x, y = x + 40, y - 30
+        elif i and not (seg["kind"] == "boss" and segments[i - 1]["name"] == seg["name"]):
+            heading += rng.uniform(-1.1, 1.1)
+            step = rng.uniform(32, 60)
+            x, y = x + math.cos(heading) * step, y + math.sin(heading) * step
+        rooms.append((x, y, floors[1] if len(floors) > 1 and i >= half else floors[0]))
+    routes = [[(rooms[0][0] - 30, rooms[0][1]), rooms[0][:2]]]
+    routes += [[a[:2], b[:2]] if a[2] == b[2] else [b[:2]] for a, b in zip(rooms, rooms[1:])]
+    return rooms, routes
+
+
+def game_layout(segments, instance):
+    """Sur le plan du jeu (wowplanner/static/maps, voir tools/dungeon_maps.py), le long de DEMO_ROUTES : combats
+    répartis sur le trajet, le groupe suit les couloirs. None sans trajet de démo pour ce donjon."""
+    from wowplanner.webreplay import dungeon_maps
+
+    plans = dungeon_maps()
+    if instance not in DEMO_ROUTES or any(ui not in plans for ui, _ in DEMO_ROUTES[instance]):
+        return None
+
+    def world(ui, px, py):  # pixel de l'image → (x, y) du jeu
+        x1, y1, x2, y2 = plans[ui]["bounds"]
+        return x2 - py / plans[ui]["h"] * (x2 - x1), y2 - px / plans[ui]["w"] * (y2 - y1)
+
+    floors = [(ui, [world(ui, *p) for p in pixels]) for ui, pixels in DEMO_ROUTES[instance]]
+    # Points le long de chaque étage (un tous les ~2 m), combats répartis au prorata de la longueur.
+    dense = []
+    for ui, line in floors:
+        pts = []
+        for a, b in zip(line, line[1:]):
+            n = max(1, int(math.dist(a, b) / 2))
+            pts += [(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) for k in range(n)]
+        dense.append((ui, pts + [line[-1]]))
+    total = sum(len(p) for _, p in dense)
+    slots = []
+    for ui, pts in dense:
+        n = max(1, round(len(segments) * len(pts) / total))
+        slots += [(ui, pts, int((k + .5) * (len(pts) - 1) / n)) for k in range(n)]
+    slots = (slots + slots[-1:] * len(segments))[:len(segments)]
+    rooms, routes, prev = [], [], None
+    for i, seg in enumerate(segments):
+        ui, pts, at = slots[i]
+        if i and seg["kind"] == "boss" and segments[i - 1]["name"] == seg["name"]:
+            ui, pts, at = prev  # nouvel essai : même salle
+        rooms.append((*pts[at], ui))
+        if prev is None or prev[0] != ui:
+            routes.append(pts[max(0, at - 20):at + 1])
+        else:
+            lo, hi = prev[2], at
+            routes.append(pts[lo:hi + 1] if hi >= lo else pts[hi:lo + 1][::-1])
+        prev = (ui, pts, at)
+    return rooms, routes
+
+
+def along(route, k):
+    """Point à la fraction k (0 à 1) du trajet."""
+    if len(route) == 1:
+        return route[0]
+    lengths = [math.dist(a, b) for a, b in zip(route, route[1:])]
+    goal, done = k * sum(lengths), 0.0
+    for (a, b), d in zip(zip(route, route[1:]), lengths):
+        if done + d >= goal and d:
+            f = (goal - done) / d
+            return a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f
+        done += d
+    return route[-1]
+
+
+def build_tracks(segments, members, deaths, instance):
+    """Positions inventées pour l'onglet Carte : une salle par combat ; le groupe marche de salle en salle (en suivant
+    les couloirs du plan du jeu s'il existe), se bat (tank au contact, distance en retrait), les monstres tombent un à
+    un."""
+    rooms, routes = game_layout(segments, instance) or invented_layout(segments, instance)
+    units, npc = {}, 0
+    dead = {d["guid"]: [] for d in deaths}
+    for d in deaths:
+        dead[d["guid"]].append(d["ts"])
+    t0 = segments[0]["start"] - 20
+
+    def pt(t, px, py, m):
+        return [round(t - t0, 1), round(px, 1), round(py, 1), m]
+
+    offsets = {}
+    for pname, _cls, _spec, role, *_rest in members:
+        dist = 0 if role == "tank" else rng.uniform(2, 4) if role == "dps" and rng.random() < .4 else rng.uniform(8, 14)
+        offsets[guid(pname)] = (dist, rng.uniform(-.9, .9))
+    for g in offsets:
+        units[g] = {"name": "", "kind": "player", "pts": []}
+    prev_end = t0
+    for seg, room, route in zip(segments, rooms, routes):
+        rx, ry, m = room
+        before = route[-2] if len(route) > 1 else (rx - 1, ry)
+        back = math.atan2(before[1] - ry, before[0] - rx)
+        # Marche jusqu'à la salle le long du couloir (le groupe en file), puis le combat.
+        length_m = sum(math.dist(a, b) for a, b in zip(route, route[1:]))
+        leave = max(prev_end + 3, seg["start"] - length_m / 7 - 4)
+        for k, g in enumerate(offsets):
+            pts = units[g]["pts"]
+            t = leave
+            while t < seg["start"]:
+                px, py = along(route, max(0.0, (t - leave) / max(1, seg["start"] - leave) - k * .02))
+                pts.append(pt(t, px, py, m))
+                t += 1.5
+            dist, ang = offsets[g]
+            t = seg["start"]
+            while t <= seg["end"]:
+                if any(seg["start"] <= d <= t for d in dead.get(g, [])):
+                    break
+                a = back + ang + rng.uniform(-.15, .15)
+                pts.append(pt(t, rx + math.cos(a) * dist + rng.uniform(-1, 1), ry + math.sin(a) * dist + rng.uniform(-1, 1), m))
+                t += 1.5
+        # Monstres : un boss, ou un paquet de 3 à 5 ; ils se ruent sur le tank et tombent un à un.
+        foes = [(seg["name"], "boss")] if seg["kind"] == "boss" else [(rng.choice(MOBS), "mob") for _ in range(rng.randint(3, 5))]
+        length = seg["end"] - seg["start"]
+        for j, (name, kind) in enumerate(foes):
+            npc += 1
+            mx = rx - math.cos(back) * rng.uniform(3, 7) + rng.uniform(-3, 3)
+            my = ry - math.sin(back) * rng.uniform(3, 7) + rng.uniform(-3, 3)
+            if kind == "boss":
+                died = seg["end"] if seg.get("success") else None
+            else:
+                died = seg["start"] + length * (j + 1) / len(foes) * rng.uniform(.85, 1)
+            pts, t = [pt(seg["start"], mx, my, m)], seg["start"] + 1.5
+            stop = died if died is not None else seg["end"]
+            while t <= stop:
+                k_ = min(1, (t - seg["start"]) / 3)
+                pts.append(pt(t, mx + (rx - mx) * k_ * .85 + rng.uniform(-.6, .6), my + (ry - my) * k_ * .85 + rng.uniform(-.6, .6), m))
+                t += 2 if kind == "mob" else 1.5
+            unit = {"name": name, "kind": kind, "npc": 9000 + npc, "pts": pts}
+            if died is not None:
+                unit["died"] = round(died - t0, 1)
+            units[f"Creature-0-1-{instance}-0-{9000 + npc}-{npc:010X}"] = unit
+        prev_end = seg["end"]
+    return {"t0": round(t0, 3), "units": {g: u for g, u in units.items() if u["pts"]}}
+
+
 def build_run(zone, instance, kind, difficulty, days_ago, hour, bosses, wiped):
     members = RAID if kind == "raid" else GROUP
     day = time.mktime(time.localtime(time.time() - days_ago * 86400)[:3] + (0, 0, 0, 0, 0, -1))
@@ -204,17 +364,20 @@ def build_run(zone, instance, kind, difficulty, days_ago, hour, bosses, wiped):
     timeline = {"step": STEP, "damage": {}, "healing": {}}
     n = 0
     queue = []
-    for boss in bosses:
-        queue.append(("trash", "Trash", None))
+    for boss in bosses:  # 1 à 4 paquets de trash avant chaque boss, parfois un dernier après le boss final
+        queue += [("trash", "Trash", None)] * rng.randint(1, 4)
         if boss == wiped:
             queue.append(("boss", boss, False))
         queue.append(("boss", boss, True))
+    queue += [("trash", "Trash", None)] * rng.randint(0, 2)
+    packs = 0
     for kind_seg, name, success in queue:
         n += 1
-        length = rng.uniform(150, 330) if kind_seg == "trash" else rng.uniform(70, 210 if kind == "donjon" else 300)
+        packs += kind_seg == "trash"
+        length = rng.uniform(25, 110) if kind_seg == "trash" else rng.uniform(70, 210 if kind == "donjon" else 300)
         if success is False:
             length *= .6
-        seg = {"key": f"s{n}", "kind": kind_seg, "name": name if kind_seg == "boss" else f"Trash {n // 2 + 1}",
+        seg = {"key": f"s{n}", "kind": kind_seg, "name": name if kind_seg == "boss" else f"Trash {packs}",
                "start": t, "end": t + length, "success": success if kind_seg == "boss" else None}
         segments.append(seg)
         dmg, heal, cast, aura, hurt, ev, spans = {}, {}, {}, {}, {}, {}, {}
@@ -277,7 +440,7 @@ def build_run(zone, instance, kind, difficulty, days_ago, hour, bosses, wiped):
             victim = rng.choice(members)[0]
             deaths.append({"guid": guid(victim), "ts": t + length * rng.uniform(.3, .9),
                            "by": name if kind_seg == "boss" else "Ouvrier sombrefer"})
-        t += length + rng.uniform(30, 120)  # pause, déplacement
+        t += length + rng.uniform(25, 90)  # pause, déplacement
     players = {guid(p[0]): {"class": p[1], "spec": p[2], "role": p[3], "ilvl": p[4], "points": p[5]} for p in members}
     run = {
         "instance_id": instance, "zone": zone, "kind": kind, "difficulty": difficulty, "start": start, "end": t,
@@ -287,7 +450,8 @@ def build_run(zone, instance, kind, difficulty, days_ago, hour, bosses, wiped):
     }
     details = {"demo": True, "segments": segments, "players": players, "damage": damage, "healing": healing,
                "deaths": deaths, "timeline": timeline, "casts": casts, "auras": auras, "taken": taken,
-               "events": events, "aura_spans": aura_spans, "spell_info": spell_info}
+               "events": events, "aura_spans": aura_spans, "spell_info": spell_info,
+               "tracks": build_tracks(segments, members, deaths, instance)}
     return run, details
 
 

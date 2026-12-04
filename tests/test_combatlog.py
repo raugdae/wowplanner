@@ -390,3 +390,25 @@ def test_combat_players_from_the_armory(tmp_path):
     assert info[ME] == {"class": "pretre", "ilvl": 37, "level": 41, "spec": "Magie de l'ombre", "points": [0, 0, 32]}
     assert MATE not in info  # introuvable : rien d'inventé
     db.close()
+
+
+def test_trash_zones_between_bosses():
+    """Les paquets de trash sont réunis par tronçon, entre deux boss, nommés d'après le boss qui suit."""
+    from wowplanner.webcombat import Selection, trash_zones
+
+    def seg(key, kind, name, start, success=None):
+        return {"key": key, "kind": kind, "name": name, "start": start, "end": start + 30, "success": success}
+
+    segments = [seg("s1", "trash", "Trash 1", 0), seg("s2", "trash", "Trash 2", 100), seg("s3", "boss", "Roccor", 200, True),
+                seg("s4", "trash", "Trash 3", 300), seg("s5", "boss", "Thaurissan", 400, False),
+                seg("s6", "boss", "Thaurissan", 500, True), seg("s7", "trash", "Trash 4", 600)]
+    zones = trash_zones(segments)
+    assert [(z["key"], [s["key"] for s in z["segments"]]) for z in zones] == [
+        ("z1", ["s1", "s2"]), ("z2", ["s4"]), ("z3", ["s7"])]
+    assert zones[0]["label"].startswith("Trash → Roccor") and zones[2]["label"].startswith("Trash après Thaurissan")
+    run = {"id": 1, "players": [], "details": {"segments": segments}}
+    sel = Selection(run, "z1")
+    assert sel.keys == {"s1", "s2"} and sel.wanted == "z1"
+    chips = sel.chips(run)
+    order = [chips.index(x) for x in ("section=z1", "section=s3", "section=z2", "section=s5", "section=s6", "section=z3")]
+    assert order == sorted(order) and 'data-kind="trash"' in chips
