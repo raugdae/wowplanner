@@ -19,7 +19,8 @@ Les montants (dégâts, soins), les morts, les lancers et les effets de chaque s
 de trash) : voir combatdetails.py, calé sur un vrai journal de Forever.
 
 Un run : la suite des lignes passées dans une même instance de donjon ou de raid. Un aller-retour dehors (mort,
-retour en fantôme) de moins de REENTRY_GAP ne coupe pas le run. Un passage sans aucun combat n'est pas un run.
+retour en fantôme) de moins de REENTRY_GAP ne coupe pas le run, sauf retour par l'entrée d'une autre aile (voir
+WING_GAP). Un passage sans aucun combat n'est pas un run.
 
 `analyze(path, …)` lit un fichier compressé (gzip) en continu, sans le charger en mémoire : prévu pour tourner dans
 un processus à part (un gros journal prend plusieurs secondes).
@@ -28,16 +29,30 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import math
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
-from .combatdetails import Details
+from .combatdetails import Details, advanced_end
 from .dungeons import DUNGEONS, RAIDS
 
 REENTRY_GAP = 30 * 60  # dehors moins longtemps que ça (mort, fantôme) : même run
+# Retour dans l'instance par une entrée à plus de WING_GAP mètres de la première : autre aile, nouveau run (les ailes
+# du Monastère écarlate ont toutes l'instance 189 ; leurs entrées sont à des centaines de mètres l'une de l'autre).
+WING_GAP = 150
+ENTRY_WINDOW = 60  # position d'entrée : la première du joueur dans la minute qui suit l'entrée
+MAX_PENDING = 5000  # lignes gardées de côté au plus en attendant cette position
+# Boss → aile, pour nommer le run (le jeu écrit « Monastère écarlate » pour toutes).
+WING_BOSSES = {
+    444: "Monastère écarlate : Cimetière", 445: "Monastère écarlate : Cimetière",
+    2779: "Monastère écarlate : Cimetière",
+    446: "Monastère écarlate : Bibliothèque", 447: "Monastère écarlate : Bibliothèque",
+    448: "Monastère écarlate : Armurerie",
+    449: "Monastère écarlate : Cathédrale", 450: "Monastère écarlate : Cathédrale",
+}
 MIN_RUN_SECONDS = 60  # plus court : simple passage dans l'instance
 MAX_RUN_SPELLS = 3000  # sorts différents relevés par run (un raid en voit quelques centaines)
 FLAG_GROUP = 0x7  # moi, groupe, raid
@@ -163,6 +178,7 @@ class Run:
     # Numéro → nom des sorts lancés ou reçus par le groupe.
     spells: dict[int, str] = field(default_factory=dict)
     details: Details | None = None
+    entry: tuple[float, float] | None = None  # position du joueur qui enregistre à l'entrée (voir WING_GAP)
 
     def __post_init__(self) -> None:
         self.details = Details(self.players)
@@ -194,62 +210,75 @@ class Analysis:
                 "sha256": self.sha256, "raw_size": self.raw_size}
 
 
+def _self_position(f: list[str]) -> tuple[str, tuple[float, float]] | None:
+    """(GUID, (x, y)) du joueur qui enregistre, si la ligne a un bloc avancé à son sujet (drapeau « moi »)."""
+    if len(f) < 9:
+        return None
+    i = 12 if f[0].startswith(("SPELL_", "RANGE_", "DAMAGE_")) else 9
+    adv = advanced_end(f, i)
+    if adv <= i:
+        return None
+    for guid, flags in ((f[1], f[3]), (f[5], f[7])):
+        if guid == f[i] and guid.startswith("Player-") and _int(flags) & 0x1:
+            try:
+                return guid, (float(f[adv - 5]), float(f[adv - 4]))
+            except ValueError:
+                return None
+    return None
+
+
+def wing_name(run: Run) -> str | None:
+    """Nom de l'aile d'après les boss affrontés (Monastère écarlate : toutes les ailes ont la même instance)."""
+    wings = [WING_BOSSES[e.encounter_id] for e in run.encounters if e.encounter_id in WING_BOSSES]
+    return max(set(wings), key=wings.count) if wings else None
+
+
 def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
     """Découpe une suite de lignes en runs (voir le haut du module)."""
     result = Analysis()
     run: Run | None = None
     outside_since: float | None = None  # sorti de l'instance du run en cours à cette heure (mort, fantôme…)
     encounter: Encounter | None = None
+    # Retour dans l'instance du run : lignes gardées de côté jusqu'à la première position du joueur, qui dit s'il est
+    # revenu par la même entrée (même run) ou par celle d'une autre aile (nouveau run).
+    pending: list[tuple[float, list[str]]] | None = None
+    pending_ts = 0.0
 
     def close() -> None:
         nonlocal run, encounter
         # Gardé s'il a duré, avec des joueurs, et qu'on s'y est battu (pas un simple aller-retour dans l'instance).
         if (run is not None and run.end - run.start >= MIN_RUN_SECONDS and run.players
                 and (run.encounters or run.details is None or run.details.has_combat())):
+            run.zone = wing_name(run) or run.zone
             result.runs.append(run)
         run, encounter = None, None
 
-    for raw in lines:
-        m = LINE_RE.match(raw.rstrip("\r\n"))
-        if m is None:
-            if raw.strip():
-                result.unreadable += 1
-            continue
-        result.lines += 1
-        ts = clock.parse(m)
-        if result.first is None:
-            result.first = ts
-        result.last = ts
-        f = split_fields(m.group(8))
+    def settle(pos: tuple[float, float] | None) -> None:
+        """Fin de l'attente d'un retour dans l'instance : nouveau run si l'entrée est loin de la première."""
+        nonlocal run, pending
+        held, pending = pending or [], None
+        if run is not None and pos is not None and run.entry is not None and math.dist(pos, run.entry) > WING_GAP:
+            old = run
+            close()
+            run = Run(old.instance_id, old.zone, old.kind, old.difficulty, pending_ts, pending_ts)
+            run.entry = pos
+        for ts, f in held:
+            handle(ts, f)
+
+    def handle(ts: float, f: list[str]) -> None:
+        nonlocal encounter
         event = f[0]
-
-        if event == "COMBAT_LOG_VERSION":
-            pairs = dict(zip(f[2::2], f[3::2]))
-            result.build = pairs.get("BUILD_VERSION", result.build)
-            if "ADVANCED_LOG_ENABLED" in pairs:
-                result.advanced = pairs["ADVANCED_LOG_ENABLED"] == "1"
-            continue
-        if event == "ZONE_CHANGE" and len(f) >= 4:
-            instance_id, zone, difficulty = _int(f[1]), f[2], _int(f[3])
-            kind = zone_kind(zone, difficulty) if difficulty else None
-            if run is not None and kind is not None and instance_id == run.instance_id:
-                outside_since = None  # retour dans la même instance
-                continue
-            if run is not None and outside_since is None:
-                outside_since = ts
-            if kind is not None:
-                close()
-                run = Run(instance_id, kind[0], kind[1], difficulty, ts, ts)
-                outside_since = None
-            continue
-
         if run is not None and outside_since is not None and ts - outside_since > REENTRY_GAP:
             close()
         if run is None:
-            continue
+            return
         if outside_since is None:
             run.end = ts
             run.lines += 1
+        if run.entry is None and outside_since is None and ts - run.start < ENTRY_WINDOW:
+            me = _self_position(f)
+            if me is not None:
+                run.entry = me[1]
 
         if event == "ENCOUNTER_START" and len(f) >= 5:
             encounter = Encounter(_int(f[1]), f[2], _int(f[3]), _int(f[4]), ts)
@@ -277,6 +306,55 @@ def parse_lines(lines: Iterable[str], clock: Clock) -> Analysis:
                 if spell_id > 0 and spell_id not in run.spells and len(run.spells) < MAX_RUN_SPELLS:
                     run.spells[spell_id] = f[10]
             run.details.line(ts, event, f)
+
+    for raw in lines:
+        m = LINE_RE.match(raw.rstrip("\r\n"))
+        if m is None:
+            if raw.strip():
+                result.unreadable += 1
+            continue
+        result.lines += 1
+        ts = clock.parse(m)
+        if result.first is None:
+            result.first = ts
+        result.last = ts
+        f = split_fields(m.group(8))
+        event = f[0]
+
+        if event == "COMBAT_LOG_VERSION":
+            pairs = dict(zip(f[2::2], f[3::2]))
+            result.build = pairs.get("BUILD_VERSION", result.build)
+            if "ADVANCED_LOG_ENABLED" in pairs:
+                result.advanced = pairs["ADVANCED_LOG_ENABLED"] == "1"
+            continue
+        if event == "ZONE_CHANGE" and len(f) >= 4:
+            instance_id, zone, difficulty = _int(f[1]), f[2], _int(f[3])
+            kind = zone_kind(zone, difficulty) if difficulty else None
+            if run is not None and kind is not None and instance_id == run.instance_id:
+                if outside_since is not None and run.entry is not None and ts - outside_since <= REENTRY_GAP:
+                    if pending is None:
+                        pending, pending_ts = [], ts
+                outside_since = None  # retour dans la même instance
+                continue
+            if pending is not None:
+                settle(None)
+            if run is not None and outside_since is None:
+                outside_since = ts
+            if kind is not None:
+                close()
+                run = Run(instance_id, kind[0], kind[1], difficulty, ts, ts)
+                outside_since = None
+            continue
+
+        if pending is not None:
+            me = _self_position(f)
+            if me is None and len(pending) < MAX_PENDING and ts - pending_ts < ENTRY_WINDOW:
+                pending.append((ts, f))
+                continue
+            settle(me[1] if me is not None else None)
+        handle(ts, f)
+    if pending is not None:
+        settle(None)
     close()
     return result
 

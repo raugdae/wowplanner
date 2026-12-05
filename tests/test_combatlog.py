@@ -107,6 +107,39 @@ def test_runs_without_combat_are_dropped():
     assert len(combatlog.parse_lines(boss, combatlog.Clock(0, MTIME)).runs) == 1
 
 
+def cast(t, x, y, src=ME, name="Elwyn-Forever", flags="0x511"):
+    """Lancer du joueur avec son bloc avancé : sa position (x, y)."""
+    return (f'{t}  SPELL_DAMAGE,{src},"{name}",{flags},0x0,{MOB},"Moine écarlate",0xa48,0x0,'
+            f'116,"Éclair de givre, rang 3",0x10,{src},0000000000000000,100,100,0,0,0,-1,0,0,0,'
+            f'{x},{y},0,1.2,40,64,58,-1,16,0,0,0,nil,nil,nil')
+
+
+def test_wings_of_the_same_instance_are_split():
+    """Monastère écarlate : toutes les ailes ont l'instance 189. Revenir par l'entrée d'une autre aile (même 17 s
+    après) fait un nouveau run, nommé d'après ses boss ; revenir par la même entrée (mort) reste le même run."""
+    sm = '12/5 {}  ZONE_CHANGE,189,"Monastère écarlate",1'
+    out = '12/5 {}  ZONE_CHANGE,0,"Clairières de Tirisfal",0'
+    lines = [
+        sm.format("21:00:00.000"), cast("12/5 21:00:05.000", 851.8, 1322.3),
+        '12/5 21:10:00.000  ENCOUNTER_START,449,"Grand inquisiteur Fairbanks",1,5,189',
+        '12/5 21:11:00.000  ENCOUNTER_END,449,"Grand inquisiteur Fairbanks",1,5,1,60000',
+        cast("12/5 21:12:00.000", 900.0, 1400.0),
+        out.format("21:15:00.000"), sm.format("21:18:00.000"),  # mort, retour par la même entrée
+        cast("12/5 21:18:02.000", 852.0, 1321.0), cast("12/5 21:20:00.000", 880.0, 1390.0),
+        out.format("21:22:00.000"), sm.format("21:22:17.000"),  # entrée de l'Armurerie
+        hit("12/5 21:22:18.000", MATE, "Bram-Forever", "0x512"),  # avant la position : va bien dans le nouveau run
+        cast("12/5 21:22:19.000", 1623.3, -321.6),
+        '12/5 21:30:00.000  ENCOUNTER_START,448,"Hérode",1,5,189',
+        '12/5 21:31:00.000  ENCOUNTER_END,448,"Hérode",1,5,1,60000',
+        out.format("21:35:00.000"),
+    ]
+    cathedral, armory = combatlog.parse_lines(lines, combatlog.Clock(0, MTIME)).runs
+    assert cathedral.zone == "Monastère écarlate : Cathédrale" and armory.zone == "Monastère écarlate : Armurerie"
+    assert cathedral.end == datetime(2026, 12, 5, 21, 20, tzinfo=timezone.utc).timestamp()
+    assert armory.start == datetime(2026, 12, 5, 21, 22, 17, tzinfo=timezone.utc).timestamp()
+    assert MATE in armory.players and MATE not in cathedral.players
+
+
 def _analysis(lines):
     return combatlog.parse_lines(lines, combatlog.Clock(60, MTIME)).as_dict()
 
