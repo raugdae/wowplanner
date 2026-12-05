@@ -455,6 +455,13 @@ chaque capture citée dans l'aide existe et que chaque repère de légende est p
 Il faut les clés Blizzard (voir « Armurerie WoW Forever ») et, dans `.env`, le numéro de l'hôtel des ventes à
 suivre : `AUCTION_HOUSE_ID=111` (hôtel de l'Alliance de notre serveur). Sans lui, la page est désactivée.
 
+**Baie-du-Butin** : l'hôtel des ventes neutre (« Flots noirs », ouvert aux deux factions) est séparé de celui de
+l'Alliance. Il est relevé juste après lui (prix seulement, tables `ah_neutral_latest` et `ah_neutral_prices`), pour la
+fiche des objets, la page `/hdv/ecarts` (acheter d'un côté, revendre de l'autre, commission de l'hôtel où l'on revend
+déduite : 5 % / 15 %, taux de Classic, `auctions.FACTION_CUT` / `NEUTRAL_CUT`) et les infobulles de l'addon (4e valeur
+des prix de `Data.lua`). Son numéro est trouvé tout seul (`auctions.neutral_house` : même rang que `AUCTION_HOUSE_ID`
+dans sa famille, 117 pour 111) ; `NEUTRAL_AUCTION_HOUSE_ID` le force, `0` désactive la comparaison.
+
 Forever n'a pas de royaumes dans l'API : les hôtels des ventes sont rangés sous les « règles de jeu »
 (`/data/wow/ruleset/{n}/auctions/`, la même liste pour toutes les règles), 15 au total : Alliance 110, 111, 112,
 119, 123 ; Horde 113, 114, 115, 120, 124 ; Flots noirs (neutre) 116, 117, 118, 121, 125. Pour trouver le sien : mettre

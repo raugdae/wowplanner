@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.6.1"
+local VERSION = "1.6.2"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -146,6 +146,13 @@ local function priceLines(tooltip, id, count)
   tooltip:AddDoubleLine(LOGO .. " " .. COLOR .. "HdV, plus bas (l'unité)|r", money(low), 1, 1, 1, 1, 1, 1)
   if n > 1 then
     tooltip:AddDoubleLine(COLOR .. "HdV, les " .. n .. "|r", money(low * n), 1, 1, 1, 1, 1, 1)
+  end
+  local neutral = p[4]  -- plus bas à l'HdV neutre de Baie-du-Butin (séparé de celui de l'Alliance)
+  if neutral and neutral > 0 then
+    local diff = math.floor((neutral - low) / low * 100 + 0.5)
+    local r, g = diff > 0 and 1 or 0.3, diff > 0 and 0.55 or 1
+    tooltip:AddDoubleLine(COLOR .. "Baie-du-Butin (l'unité)|r", money(neutral) .. " ("
+      .. (diff > 0 and "+" or "") .. diff .. " %)", 1, 1, 1, r, g, 0.4)
   end
   -- Le jeu affiche le prix marchand de toute la pile : on donne celui d'un exemplaire, puis ce que rapporte l'HdV
   -- au plus bas actuel (moins la commission de 5 %) par rapport au marchand.

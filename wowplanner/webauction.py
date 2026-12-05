@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from .armory import icon_url
-from .auctions import money_parts, money_text
+from .auctions import FACTION_CUT, NEUTRAL_CUT, money_parts, money_text
 from .recipes import normalize
 from .webui import PAGE_TABS_SCRIPT, QUALITY_COLORS, esc, page_tabs
 from .webmember import MemberPages
@@ -415,12 +415,18 @@ CHART_SCRIPT = """
 """
 
 
+# Page Écarts : revente comptée seulement s'il y a au moins autant d'objets en vente de l'autre côté (sinon le « prix »
+# est souvent une annonce isolée posée au hasard, qui ne se vendra pas).
+MIN_SELL_QUANTITY = 3
+
+
 class AuctionPages(MemberPages):
     """Pages de l'hôtel des ventes (réutilise les outils de MemberPages : messages, jeton des formulaires)."""
 
     def register_auction(self, router: web.UrlDispatcher) -> None:
         router.add_get("/hdv", self.listing)
         router.add_get("/hdv/objet/{id}", self.item_page)
+        router.add_get("/hdv/ecarts", self.gaps_page)
         router.add_post("/hdv/favori/{id}", self.toggle_favorite)
         router.add_get("/api/hdv/{id}/historique", self.history_api)
 
@@ -545,7 +551,7 @@ autocomplete="off">
 <h1 class="title">Hôtel des ventes</h1>
 <p class="sub">Prix de l'hôtel des ventes de l'Alliance (n° {self.house}), relevés toutes les heures · {fresh} ·
 {number(total)} objet(s). Prix à l'unité ; survole un prix pour son cours sur 7 jours, clique pour le détail.
-💰 <a href="/rentabilite">Ce que rapportent tes métiers</a>.</p>
+💰 <a href="/rentabilite">Ce que rapportent tes métiers</a>{self._gaps_link()}.</p>
 {filters}
 {table}
 {nav}"""
@@ -670,10 +676,118 @@ autocomplete="off">
 <div class="ah-head">{item_icon(row)}<div><h1 class="title">{item_name(row)} {favorite}</h1>
 <p class="sub">{esc(kind)}{esc(vendor)}</p></div></div>
 {now_block}
+{self._neutral_block(row)}
 {guild}
 {page_tabs(sections, "Fiche de l'objet")}"""
         title = row["name"] or f"Objet n° {item_id}"
         return self._render(request, title, "hdv", body, CHART_SCRIPT + PAGE_TABS_SCRIPT)
+
+    # ============================================================ hôtel des ventes neutre (Baie-du-Butin)
+
+    @property
+    def neutral(self) -> int:
+        return int(getattr(self.site, "neutral_house", 0) or 0)
+
+    def _gaps_link(self) -> str:
+        return (' · ⚖️ <a href="/hdv/ecarts">Écarts avec Baie-du-Butin</a>'
+                if self.site.db.ah_neutral_snapshot_time() else "")
+
+    def _neutral_block(self, row: Any) -> str:
+        """Prix à l'hôtel des ventes neutre (Baie-du-Butin) à côté de celui de l'Alliance, et ce que rapporterait
+        d'acheter d'un côté pour revendre de l'autre (commission de l'hôtel où l'on revend déduite)."""
+        db = self.site.db
+        if not db.ah_neutral_snapshot_time():
+            return ""
+        n = db.ah_neutral(row["item_id"])
+        if n is None:
+            return '<p class="muted">⚖️ Baie-du-Butin : pas en vente en ce moment.</p>'
+        facts = [f'<span class="fact"><small>Baie-du-Butin, plus bas</small>{money_html(n["min_price"])}</span>',
+                 f'<span class="fact"><small>Disponibles là-bas</small><b>{number(n["quantity"])}</b></span>']
+        here = row["min_price"]
+        if here:
+            diff = (n["min_price"] - here) / here * 100
+            cls = "up" if diff > 0 else "down"
+            facts.append(f'<span class="fact"><small>Écart</small><b class="chg {cls}">'
+                         f'{"+" if diff > 0 else "−"}{abs(diff):.0f} %</b></span>')
+            to_here = int(here * (1 - FACTION_CUT)) - n["min_price"]
+            to_there = int(n["min_price"] * (1 - NEUTRAL_CUT)) - here
+            best = max((to_here, "acheter à Baie-du-Butin, revendre ici"),
+                       (to_there, "acheter ici, revendre à Baie-du-Butin"))
+            if best[0] > 0:
+                facts.append(f'<span class="fact" title="Au prix le plus bas de chaque côté, commission de l\'hôtel '
+                             f'où l\'on revend déduite"><small>{esc(best[1])}</small><b class="gain">+ '
+                             f'{esc(money_text(best[0]))}</b></span>')
+        return f'<div class="facts neutral-facts">{"".join(facts)}</div>'
+
+    async def gaps_page(self, request: web.Request) -> web.Response:
+        """Ce qui vaut le coup d'acheter sur un hôtel des ventes pour le revendre sur l'autre (Alliance et neutre)."""
+        if not self.house:
+            return self._disabled(request)
+        db = self.site.db
+        title = "Écarts avec Baie-du-Butin"
+        snapshot = db.ah_neutral_snapshot_time()
+        if not snapshot:
+            body = (f'<p class="crumb"><a href="/hdv">← Hôtel des ventes</a></p><h1 class="title">⚖️ {title}</h1>'
+                    '<p class="empty">Pas encore de relevé de l\'hôtel des ventes neutre de Baie-du-Butin : il arrive '
+                    'avec le prochain relevé (toutes les 20 minutes).</p>')
+            return self._render(request, title, "hdv", body)
+        q = request.query
+        min_gain = {"1pa": 100, "10pa": 1000, "1po": 10000, "10po": 100000}.get(q.get("min", "10pa"), 1000)
+        sold_only = q.get("ventes") == "1"
+        lonely = q.get("isolees") == "1"  # garder les reventes où il n'y a qu'une ou deux annonces (prix fantaisistes)
+
+        def table(buy_neutral: bool) -> str:
+            rows = db.ah_gaps(buy_neutral, (FACTION_CUT, NEUTRAL_CUT), min_gain, 2000)
+            if sold_only:
+                rows = [r for r in rows if r["sold"]]
+            if not lonely:  # une ou deux annonces : souvent un prix posé au hasard, qui ne se vendra pas
+                rows = [r for r in rows if r["sell_quantity"] >= MIN_SELL_QUANTITY]
+            lines = "".join(
+                f'<tr><td><a class="ah-name" href="/hdv/objet/{r["item_id"]}">{item_icon(r)}<span>{item_name(r)}'
+                f'<small>{esc(" · ".join(x for x in (r["class_name"], r["subclass_name"]) if x))}</small></span></a></td>'
+                f'{money_cells(r["buy_price"])}<td class="num split">{number(r["buy_quantity"])}</td><td class="gap"></td>'
+                f'{money_cells(r["sell_price"])}<td class="num split">{number(r["sell_quantity"])}</td>'
+                f'<td class="gap"></td>{money_cells(r["gain"])}<td class="num">{r["gain"] / r["buy_price"]:.0%}</td>'
+                f'<td class="num">{number(r["sold"]) if r["sold"] else "—"}</td></tr>'
+                for r in rows[:100]
+            )
+            buy, sell = ("Baie-du-Butin", "Alliance") if buy_neutral else ("Alliance", "Baie-du-Butin")
+            if not lines:
+                return '<p class="empty">Rien de rentable avec ces filtres.</p>'
+            return (
+                '<div class="table-wrap ah-scroll"><table class="ah-table"><thead>'
+                f'<tr><th rowspan="2">Objet</th><th colspan="4" class="group">Achat ({buy}, plus bas)</th>'
+                f'<th rowspan="2" class="gap"></th><th colspan="4" class="group">Revente ({sell}, plus bas)</th>'
+                '<th rowspan="2" class="gap"></th><th colspan="3" class="group">Gain à l\'unité</th>'
+                '<th rowspan="2" class="num">%</th><th rowspan="2" class="num" title="Ventes estimées sur 24 h à '
+                f'l\'Alliance">Ventes 24 h</th></tr><tr>{COIN_HEADS}<th class="num split">Dispo.</th>{COIN_HEADS}'
+                f'<th class="num split">Dispo.</th>{COIN_HEADS}</tr></thead><tbody>{lines}</tbody></table></div>')
+
+        mins = "".join(
+            f'<option value="{k}"{" selected" if v == min_gain else ""}>{label}</option>'
+            for k, v, label in (("1pa", 100, "1 pa"), ("10pa", 1000, "10 pa"), ("1po", 10000, "1 po"),
+                                ("10po", 100000, "10 po")))
+        filters = f"""<form method="get" action="/hdv/ecarts" class="filters">
+<label>Gain minimum à l'unité <select name="min" data-autosubmit>{mins}</select></label>
+<label><input type="checkbox" name="ventes" value="1"{" checked" if sold_only else ""} onchange="this.form.submit()">
+Seulement ce qui se vend à l'Alliance (ventes estimées sur 24 h)</label>
+<label><input type="checkbox" name="isolees" value="1"{" checked" if lonely else ""} onchange="this.form.submit()">
+Garder les reventes où il y a moins de {MIN_SELL_QUANTITY} objets en vente (souvent un prix posé au hasard)</label>
+<noscript><button class="act">Filtrer</button></noscript></form>"""
+        when = f"{datetime.fromtimestamp(snapshot, self.tz):%H:%M le %d/%m}"
+        tabs = [("vers-alliance", "⬅️ Acheter à Baie-du-Butin", table(True)),
+                ("vers-baie", "➡️ Revendre à Baie-du-Butin", table(False))]
+        body = f"""<p class="crumb"><a href="/hdv">← Hôtel des ventes</a></p>
+<h1 class="title">⚖️ {title}</h1>
+<p class="sub">L'hôtel des ventes de Baie-du-Butin (neutre, n° {self.neutral or "?"}, relevé de {when}) est séparé de
+celui de l'Alliance (n° {self.house}) : mêmes objets, autres vendeurs, autres prix. Il est ouvert aux deux factions.
+Gain à l'unité au prix le plus bas de chaque côté, commission de l'hôtel où l'on revend déduite
+({FACTION_CUT * 100:.0f} % à l'Alliance, {NEUTRAL_CUT * 100:.0f} % à Baie-du-Butin : taux de Classic, à vérifier en
+jeu). Le prix le plus bas ne vaut parfois que pour une seule annonce, et ce qui est en vente ne part pas forcément :
+regarde la quantité et les ventes avant d'acheter en gros.</p>
+{filters}
+{page_tabs(tabs, title)}"""
+        return self._render(request, title, "hdv", body, PAGE_TABS_SCRIPT)
 
     @staticmethod
     def _sales_note(sales: list[tuple[int, int, int]]) -> str:

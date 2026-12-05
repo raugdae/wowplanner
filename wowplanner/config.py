@@ -42,6 +42,9 @@ class Config:
     # Hôtel des ventes suivi (numéro Blizzard, voir README) ; 0 = page Hôtel des ventes désactivée.
     auction_house_id: int = 0
     auction_ruleset: int = 1
+    # Hôtel des ventes neutre (Baie-du-Butin, « Flots noirs ») comparé au premier : None = trouvé tout seul (même rang
+    # dans la liste de Blizzard que AUCTION_HOUSE_ID), 0 = pas de comparaison.
+    neutral_house_id: int | None = None
 
     @property
     def db_path(self) -> Path:
@@ -91,6 +94,8 @@ def load_config() -> Config:
         guest_as=os.getenv("GUEST_AS", "").strip(),
         auction_house_id=int(os.getenv("AUCTION_HOUSE_ID", "0").strip() or 0),
         auction_ruleset=int(os.getenv("AUCTION_RULESET", "1").strip() or 1),
+        neutral_house_id=int(os.getenv("NEUTRAL_AUCTION_HOUSE_ID").strip())
+        if (os.getenv("NEUTRAL_AUCTION_HOUSE_ID") or "").strip().lstrip("-").isdigit() else None,
     )
 
 

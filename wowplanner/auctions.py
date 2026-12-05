@@ -26,6 +26,25 @@ KEEP_DAYS = 90
 # Temps restant qui garantit qu'une annonce ne peut pas expirer avant le relevé suivant (au moins 2 h).
 SURE_TIME_LEFT = frozenset({"LONG", "VERY_LONG"})
 SALES_MAX_GAP = 2 * 3600  # au-delà, des annonces LONG ont pu expirer : pas d'estimation
+# Commission prise sur une vente : HdV de faction, HdV neutre (Baie-du-Butin ; valeur de Classic, à vérifier sur Forever).
+FACTION_CUT = 0.05
+NEUTRAL_CUT = 0.15
+_NEUTRAL_NAMES = ("flots noirs", "blackwater", "neutr")
+
+
+def neutral_house(index: dict[str, Any], main: int) -> int | None:
+    """L'hôtel des ventes neutre qui va avec `main`, d'après la liste de Blizzard (/data/wow/ruleset/n/auctions/) :
+    les hôtels y sont rangés par famille (Alliance, Horde, Flots noirs), chaque famille dans le même ordre ; le neutre
+    est celui qui a le même rang dans sa famille que `main` dans la sienne. None si on ne le trouve pas."""
+    houses = [(h.get("id"), normalize(str(h.get("name") or ""))) for h in index.get("auctions") or []
+              if isinstance(h, dict) and isinstance(h.get("id"), int)]
+    names = dict(houses)
+    if main not in names:
+        return None
+    family = sorted(i for i, n in houses if n == names[main])
+    neutral = sorted(i for i, n in houses if any(k in n for k in _NEUTRAL_NAMES))
+    rank = family.index(main)
+    return neutral[rank] if rank < len(neutral) and neutral[rank] != main else None
 
 
 @dataclass(frozen=True)

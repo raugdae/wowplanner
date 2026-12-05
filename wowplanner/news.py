@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 5), "1.6.2", None, (
+        "<b>Baie-du-Butin</b> : l'hôtel des ventes neutre est séparé de celui de l'Alliance. Son prix s'affiche dans "
+        "les infobulles, avec l'écart en %, et la page <a href=\"/hdv/ecarts\">Écarts</a> du site montre ce qui "
+        "vaut le coup d'acheter d'un côté pour revendre de l'autre.",
+    )),
     News(date(2026, 12, 3), "1.6.1", None, (
         "Fenêtre Commerce, infobulles et page <a href=\"/commerce\">Commerce</a> : le coût d'<b>une</b> commission "
         "(commission + objet demandé) au lieu du coût pour 1 000 de réputation ; la plus rentable reste en haut.",

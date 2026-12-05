@@ -168,6 +168,24 @@ CREATE TABLE IF NOT EXISTS ah_prices (
     listings     INTEGER NOT NULL,
     PRIMARY KEY (item_id, ts)
 ) WITHOUT ROWID;
+-- Hôtel des ventes neutre (Baie-du-Butin), comparé au premier : dernier relevé et historique (même règle que ah_prices).
+CREATE TABLE IF NOT EXISTS ah_neutral_latest (
+    item_id      INTEGER PRIMARY KEY,
+    ts           INTEGER NOT NULL,
+    min_price    INTEGER NOT NULL,
+    median_price INTEGER NOT NULL,
+    quantity     INTEGER NOT NULL,
+    listings     INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ah_neutral_prices (
+    item_id      INTEGER NOT NULL,
+    ts           INTEGER NOT NULL,
+    min_price    INTEGER NOT NULL,
+    median_price INTEGER NOT NULL,
+    quantity     INTEGER NOT NULL,
+    listings     INTEGER NOT NULL,
+    PRIMARY KEY (item_id, ts)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ah_favorites (
     user_id INTEGER NOT NULL,
     item_id INTEGER NOT NULL,
@@ -1172,21 +1190,57 @@ class Database:
         )
         return [r[0] for r in rows]
 
-    def store_ah_snapshot(self, ts: int, points: dict) -> None:
-        """Relevé complet (objet → auctions.PricePoint) : historique, et remplace la liste des objets en vente."""
+    def store_ah_snapshot(self, ts: int, points: dict, neutral: bool = False) -> None:
+        """Relevé complet (objet → auctions.PricePoint) : historique, et remplace la liste des objets en vente.
+        neutral : relevé de l'hôtel des ventes neutre (tables ah_neutral_…)."""
+        prices, latest = ("ah_neutral_prices", "ah_neutral_latest") if neutral else ("ah_prices", "ah_latest")
         rows = [(item_id, ts, p.min_price, p.median_price, p.quantity, p.listings) for item_id, p in points.items()]
         with self.conn:
             self.conn.executemany(
-                """INSERT OR REPLACE INTO ah_prices (item_id, ts, min_price, median_price, quantity, listings)
+                f"""INSERT OR REPLACE INTO {prices} (item_id, ts, min_price, median_price, quantity, listings)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 rows,
             )
-            self.conn.execute("DELETE FROM ah_latest")
+            self.conn.execute(f"DELETE FROM {latest}")
             self.conn.executemany(
-                """INSERT INTO ah_latest (item_id, ts, min_price, median_price, quantity, listings)
+                f"""INSERT INTO {latest} (item_id, ts, min_price, median_price, quantity, listings)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 rows,
             )
+
+    def ah_neutral_snapshot_time(self) -> int | None:
+        row = self.conn.execute("SELECT MAX(ts) FROM ah_neutral_latest").fetchone()
+        return row[0] if row and row[0] else None
+
+    def ah_neutral(self, item_id: int) -> sqlite3.Row | None:
+        """Dernier relevé d'un objet à l'hôtel des ventes neutre (None : pas en vente)."""
+        return self.conn.execute("SELECT * FROM ah_neutral_latest WHERE item_id = ?", (item_id,)).fetchone()
+
+    def ah_neutral_history(self, item_id: int, since: int) -> list[tuple[int, int, int, int, int]]:
+        rows = self.conn.execute(
+            """SELECT ts, min_price, median_price, quantity, listings FROM ah_neutral_prices
+               WHERE item_id = ? AND ts >= ? ORDER BY ts""", (item_id, since))
+        return [tuple(r) for r in rows]
+
+    def ah_gaps(self, buy_neutral: bool, cuts: tuple[float, float], min_gain: int, limit: int) -> list[sqlite3.Row]:
+        """Objets à acheter sur un hôtel des ventes et revendre sur l'autre, du plus rentable (à l'unité, au prix le
+        plus bas de chaque côté, commission de l'hôtel où l'on revend déduite) au moins rentable. buy_neutral : acheter
+        au neutre, revendre au premier ; cuts : (commission du premier, commission du neutre)."""
+        buy, sell, cut = ("n", "l", cuts[0]) if buy_neutral else ("l", "n", cuts[1])
+        return self.conn.execute(
+            f"""SELECT i.id AS item_id, i.name, i.quality, i.class_name, i.subclass_name, ic.url AS icon,
+                      {buy}.min_price AS buy_price, {buy}.quantity AS buy_quantity,
+                      {sell}.min_price AS sell_price, {sell}.quantity AS sell_quantity,
+                      CAST({sell}.min_price * (1 - ?) AS INTEGER) - {buy}.min_price AS gain,
+                      COALESCE(s.sold, 0) AS sold
+               FROM ah_latest l JOIN ah_neutral_latest n ON n.item_id = l.item_id
+               JOIN ah_items i ON i.id = l.item_id LEFT JOIN item_icons ic ON ic.item_id = l.item_id
+               LEFT JOIN (SELECT item_id, SUM(sold) AS sold FROM ah_sales WHERE ts >= ? GROUP BY item_id) s
+                 ON s.item_id = l.item_id
+               WHERE CAST({sell}.min_price * (1 - ?) AS INTEGER) - {buy}.min_price >= ?
+               ORDER BY gain DESC LIMIT ?""",
+            (cut, int(time.time()) - 86400, cut, min_gain, limit),
+        ).fetchall()
 
     def compact_ah_prices(self, now: int, hourly_days: int = 7, keep_days: int = 90) -> None:
         """Au-delà de `hourly_days`, un relevé par jour (plus bas prix du jour, moyennes du reste) ; au-delà de
@@ -1202,6 +1256,16 @@ class Database:
             )
             self.conn.execute("DELETE FROM ah_prices WHERE ts < ? AND ts % 86400 != 0", (cutoff,))
             self.conn.execute("DELETE FROM ah_prices WHERE ts < ?", (now - keep_days * 86400,))
+            # Même règle pour l'hôtel des ventes neutre.
+            self.conn.execute(
+                """INSERT OR REPLACE INTO ah_neutral_prices (item_id, ts, min_price, median_price, quantity, listings)
+                   SELECT item_id, ts / 86400 * 86400, MIN(min_price), CAST(AVG(median_price) AS INTEGER),
+                          CAST(AVG(quantity) AS INTEGER), CAST(AVG(listings) AS INTEGER)
+                   FROM ah_neutral_prices WHERE ts < ? AND ts % 86400 != 0 GROUP BY item_id, ts / 86400""",
+                (cutoff,),
+            )
+            self.conn.execute("DELETE FROM ah_neutral_prices WHERE ts < ? AND ts % 86400 != 0", (cutoff,))
+            self.conn.execute("DELETE FROM ah_neutral_prices WHERE ts < ?", (now - keep_days * 86400,))
 
     def store_ah_sales(self, ts: int, sold: dict[int, int]) -> None:
         """Ventes estimées sur l'heure `ts` (plusieurs relevés dans la même heure s'additionnent)."""
@@ -1513,12 +1577,15 @@ class Database:
                 out[item] = sold or 0
         return out
 
-    def addon_prices(self, now: int) -> list[tuple[int, int, int, int]]:
-        """[(objet, prix le plus bas, prix médian, ventes estimées sur 24 h)] du dernier relevé de l'HdV."""
+    def addon_prices(self, now: int) -> list[tuple[int, int, int, int, int]]:
+        """[(objet, prix le plus bas, prix médian, ventes estimées sur 24 h, prix le plus bas à l'HdV neutre ou 0)]
+        du dernier relevé de l'HdV."""
         rows = self.conn.execute(
-            """SELECT l.item_id, l.min_price, l.median_price, COALESCE(s.sold, 0) FROM ah_latest l
+            """SELECT l.item_id, l.min_price, l.median_price, COALESCE(s.sold, 0), COALESCE(n.min_price, 0)
+               FROM ah_latest l
                LEFT JOIN (SELECT item_id, SUM(sold) AS sold FROM ah_sales WHERE ts >= ? GROUP BY item_id) s
                  ON s.item_id = l.item_id
+               LEFT JOIN ah_neutral_latest n ON n.item_id = l.item_id
                ORDER BY l.item_id""",
             (now - 86400,),
         )

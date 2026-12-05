@@ -313,7 +313,7 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         snapshot = db.ah_snapshot_time() or 0
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
         etag = (f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}-'
-                f'{db.commerce_version()}"')
+                f'{db.commerce_version()}-{db.ah_neutral_snapshot_time() or 0}"')
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
@@ -361,7 +361,7 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
-        data = {"ts": snapshot, "generated": now, "items": [list(r) for r in db.addon_prices(now)]}
+        data = {"ts": snapshot, "generated": now, "items": [list(r[:4]) for r in db.addon_prices(now)]}
         response = web.Response(
             text=json.dumps(data, separators=(",", ":")), content_type="application/json", headers={"ETag": etag}
         )

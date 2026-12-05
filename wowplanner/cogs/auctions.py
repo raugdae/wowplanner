@@ -24,7 +24,7 @@ from discord.ext import commands, tasks
 from ..armory import ArmoryError
 from ..auctions import (
     HOURLY_DAYS, KEEP_DAYS, SALES_MAX_GAP, ListingState, aggregate, estimate_sales, listing_state, load_listing,
-    parse_item_detail, parse_search_item, save_listing,
+    neutral_house, parse_item_detail, parse_search_item, save_listing,
 )
 
 if TYPE_CHECKING:
@@ -53,6 +53,8 @@ class AuctionCog(commands.Cog):
         self._listing: ListingState | None = None  # annonces du dernier relevé, pour estimer les ventes
         # Objets en vente que Blizzard ne connaît pas (404) : plus redemandés jusqu'au prochain démarrage.
         self._not_found: set[int] = set()
+        # Hôtel des ventes neutre (Baie-du-Butin) comparé au premier : None = pas encore cherché, 0 = aucun.
+        self._neutral: int | None = getattr(bot.config, "neutral_house_id", 0)
         data_dir = getattr(bot.config, "data_dir", None)
         self._listing_path = data_dir / "ah_listing.bin" if data_dir else None
         if self._listing_path is not None:
@@ -100,6 +102,7 @@ class AuctionCog(commands.Cog):
         client = armory.client
         cfg = self.bot.config
         text = await self._snapshot(client, cfg.auction_ruleset, cfg.auction_house_id)
+        text += await self._neutral_snapshot(client, cfg.auction_ruleset, cfg.auction_house_id)
         await self._catalog(client)
         await self._unknown_items(client)
         icons = self.db.ah_missing_icons(ICONS_PER_RUN)
@@ -134,6 +137,39 @@ class AuctionCog(commands.Cog):
         self.db.set_setting("ah_data_version", key)
         log.info("Hôtel des ventes %s : %d objets relevés%s", house, len(points), sales)
         return f"{len(points)} objets relevés{sales}"
+
+    async def _neutral_snapshot(self, client, ruleset: int, house: int) -> str:
+        """Relevé de l'hôtel des ventes neutre (Baie-du-Butin), pour comparer : prix seulement, pas de ventes."""
+        if self._neutral is None:  # trouvé dans la liste de Blizzard : même rang que le premier dans sa famille
+            try:
+                index = await client.get(f"/data/wow/ruleset/{ruleset}/auctions/", "dynamic-forever")
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                log.info("Liste des hôtels des ventes injoignable : %s", exc)
+                return ""
+            self._neutral = neutral_house(index, house) or 0
+            log.info("Hôtel des ventes neutre comparé : %s", self._neutral or "aucun trouvé")
+        if not self._neutral:
+            return ""
+        website = getattr(self.bot, "website", None)
+        if website is not None:
+            website.neutral_house = self._neutral
+        try:
+            items, items_date = await client.auctions(ruleset, self._neutral, commodities=False)
+            goods, goods_date = await client.auctions(ruleset, self._neutral, commodities=True)
+        except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            log.info("Hôtel des ventes neutre injoignable : %s", exc)
+            return ", neutre injoignable"
+        key = f"{int(items_date or 0)}:{int(goods_date or 0)}"
+        if items_date and goods_date and self.db.get_setting("ah_neutral_data_version") == key:
+            return ""
+        points = aggregate([*(items.get("auctions") or []), *(goods.get("auctions") or [])])
+        if not points:
+            return ", neutre vide"
+        dates = [d for d in (items_date, goods_date) if d]
+        stamp = max(dates) if dates else time.time()  # date des données chez Blizzard
+        self.db.store_ah_snapshot(int(stamp) // 3600 * 3600, points, neutral=True)
+        self.db.set_setting("ah_neutral_data_version", key)
+        return f", neutre {self._neutral} : {len(points)} objets"
 
     async def _estimate_sales(self, state: ListingState) -> str:
         """Ventes depuis le relevé précédent, rangées dans l'heure du milieu de l'intervalle."""

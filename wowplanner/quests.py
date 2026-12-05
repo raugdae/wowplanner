@@ -517,7 +517,8 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
     ]
     for row in prices.get("items") or []:
         item, low, median, sold = (int(v) for v in row[:4])
-        lines.append(f"[{item}]={{{low},{median},{sold}}},")
+        neutral = int(row[4]) if len(row) > 4 and row[4] else 0  # plus bas à l'HdV neutre (Baie-du-Butin)
+        lines.append(f"[{item}]={{{low},{median},{sold}{f',{neutral}' if neutral else ''}}},")
     lines.append("},")
 
     lines.append("dungeons = {")

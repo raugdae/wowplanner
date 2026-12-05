@@ -91,6 +91,7 @@ class WebSite:
         self.actions: Any = None
         # Hôtel des ventes suivi (AUCTION_HOUSE_ID) ; 0 = page Hôtel des ventes désactivée.
         self.auction_house = 0
+        self.neutral_house = 0  # hôtel des ventes neutre comparé (Baie-du-Butin), trouvé au premier relevé
         # Accès invité (voir enable_guest) : clé du lien caché et mot de passe ; vides = désactivé.
         self._guest_key = ""
         self._guest_password = ""
