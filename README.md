@@ -588,7 +588,7 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   point est noté dans `WowPlannerDB.nodes[carte]` (`C_Map.GetPlayerMapPosition`, commun aux persos du compte) ; même
   nom à moins de 15 mètres (`C_Map.GetMapWorldSize`) = même point, compté une fois de plus. Affichage sur la carte du
   monde (canevas de `WorldMapFrame`, case « Récolte » en haut à droite, Maj + clic droit pour oublier un point) et sur
-  la minimap (diamètre en mètres selon le zoom, dehors ou à l'intérieur, rotation avec `GetPlayerFacing`). Chaque
+  la minimap (diamètre en mètres selon le zoom, dehors ou à l'intérieur, rotation avec `GetPlayerFacing` ; anneau `ring.tga` coloré selon le type, vide au milieu, pour laisser voir le pistage du jeu). Chaque
   point est envoyé au site par le client (`nodes` de l'envoi de l'inventaire, seulement les points changés depuis le dernier
   envoi) : le site les met en commun (`gather.py`, table `gather_nodes`, même fusion à 15 mètres, sans garder qui les a
   relevés) et les redonne à l'addon (bloc `nodes` de `Data.lua`), affichés avec un liseré gris ; Maj + clic droit sur

@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.10.2", None, (
+        "Points de récolte sur la minimap : un petit anneau de couleur (vert pour les herbes, orange pour les filons, "
+        "doré pour les coffres), vide au milieu, à la place de l'icône : le cercle jaune du pistage reste bien visible. "
+        "Ceux de la guilde sont plus pâles.",
+    )),
     News(date(2026, 12, 6), "1.10.1", None, (
         "Points de récolte : ils s'affichent enfin sur la carte du monde (ils étaient cachés sous le fond de la carte). "
         "Si ce n'est toujours pas le cas, <code>/wp recolte test</code> donne de quoi trouver la panne.",

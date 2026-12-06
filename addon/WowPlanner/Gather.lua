@@ -12,11 +12,13 @@ ns = ns or {}
 
 local MERGE_YARDS = 15
 local PIN_SIZE = 14       -- taille des points sur la carte du monde (à l'écran)
-local MINI_SIZE = 11      -- taille des points sur la minimap
+local MINI_SIZE = 12      -- taille des points sur la minimap
 -- Le jeu dessine ses points de pistage (cercle jaune d'une herbe ou d'un filon présent) avec le fond de la minimap :
--- un cadre posé sur la minimap passe forcément au-dessus. Nos points y sont donc à demi transparents, pour que le
--- cercle jaune reste visible à travers.
-local MINI_ALPHA = 0.55
+-- un cadre posé sur la minimap passe forcément au-dessus. Sur la minimap, nos points sont donc des anneaux vides
+-- (ring.tga, couleur du type), et le cercle jaune reste visible au milieu ; ceux de la guilde sont plus pâles.
+local RING = "Interface\\AddOns\\WowPlanner\\ring"
+local RING_COLORS = { herb = { 0.25, 1, 0.3 }, mine = { 1, 0.6, 0.2 }, chest = { 1, 0.85, 0.2 } }
+local GUILD_ALPHA = 0.6
 local MINIMAP_EVERY = 0.05
 local ORDER = { "herb", "mine", "chest" }
 local KINDS = {
@@ -263,11 +265,13 @@ local function newPin(parent, world)
   pin.world, pin.wowPlannerPin = world, true
   pin.icon = pin:CreateTexture(nil, "OVERLAY")
   pin.icon:SetAllPoints(pin)
-  if pin.icon.SetTexCoord then pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
-  -- Liseré : doré pour les points du compte, gris pour ceux de la guilde.
-  pin.border = pin:CreateTexture(nil, "BACKGROUND")
-  pin.border:SetPoint("TOPLEFT", pin, "TOPLEFT", -1, 1)
-  pin.border:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", 1, -1)
+  if world then
+    if pin.icon.SetTexCoord then pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+    -- Liseré : doré pour les points du compte, gris pour ceux de la guilde.
+    pin.border = pin:CreateTexture(nil, "BACKGROUND")
+    pin.border:SetPoint("TOPLEFT", pin, "TOPLEFT", -1, 1)
+    pin.border:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", 1, -1)
+  end
   pin:SetScript("OnEnter", showTooltip)
   pin:SetScript("OnLeave", function() if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end end)
   if world then
@@ -289,12 +293,18 @@ local function place(pool, i, parent, world, node, map, size, level)
     pool[i] = pin
   end
   pin.node, pin.map = node, map
-  pin.icon:SetTexture(KINDS[node.kind].icon)
-  if pin.border.SetColorTexture then
-    if node.guild then pin.border:SetColorTexture(0.6, 0.6, 0.6, 0.9) else pin.border:SetColorTexture(1, 0.82, 0, 1) end
+  if world then
+    pin.icon:SetTexture(KINDS[node.kind].icon)
+    if pin.border.SetColorTexture then
+      if node.guild then pin.border:SetColorTexture(0.6, 0.6, 0.6, 0.9) else pin.border:SetColorTexture(1, 0.82, 0, 1) end
+    end
+  else
+    local c = RING_COLORS[node.kind]
+    pin.icon:SetTexture(RING)
+    if pin.icon.SetVertexColor then pin.icon:SetVertexColor(c[1], c[2], c[3]) end
   end
   pin:SetSize(size, size)
-  if pin.SetAlpha then pin:SetAlpha(world and 1 or MINI_ALPHA) end
+  if pin.SetAlpha then pin:SetAlpha((not world and node.guild) and GUILD_ALPHA or 1) end
   if pin.SetFrameLevel then
     pin:SetFrameLevel(level or ((parent.GetFrameLevel and parent:GetFrameLevel() or 0) + 20))
   end
