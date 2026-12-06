@@ -170,6 +170,12 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
     db.conn.execute(
         "INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (?, 'Elwyn', 'mage', 'humain', 0)",
         (uid,))
+    # Objets récoltés (icônes de la carte) : la plante porte le nom du point, le filon donne son minerai.
+    db.conn.executemany("INSERT INTO ah_items (id, name, search, quality) VALUES (?, ?, 'x', 'COMMON')",
+                        [(765, "Feuillargent"), (2770, "Minerai de cuivre")])
+    db.conn.executemany("INSERT INTO item_icons (item_id, url) VALUES (?, ?)",
+                        [(765, "https://render.worldofwarcraft.com/forever-eu/icons/56/inv_misc_herb_10.jpg"),
+                         (2770, "https://render.worldofwarcraft.com/eu/icons/56/inv_ore_copper_01.jpg")])
     db.conn.commit()
     token = "wp_test"
     db.set_addon_token(uid, hash_token(token), now)
@@ -214,6 +220,10 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
     # Sans connexion Discord configurée, les pages des membres sont ouvertes.
     assert status == 200 and "/recolte/zone/1429" in page and "/recolte/zone/1437" in page and "Forêt d&#x27;Elwynn" in page
     status, zone = got["zone"]
-    assert status == 200 and zone.count('class="dot"') == 1 and zone.count('class="dot dim"') == 2
+    # Icônes : Feuillargent en avant, le filon (icône du minerai) estompé, le coffre (sans icône) en point estompé.
+    assert status == 200 and zone.count('class="pin"') == 1 and zone.count('class="pin dim"') == 1
+    assert zone.count('class="dot dim"') == 1 and 'class="dot"' not in zone
+    assert "https://render.worldofwarcraft.com/eu/icons/56/inv_misc_herb_10.jpg" in zone  # CDN principal
+    assert "inv_ore_copper_01.jpg" in zone and "inv_misc_herb_10.jpg" in page
     assert "/static/zones/1429.webp" in zone
     db.close()

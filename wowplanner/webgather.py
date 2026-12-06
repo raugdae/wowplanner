@@ -9,7 +9,8 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from .gather import KIND_ICONS, KINDS, ZONES_DIR, map_name, zones
+from .armory import icon_url
+from .gather import KIND_ICONS, KINDS, ZONES_DIR, item_names, map_name, zones
 from .webui import esc
 
 if TYPE_CHECKING:
@@ -27,6 +28,10 @@ STYLE = """<style>
 .gather .dot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
   border:1px solid #000;box-shadow:0 0 0 1px rgba(255,255,255,.6);cursor:help}
 .gather .dot.dim{opacity:.25;width:7px;height:7px;margin:-3.5px 0 0 -3.5px}
+.gather .pin{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:4px;cursor:help;
+  border:1px solid #000;box-shadow:0 0 0 1px var(--kind,#fff),0 1px 3px rgba(0,0,0,.7)}
+.gather .pin.dim{opacity:.3;width:12px;height:12px;margin:-6px 0 0 -6px}
+.gather .res-icon{width:16px;height:16px;vertical-align:-3px;margin-right:4px;border-radius:3px}
 .gather .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0}
 .gather .legend a.active{font-weight:700}
 .gather .swatch{display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #000;margin-right:4px}
@@ -58,6 +63,26 @@ class GatherPages:
         return web.FileResponse(path, headers={"Content-Type": "image/webp", "Cache-Control": "public, max-age=604800"})
 
     # ------------------------------------------------------------ morceaux communs
+
+    def _icons(self, pairs: set[tuple[str, str]]) -> dict[tuple[str, str], str]:
+        """Icône de l'objet récolté sur chaque point (herbe, minerai) : (type, nom du point) -> adresse."""
+        candidates = {pair: item_names(pair[1], pair[0]) for pair in pairs if pair[0] != "chest"}
+        rows = self.site.db.ah_items_by_name({n for names in candidates.values() for n in names})
+        out = {}
+        for pair, names in candidates.items():
+            for n in names:
+                row = rows.get(n.lower())
+                if row is not None and row["icon"] and str(row["icon"]).startswith("https://"):
+                    out[pair] = icon_url(row["icon"])
+                    break
+        return out
+
+    @staticmethod
+    def _small(icons: dict[tuple[str, str], str], kind: str, name: str) -> str:
+        url = icons.get((kind, name))
+        if url:
+            return f'<img class="res-icon" src="{esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">'
+        return f'<span class="swatch" style="background:{COLORS[kind]}"></span>'
 
     def _filters(self, rows: list[Any], resource: str, kind: str, action: str) -> str:
         totals: dict[tuple[str, str], int] = {}
@@ -103,10 +128,12 @@ class GatherPages:
             z["names"][r["name"]] = z["names"].get(r["name"], 0) + r["nodes"]
             z["last"] = max(z["last"], r["last_ts"] or 0)
         known = zones()
+        icons = self._icons({(r["kind"], r["name"]) for r in rows if self._matches(r, resource, kind)})
+        kind_of = {r["name"]: r["kind"] for r in rows}
         lines = []
         for ui, z in sorted(per_zone.items(), key=lambda kv: (-kv[1]["nodes"], map_name(kv[0]))):
             top = sorted(z["names"].items(), key=lambda kv: -kv[1])[:4]
-            names = ", ".join(f"{esc(n)} ({c})" for n, c in top) + ("…" if len(z["names"]) > 4 else "")
+            names = ", ".join(f"{self._small(icons, kind_of[n], n)}{esc(n)} ({c})" for n, c in top)                 + ("…" if len(z["names"]) > 4 else "")
             continent = known.get(ui, {}).get("continent", "Instance")
             when = datetime.fromtimestamp(z["last"], self.pages.tz).strftime("%d/%m/%Y") if z["last"] else "—"
             lines.append(
@@ -148,19 +175,26 @@ s'affichent aussi sur ta carte et ta minimap (<code>/wp recolte</code>).</p>
         for n in nodes:
             counts[(n["kind"], n["name"])] = counts.get((n["kind"], n["name"]), 0) + 1
         here = f"/recolte/zone/{ui}"
+        icons = self._icons(set(counts))
         legend = []
         for (k, name), c in sorted(counts.items(), key=lambda kv: (list(KINDS).index(kv[0][0]), kv[0][1].lower())):
             active = " active" if name == resource else ""
-            legend.append(f'<a class="{active.strip()}" href="{esc(_url(here, r=name))}"><span class="swatch" '
-                          f'style="background:{COLORS[k]}"></span>{esc(name)} ({c})</a>')
+            legend.append(f'<a class="{active.strip()}" href="{esc(_url(here, r=name))}">'
+                          f'{self._small(icons, k, name)}{esc(name)} ({c})</a>')
         filtered = bool(resource or kind)
         dots = []
         for n in nodes:
             on = self._matches(n, resource, kind)
             tip = f'{n["name"]} · relevé {n["hits"]} fois'
-            dots.append(f'<span class="dot{"" if on or not filtered else " dim"}" title="{esc(tip)}" '
-                        f'style="left:{n["x"] * 100:.2f}%;top:{n["y"] * 100:.2f}%;background:{COLORS[n["kind"]]}">'
-                        '</span>')
+            dim = "" if on or not filtered else " dim"
+            where = f'left:{n["x"] * 100:.2f}%;top:{n["y"] * 100:.2f}%'
+            url = icons.get((n["kind"], n["name"]))
+            if url:  # icône de la plante ou du minerai, liseré de la couleur du type
+                dots.append(f'<img class="pin{dim}" src="{esc(url)}" alt="" title="{esc(tip)}" loading="lazy" '
+                            f'referrerpolicy="no-referrer" style="{where};--kind:{COLORS[n["kind"]]}">')
+            else:
+                dots.append(f'<span class="dot{dim}" title="{esc(tip)}" style="{where};background:{COLORS[n["kind"]]}">'
+                            '</span>')
         zone = zones().get(ui)
         if zone:
             picture = (f'<div class="zone-map"><img src="/static/zones/{ui}.webp" width="{zone["w"]}" '

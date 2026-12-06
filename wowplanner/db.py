@@ -1279,6 +1279,20 @@ class Database:
             return list(self.conn.execute("SELECT * FROM gather_nodes ORDER BY map, kind, name, id"))
         return list(self.conn.execute("SELECT * FROM gather_nodes WHERE map = ? ORDER BY kind, name, id", (map_id,)))
 
+    def ah_items_by_name(self, names: set[str]) -> dict[str, sqlite3.Row]:
+        """Objets du catalogue par nom exact (sans tenir compte de la casse) : nom en minuscules -> ligne."""
+        wanted = sorted({n.lower() for n in names if n})
+        out: dict[str, sqlite3.Row] = {}
+        for start in range(0, len(wanted), 500):
+            chunk = wanted[start:start + 500]
+            marks = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                    f"""SELECT i.id, i.name, i.quality, ic.url AS icon FROM ah_items i
+                        LEFT JOIN item_icons ic ON ic.item_id = i.id WHERE lower(i.name) IN ({marks}) ORDER BY i.id""",
+                    chunk):
+                out.setdefault(r["name"].lower(), r)
+        return out
+
     def gather_summary(self) -> list[sqlite3.Row]:
         """Nombre de points par ressource et par carte (page Récolte)."""
         return list(self.conn.execute(

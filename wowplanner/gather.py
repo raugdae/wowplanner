@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -97,6 +98,25 @@ def parse_nodes(raw: Any) -> list[Node]:
         if ui <= 0 or not (0 < x < 1 and 0 < y < 1) or kind not in KINDS or not name or len(name) > MAX_NAME:
             continue
         out.append(Node(ui, round(x, 4), round(y, 4), name, kind, t))
+    return out
+
+
+METALS = ("vrai-argent", "sombrefer", "mithril", "thorium", "cuivre", "étain", "argent", "fer", "or",
+          "copper", "tin", "silver", "iron", "gold", "truesilver", "dark iron")
+
+
+def item_names(name: str, kind: str) -> list[str]:
+    """Noms possibles de l'objet récolté sur un point, pour son icône : une herbe porte le nom de la plante
+    (« Feuillargent ») ; un filon donne son minerai (« Filon de cuivre », « Petite veine de thorium » → « Minerai de
+    cuivre », « Minerai de thorium »). Le nom du point lui-même est essayé en premier."""
+    out = [name]
+    if kind == "mine":
+        low = name.lower()
+        for metal in METALS:
+            if re.search(r"(?:^|[\s'’-])" + re.escape(metal) + "$", low):
+                elided = metal[0] in "aeiouéè"
+                out += [f"Minerai {'d' + chr(39) if elided else 'de '}{metal}", f"{metal.title()} Ore"]
+                break
     return out
 
 
