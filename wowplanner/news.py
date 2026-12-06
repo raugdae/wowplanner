@@ -34,6 +34,15 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.7.0", "1.8.0", (
+        "<b>À l'hôtel des ventes</b>, un panneau WoW Planner à droite de la fenêtre : le moins cher maintenant, un "
+        "<b>prix de vente conseillé</b> (avec un avertissement s'il est bien sous le prix habituel), les prix du site "
+        "et de Baie-du-Butin pour l'objet cherché ou mis en vente. <code>/wp hdv</code> le masque.",
+        "Bouton <b>Relever tout l'HdV</b> (une fois toutes les 15 minutes, règle du jeu) : les prix servent tout de "
+        "suite dans tes infobulles, et le client les envoie au site pour toute la guilde.",
+        "Listes d'achat : objets demandés par les commissions Commerce, et meilleurs écarts avec l'autre hôtel des "
+        "ventes. Clic : recherche à l'HdV (marche aussi depuis la fenêtre Commerce).",
+    )),
     News(date(2026, 12, 5), "1.6.2", None, (
         "<b>Baie-du-Butin</b> : l'hôtel des ventes neutre est séparé de celui de l'Alliance. Son prix s'affiche dans "
         "les infobulles, avec l'écart en %, et la page <a href=\"/hdv/ecarts\">Écarts</a> du site montre ce qui "

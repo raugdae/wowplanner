@@ -186,6 +186,16 @@ CREATE TABLE IF NOT EXISTS ah_neutral_prices (
     listings     INTEGER NOT NULL,
     PRIMARY KEY (item_id, ts)
 ) WITHOUT ROWID;
+-- Dernier relevé fait en jeu par l'addon (toute la liste de l'HdV d'un coup), par hôtel (« alliance », « neutral ») :
+-- plus récent que celui de l'API, son prix le plus bas passe devant dans l'addon et sur la fiche des objets.
+CREATE TABLE IF NOT EXISTS ah_ingame (
+    house        TEXT    NOT NULL,
+    item_id      INTEGER NOT NULL,
+    ts           INTEGER NOT NULL,
+    min_price    INTEGER NOT NULL,
+    quantity     INTEGER NOT NULL,
+    PRIMARY KEY (house, item_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ah_favorites (
     user_id INTEGER NOT NULL,
     item_id INTEGER NOT NULL,
@@ -1208,6 +1218,26 @@ class Database:
                 rows,
             )
 
+    def store_ingame_scan(self, house: str, ts: int, items: dict[int, tuple[int, int]]) -> bool:
+        """Relevé complet fait en jeu : remplace le précédent du même hôtel s'il est plus récent. False : ignoré."""
+        if ts <= (self.ah_ingame_time(house) or 0):
+            return False
+        with self.conn:
+            self.conn.execute("DELETE FROM ah_ingame WHERE house = ?", (house,))
+            self.conn.executemany(
+                "INSERT INTO ah_ingame (house, item_id, ts, min_price, quantity) VALUES (?, ?, ?, ?, ?)",
+                [(house, item, ts, price, qty) for item, (price, qty) in items.items()],
+            )
+        return True
+
+    def ah_ingame_time(self, house: str) -> int | None:
+        row = self.conn.execute("SELECT MAX(ts) FROM ah_ingame WHERE house = ?", (house,)).fetchone()
+        return row[0] if row and row[0] else None
+
+    def ah_ingame(self, item_id: int) -> dict[str, sqlite3.Row]:
+        """Dernier relevé en jeu d'un objet, par hôtel (absent : pas en vente lors du relevé, ou jamais relevé)."""
+        return {r["house"]: r for r in self.conn.execute("SELECT * FROM ah_ingame WHERE item_id = ?", (item_id,))}
+
     def ah_neutral_snapshot_time(self) -> int | None:
         row = self.conn.execute("SELECT MAX(ts) FROM ah_neutral_latest").fetchone()
         return row[0] if row and row[0] else None
@@ -1579,13 +1609,17 @@ class Database:
 
     def addon_prices(self, now: int) -> list[tuple[int, int, int, int, int]]:
         """[(objet, prix le plus bas, prix médian, ventes estimées sur 24 h, prix le plus bas à l'HdV neutre ou 0)]
-        du dernier relevé de l'HdV."""
+        du dernier relevé de l'HdV. Un relevé fait en jeu plus récent que celui de l'API donne le prix le plus bas."""
         rows = self.conn.execute(
-            """SELECT l.item_id, l.min_price, l.median_price, COALESCE(s.sold, 0), COALESCE(n.min_price, 0)
+            """SELECT l.item_id, CASE WHEN g.ts > l.ts THEN g.min_price ELSE l.min_price END, l.median_price,
+                      COALESCE(s.sold, 0),
+                      CASE WHEN gn.ts > COALESCE(n.ts, 0) THEN gn.min_price ELSE COALESCE(n.min_price, 0) END
                FROM ah_latest l
                LEFT JOIN (SELECT item_id, SUM(sold) AS sold FROM ah_sales WHERE ts >= ? GROUP BY item_id) s
                  ON s.item_id = l.item_id
                LEFT JOIN ah_neutral_latest n ON n.item_id = l.item_id
+               LEFT JOIN ah_ingame g ON g.house = 'alliance' AND g.item_id = l.item_id
+               LEFT JOIN ah_ingame gn ON gn.house = 'neutral' AND gn.item_id = l.item_id
                ORDER BY l.item_id""",
             (now - 86400,),
         )

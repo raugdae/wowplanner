@@ -503,9 +503,18 @@ def lua_string(text: str) -> str:
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n").replace("\r", "") + '"'
 
 
+def lua_gaps(buy_here: list[Any], buy_neutral: list[Any]) -> str:
+    """Bloc « gaps » de Data.lua : les meilleurs écarts entre l'HdV de l'Alliance et Baie-du-Butin (Database.ah_gaps),
+    a = acheter à l'Alliance pour revendre au neutre, n = l'inverse : {objet, achat, revente, gain à l'unité, nom}."""
+    def rows(found: list[Any]) -> str:
+        return ",".join(f"{{{int(r['item_id'])},{int(r['buy_price'])},{int(r['sell_price'])},{int(r['gain'])},"
+                        f"{lua_string(str(r['name']))}}}" for r in found)
+    return f"gaps = {{ a = {{{rows(buy_here)}}}, n = {{{rows(buy_neutral)}}} }},"
+
+
 def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]],
              places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None,
-             spells: list[int] | None = None, commerce: str | None = None) -> str:
+             spells: list[int] | None = None, commerce: str | None = None, gaps: str | None = None) -> str:
     """Data.lua complet de l'addon : prix de l'HdV (même format qu'avant) et quêtes de donjon.
 
     quests : id -> {"title", "area_id", "faction", "quest_level", "min_level", "npc_name", "zone", "map_id", "x", "y",
@@ -588,5 +597,7 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
     lines.append(f"spells = {{{','.join(str(int(i)) for i in spells or [])}}},")
     if commerce:  # bloc déjà prêt (commerce.lua_commerce)
         lines.append(commerce)
+    if gaps:  # bloc déjà prêt (lua_gaps)
+        lines.append(gaps)
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

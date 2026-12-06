@@ -12,6 +12,7 @@ annonces SHORT et MEDIUM qui disparaissent sont ignorées (expiration possible) 
 from __future__ import annotations
 
 import os
+import re
 import struct
 from array import array
 from dataclasses import dataclass
@@ -45,6 +46,47 @@ def neutral_house(index: dict[str, Any], main: int) -> int | None:
     neutral = sorted(i for i, n in houses if any(k in n for k in _NEUTRAL_NAMES))
     rank = family.index(main)
     return neutral[rank] if rank < len(neutral) and neutral[rank] != main else None
+
+
+# Relevés faits en jeu par l'addon (C_AuctionHouse.ReplicateItems) : hôtels acceptés (celui du site est celui de
+# l'Alliance), âge maximal, nombre d'objets maximal.
+INGAME_HOUSES = ("alliance", "neutral")
+INGAME_MAX_AGE = 2 * 86400
+INGAME_MAX_ITEMS = 50000
+_SCAN_ENTRY = re.compile(r"(\d{1,7}):(\d{1,12}):(\d{1,7})")
+
+
+@dataclass(frozen=True)
+class IngameScan:
+    house: str  # « alliance » ou « neutral » (Baie-du-Butin, Gadgetzan, Long-guet)
+    ts: int
+    character: str  # perso qui a fait le relevé (vérifié par le site, jamais gardé)
+    items: dict[int, tuple[int, int]]  # objet → (prix le plus bas à l'unité, quantité en vente)
+
+
+def parse_ingame_scans(raw: Any, now: int) -> list[IngameScan]:
+    """Relevés de l'HdV envoyés par le client : [{"house", "ts", "char", "data": "objet:prix:quantité,…"}]. Les
+    relevés illisibles, trop vieux, dans le futur ou d'un autre hôtel (la Horde) sont ignorés."""
+    out = []
+    for entry in raw if isinstance(raw, list) else []:
+        if not isinstance(entry, dict) or entry.get("house") not in INGAME_HOUSES:
+            continue
+        try:
+            ts = int(entry.get("ts") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not now - INGAME_MAX_AGE <= ts <= now + 300 or not isinstance(entry.get("data"), str):
+            continue
+        items: dict[int, tuple[int, int]] = {}
+        for m in _SCAN_ENTRY.finditer(entry["data"]):
+            item, price, qty = int(m[1]), int(m[2]), int(m[3])
+            if item > 0 and price > 0 and qty > 0:
+                items[item] = (price, qty)
+            if len(items) >= INGAME_MAX_ITEMS:
+                break
+        if items:
+            out.append(IngameScan(entry["house"], ts, str(entry.get("char") or "")[:40], items))
+    return out
 
 
 @dataclass(frozen=True)

@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -455,7 +455,17 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank": counts(entry["bank"]) if isinstance(entry.get("bank"), dict) else None,
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
         })
-    return {"client": VERSION, "characters": out, "hunt": hunt_payload(db)}
+    return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db)}
+
+
+def scans_payload(db: Any) -> list[dict[str, Any]]:
+    """Relevés de l'HdV faits en jeu (WowPlannerDB.scans : hôtel → {ts, char, data = "objet:prix:quantité,…"})."""
+    scans = db.get("scans") if isinstance(db, dict) else None
+    out = []
+    for house, entry in (scans or {}).items() if isinstance(scans, dict) else ():
+        if isinstance(entry, dict) and isinstance(entry.get("data"), str) and entry.get("ts"):
+            out.append({"house": str(house), "ts": entry["ts"], "char": entry.get("char"), "data": entry["data"]})
+    return out
 
 
 def spells_payload(saved: dict[str, Any]) -> dict[str, Any] | None:
@@ -967,12 +977,17 @@ class Sync:
             if not payload["characters"]:
                 self.settings.sent[key] = mtime
                 continue
+            # Un relevé de l'HdV ne part qu'une fois (il pèse plus lourd que le reste).
+            payload["scans"] = [s for s in payload["scans"]
+                                if self.settings.sent.get(f"hdv|{s['house']}") != s["ts"]]
             try:
                 result = json.loads(api.request("POST", "/api/addon/inventaire", payload)[2])
             except ApiError as exc:
                 self.log(f"Inventaire non envoyé : {exc}")
                 return
             self.settings.sent[key] = mtime
+            for s in payload["scans"]:
+                self.settings.sent[f"hdv|{s['house']}"] = s["ts"]
             self.settings.save()
             if result.get("updated"):
                 self.log("Inventaire envoyé : " + ", ".join(result["updated"]) + ".")
@@ -985,6 +1000,8 @@ class Sync:
                 self.log(f"🔎 Chasse au trésor : {hunt['discovered']} quête(s) repérée(s) pour la première fois{extra} !")
             if hunt.get("links"):
                 self.log(f"🔗 Chasse au trésor : {hunt['links']} suite(s) de quêtes découverte(s) !")
+            if (result.get("scans") or {}).get("stored"):
+                self.log(f"🏷️ Relevé de l'hôtel des ventes envoyé au site ({result['scans']['items']} objets).")
             if (result.get("loot") or {}).get("new"):
                 self.log(f"💎 Chasse au butin : {result['loot']['new']} objet(s) de boss relevé(s) pour la première fois !")
 

@@ -462,6 +462,12 @@ déduite : 5 % / 15 %, taux de Classic, `auctions.FACTION_CUT` / `NEUTRAL_CUT`) 
 des prix de `Data.lua`). Son numéro est trouvé tout seul (`auctions.neutral_house` : même rang que `AUCTION_HOUSE_ID`
 dans sa famille, 117 pour 111) ; `NEUTRAL_AUCTION_HOUSE_ID` le force, `0` désactive la comparaison.
 
+**Relevés faits en jeu** : l'addon relève toute la liste de l'HdV d'un coup (voir « Addon WoW et client local »), le
+client l'envoie avec l'inventaire (une seule fois par relevé), le site le garde s'il vient d'un perso du membre et
+qu'il est plus récent que le précédent (table `ah_ingame`, Alliance et neutre ; la Horde est ignorée). Plus récent que
+le relevé de l'API, son prix le plus bas passe devant dans `Data.lua` (le médian et les ventes restent ceux de l'API) ;
+la fiche d'un objet l'affiche pendant 24 h.
+
 Forever n'a pas de royaumes dans l'API : les hôtels des ventes sont rangés sous les « règles de jeu »
 (`/data/wow/ruleset/{n}/auctions/`, la même liste pour toutes les règles), 15 au total : Alliance 110, 111, 112,
 119, 123 ; Horde 113, 114, 115, 120, 124 ; Flots noirs (neutre) 116, 117, 118, 121, 125. Pour trouver le sien : mettre
@@ -558,6 +564,14 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   aujourd'hui, clic = recherche à l'HdV ouvert), les infobulles des commissions et des caisses, et le relevé de
   l'objet et de la quantité demandés par une commission (fenêtre de remise ou journal de quêtes : champ `need` de
   `hunt.quests`, envoyé tel quel par le client). Calculs faits par le site, bloc `commerce` de `Data.lua`.
+  `Auction.lua` : panneau collé à droite de la fenêtre de l'HdV (interface `C_AuctionHouse` de Forever ; `/wp hdv`
+  le masque) : bouton « Relever tout l'HdV » (`C_AuctionHouse.ReplicateItems`, une fois toutes les 15 minutes, lu par
+  morceaux de 2 000 annonces ; prix d'achat immédiat le plus bas à l'unité et quantité par objet, sans les vendeurs)
+  gardé dans `WowPlannerDB.scans` (hôtel `alliance` / `horde` / `neutral` d'après la zone → `{ts, char, data =
+  "objet:prix:quantité,…"}`) ; l'objet cherché ou mis en vente (moins cher hors de ses annonces, prix conseillé 1 pc
+  dessous, avertissement sous 70 % du médian du site, prix du site et du relevé) ; listes d'achat (objets des
+  commissions, bloc `gaps` de `Data.lua` : 15 meilleurs écarts avec l'autre HdV dans chaque sens), clic = recherche.
+  Infobulles : « Relevé en jeu » quand il est plus récent que les prix du site.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu

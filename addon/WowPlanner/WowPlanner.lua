@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.6.2"
+local VERSION = "1.7.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -209,6 +209,10 @@ local function onItem(tooltip)
   if not okCount then lastError, count = tostring(count), nil end
   local ok, err = pcall(priceLines, tooltip, id, count)
   if not ok then lastError = tostring(err) end
+  if db.settings.tooltip and ns.scanLines then  -- relevé de l'HdV fait en jeu (Auction.lua)
+    ok, err = pcall(ns.scanLines, tooltip, id)
+    if not ok then lastError = tostring(err) end
+  end
   if db.settings.tooltip and ns.commerceLines then  -- réputation Commerce (Commerce.lua)
     ok, err = pcall(ns.commerceLines, tooltip, id)
     if not ok then lastError = tostring(err) end
@@ -238,6 +242,8 @@ SlashCmdList.WOWPLANNER = function(text)
     if ns.toggleQuests then ns.toggleQuests() end
   elseif command == "commerce" or command == "reputation" or command == "réputation" then
     if ns.toggleCommerce then ns.toggleCommerce() end
+  elseif command == "hdv" or command == "ah" then
+    if ns.toggleAuctionPanel then ns.toggleAuctionPanel() end
   elseif command == "bouton" then
     if ns.toggleButton then ns.toggleButton() end
   elseif command == "reglages" or command == "réglages" or command == "options" then
@@ -305,7 +311,7 @@ SlashCmdList.WOWPLANNER = function(text)
     else
       say("pas de quêtes de donjon dans les données : client WoW Planner 1.3 ou plus, puis /wp maj.")
     end
-    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
+    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
     if lastError then say("dernière erreur d'infobulle (à signaler) : " .. lastError) end
   end

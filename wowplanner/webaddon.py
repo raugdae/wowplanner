@@ -30,11 +30,13 @@ from aiohttp import web
 from . import commerce, news
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
-from .quests import AREAS, lua_data, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
+from .auctions import FACTION_CUT, NEUTRAL_CUT, parse_ingame_scans
+from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
 from .webcommerce import CommercePages
 from .weblegal import REPO
+from .webauction import MIN_SELL_QUANTITY
 from .webui import COPY_SCRIPT, PAGE_TABS_SCRIPT, _VIEWER, esc, page_tabs
 
 if TYPE_CHECKING:
@@ -47,6 +49,8 @@ log = logging.getLogger(__name__)
 ADDON_DIR = Path(__file__).resolve().parent.parent / "addon" / "WowPlanner"
 CLIENT_URL = f"{REPO}/releases/latest"
 MAX_SPELLS = 5000  # textes de sorts par envoi (une lecture en jeu en donne quelques centaines)
+GAPS_IN_ADDON = 15  # écarts avec Baie-du-Butin listés dans l'addon, dans chaque sens
+GAPS_MIN_GAIN = 1000  # 10 pa à l'unité au moins
 
 
 def addon_version() -> str | None:
@@ -313,7 +317,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         snapshot = db.ah_snapshot_time() or 0
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
         etag = (f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}-'
-                f'{db.commerce_version()}-{db.ah_neutral_snapshot_time() or 0}"')
+                f'{db.commerce_version()}-{db.ah_neutral_snapshot_time() or 0}-{db.ah_ingame_time("alliance") or 0}-'
+                f'{db.ah_ingame_time("neutral") or 0}"')
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
@@ -322,8 +327,14 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         trade = None
         if db.commerce_writs():
             trade = commerce.lua_commerce(CommercePages(self.site, self.pages).data()[0])
+        gaps = None
+        if db.ah_neutral_snapshot_time():  # listes d'achat de l'addon à l'HdV (Auction.lua)
+            gaps = lua_gaps(*(
+                [r for r in db.ah_gaps(buy_neutral, (FACTION_CUT, NEUTRAL_CUT), GAPS_MIN_GAIN, 200)
+                 if r["sell_quantity"] >= MIN_SELL_QUANTITY][:GAPS_IN_ADDON]
+                for buy_neutral in (False, True)))
         text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read(),
-                        trade)
+                        trade, gaps)
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
@@ -423,6 +434,13 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             result["writs"] = {"seen": len(writs), "fixed": fixed}
             if fixed:
                 log.info("Commerce : %d commission(s) précisée(s) en jeu par %s", fixed, owner)
+        scans = parse_ingame_scans(payload.get("scans"), now)
+        names = {normalize(c.name) for c in characters}
+        stored = [s for s in scans if normalize(s.character.split("-")[0]) in names  # relevé d'un de ses persos
+                  and db.store_ingame_scan(s.house, s.ts, s.items)]
+        if stored:
+            result["scans"] = {"stored": len(stored), "items": sum(len(s.items) for s in stored)}
+            log.info("HdV : relevé en jeu reçu de %s (%s)", owner, ", ".join(s.house for s in stored))
         drops = parse_loot(payload.get("hunt"))
         new_loot = 0
         for group, boss, item, who in drops:

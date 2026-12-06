@@ -206,6 +206,7 @@ local function setColor(texture, r, g, b, a)
 end
 
 local function searchAuction(id)
+  if ns.searchAuction then return ns.searchAuction(id) end  -- Auction.lua : interface actuelle et ancienne
   local name = itemName(id)
   if not name then return false end
   if BrowseName and AuctionFrame and AuctionFrame:IsShown() then

@@ -677,6 +677,7 @@ autocomplete="off">
 <p class="sub">{esc(kind)}{esc(vendor)}</p></div></div>
 {now_block}
 {self._neutral_block(row)}
+{self._ingame_block(row)}
 {guild}
 {page_tabs(sections, "Fiche de l'objet")}"""
         title = row["name"] or f"Objet n° {item_id}"
@@ -691,6 +692,24 @@ autocomplete="off">
     def _gaps_link(self) -> str:
         return (' · ⚖️ <a href="/hdv/ecarts">Écarts avec Baie-du-Butin</a>'
                 if self.site.db.ah_neutral_snapshot_time() else "")
+
+    def _ingame_block(self, row: Any) -> str:
+        """Dernier relevé fait en jeu par l'addon d'un membre (toute la liste de l'HdV, plus frais que l'API), s'il
+        date de moins de 24 h."""
+        db, now = self.site.db, int(time.time())
+        facts = []
+        for house, label in (("alliance", "Alliance"), ("neutral", "Baie-du-Butin")):
+            ts = db.ah_ingame_time(house)
+            if not ts or now - ts > 86400:
+                continue
+            minutes = max((now - ts) // 60, 0)
+            age = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d}"
+            r = db.ah_ingame(row["item_id"]).get(house)
+            value = (f'{money_html(r["min_price"])} <small>({number(r["quantity"])} en vente)</small>' if r
+                     else "<b>pas en vente</b>")
+            facts.append(f'<span class="fact" title="Relevé fait dans le jeu par l’addon WoW Planner d’un membre">'
+                         f'<small>🏷️ {label}, relevé en jeu il y a {age}</small>{value}</span>')
+        return f'<div class="facts ingame-facts">{"".join(facts)}</div>' if facts else ""
 
     def _neutral_block(self, row: Any) -> str:
         """Prix à l'hôtel des ventes neutre (Baie-du-Butin) à côté de celui de l'Alliance, et ce que rapporterait
