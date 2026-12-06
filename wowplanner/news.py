@@ -34,6 +34,10 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.10.3", None, (
+        "Minimap : anneaux de récolte plus fins, plus larges que le point du pistage et à demi transparents, pour voir "
+        "d'un coup d'œil si la plante ou le filon est là.",
+    )),
     News(date(2026, 12, 6), "1.10.2", None, (
         "Points de récolte sur la minimap : un petit anneau de couleur (vert pour les herbes, orange pour les filons, "
         "doré pour les coffres), vide au milieu, à la place de l'icône : le cercle jaune du pistage reste bien visible. "

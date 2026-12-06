@@ -12,13 +12,13 @@ ns = ns or {}
 
 local MERGE_YARDS = 15
 local PIN_SIZE = 14       -- taille des points sur la carte du monde (à l'écran)
-local MINI_SIZE = 12      -- taille des points sur la minimap
+local MINI_SIZE = 16      -- taille des anneaux sur la minimap (plus grands que le point du pistage du jeu)
 -- Le jeu dessine ses points de pistage (cercle jaune d'une herbe ou d'un filon présent) avec le fond de la minimap :
 -- un cadre posé sur la minimap passe forcément au-dessus. Sur la minimap, nos points sont donc des anneaux vides
 -- (ring.tga, couleur du type), et le cercle jaune reste visible au milieu ; ceux de la guilde sont plus pâles.
 local RING = "Interface\\AddOns\\WowPlanner\\ring"
 local RING_COLORS = { herb = { 0.25, 1, 0.3 }, mine = { 1, 0.6, 0.2 }, chest = { 1, 0.85, 0.2 } }
-local GUILD_ALPHA = 0.6
+local MINI_ALPHA, GUILD_ALPHA = 0.5, 0.3  -- discrets : le pistage du jeu doit rester lisible
 local MINIMAP_EVERY = 0.05
 local ORDER = { "herb", "mine", "chest" }
 local KINDS = {
@@ -304,7 +304,7 @@ local function place(pool, i, parent, world, node, map, size, level)
     if pin.icon.SetVertexColor then pin.icon:SetVertexColor(c[1], c[2], c[3]) end
   end
   pin:SetSize(size, size)
-  if pin.SetAlpha then pin:SetAlpha((not world and node.guild) and GUILD_ALPHA or 1) end
+  if pin.SetAlpha then pin:SetAlpha(world and 1 or (node.guild and GUILD_ALPHA or MINI_ALPHA)) end
   if pin.SetFrameLevel then
     pin:SetFrameLevel(level or ((parent.GetFrameLevel and parent:GetFrameLevel() or 0) + 20))
   end
