@@ -24,7 +24,7 @@ STYLE = """<style>
 .gather .kinds a{margin-right:10px}.gather .kinds a.active{font-weight:700;text-decoration:underline}
 .gather td.num,.gather th.num{text-align:right;white-space:nowrap}
 .gather .zone-map{position:relative;max-width:1002px;margin:12px 0;line-height:0}
-.gather .zone-map img{width:100%;height:auto;border-radius:6px}
+.gather .zone-map img.map{display:block;width:100%;height:auto;border-radius:6px}
 .gather .dot{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;
   border:1px solid #000;box-shadow:0 0 0 1px rgba(255,255,255,.6);cursor:help}
 .gather .dot.dim{opacity:.25;width:7px;height:7px;margin:-3.5px 0 0 -3.5px}
@@ -197,7 +197,7 @@ s'affichent aussi sur ta carte et ta minimap (<code>/wp recolte</code>).</p>
                             '</span>')
         zone = zones().get(ui)
         if zone:
-            picture = (f'<div class="zone-map"><img src="/static/zones/{ui}.webp" width="{zone["w"]}" '
+            picture = (f'<div class="zone-map"><img class="map" src="/static/zones/{ui}.webp" width="{zone["w"]}" '
                        f'height="{zone["h"]}" alt="Carte : {esc(zone["name"])}">{"".join(dots)}</div>')
         else:
             picture = '<p class="muted">Pas de carte pour ce lieu (donjon ou carte inconnue) : liste des ressources seulement.</p>'
