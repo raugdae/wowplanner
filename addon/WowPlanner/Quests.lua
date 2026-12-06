@@ -306,7 +306,13 @@ local function createButton()
   border:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
 
   button:SetScript("OnClick", function(_, mouse)
-    if mouse == "RightButton" and ns.toggleCommerce then ns.toggleCommerce() else ns.toggleQuests() end
+    if mouse == "RightButton" and ns.toggleCommerce then
+      ns.openHub("commerce")
+    elseif ns.toggleHub then
+      ns.toggleHub()
+    else
+      ns.toggleQuests()
+    end
   end)
   button:SetScript("OnDragStart", function(self)
     self:SetScript("OnUpdate", function()
@@ -321,7 +327,7 @@ local function createButton()
   button:SetScript("OnEnter", function(self)
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("WoW Planner", 0.62, 0.55, 1)
-    GameTooltip:AddLine("Clic : donjons et quêtes", 1, 1, 1)
+    GameTooltip:AddLine("Clic : fenêtre principale (quêtes, métiers, HdV, récolte…)", 1, 1, 1)
     GameTooltip:AddLine("Clic droit : réputation Commerce", 1, 1, 1)
     GameTooltip:AddLine("Glisser : déplacer le bouton", 0.7, 0.7, 0.7)
     GameTooltip:Show()

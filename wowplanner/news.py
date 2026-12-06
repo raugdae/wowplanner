@@ -34,6 +34,18 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.10.0", "1.9.0", (
+        "Fenêtre principale : <code>/wp</code> (ou clic sur le bouton de la minimap) ouvre l'addon avec des onglets "
+        "Quêtes, Métiers, Commerce, Hôtel des ventes (listes d'achat et courses, même loin de l'HdV), Récolte et "
+        "Réglages. L'aide de l'addon passe sous <code>/wp aide</code>.",
+        "Points de récolte de la guilde : le client envoie au site les herbes, filons et coffres que tu as relevés ; "
+        "ceux des autres membres s'affichent aussi sur ta carte et ta minimap (liseré gris). Nouvelle page "
+        "<a href=\"/recolte\">Récolte</a> : choisis une ressource pour voir les zones où la trouver, et la carte de "
+        "chaque zone avec ses points.",
+        "La case « Récolte » de la carte du monde passe en bas à gauche (elle cachait la recherche des quêtes), et les "
+        "points de la minimap sont à demi transparents : le cercle jaune du pistage des herbes et des filons reste "
+        "visible à travers.",
+    )),
     News(date(2026, 12, 6), "1.9.0", None, (
         "Points de récolte : chaque herbe cueillie, filon miné ou coffre ouvert est noté et s'affiche sur la carte "
         "du monde et la minimap (pour tous tes persos du compte). Case « Récolte » sur la carte pour les afficher ou "

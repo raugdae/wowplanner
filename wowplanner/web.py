@@ -47,6 +47,7 @@ from .webaddon import AddonPages
 from .webassistant import AssistantPages
 from .webcombat import CombatPages
 from .webcommerce import CommercePages
+from .webgather import GatherPages
 from .webpages import GuildPages
 from .webprofit import ProfitPages
 from .webui import (
@@ -355,6 +356,7 @@ Première visite ? <a href="/aide#debut-connexion">Comment se connecter</a>.</p>
         self.combat.register(app)
         AssistantPages(self, pages).register(app.router)
         CommercePages(self, pages).register(app.router)
+        GatherPages(self, pages).register(app.router)
         app.router.add_get("/auth/login", self.auth_login)
         app.router.add_get("/auth/callback", self.auth_callback)
         app.router.add_get("/auth/logout", self.auth_logout)

@@ -202,7 +202,7 @@ def test_hunt_merge_data_file_and_window(tmp_path):
     lua.execute("LEVEL = 30")  # en montant de niveau, les catégories suivent
     g.fire("PLAYER_LEVEL_UP")
     assert any("Mortemines" in t and "17-26" in t for t in texts(lua))
-    g.SlashCmdList.WOWPLANNER("")
+    g.SlashCmdList.WOWPLANNER("aide")
     assert any("quêtes de donjon : 5 connues, donneur repéré pour 0" in t for t in printed(lua))
     assert not any("erreur dans la fenêtre" in t for t in printed(lua))
     db.close()
@@ -218,7 +218,7 @@ def test_quests_window_without_data():
     assert any("client WoW Planner 1.3 ou plus" in t for t in shown) and any("Les Mortemines" in t for t in shown)
     click(find(lua, "Boss"))  # les boss et l'entrée viennent de l'addon : ils s'affichent sans les données du site
     assert any("1." in t for t in texts(lua))
-    g.SlashCmdList.WOWPLANNER("")
+    g.SlashCmdList.WOWPLANNER("aide")
     assert any("pas de quêtes de donjon dans les données" in t for t in printed(lua))
     g.SlashCmdList.WOWPLANNER("bouton")
     assert "masqué" in printed(lua)[-1] and g.WowPlannerDB.settings.hideButton

@@ -1,6 +1,7 @@
 -- WoW Planner : points de récolte. Chaque herbe cueillie, filon miné ou coffre ouvert est noté avec sa position (carte
 -- de la zone) ; les points sont affichés sur la carte du monde et sur la minimap. Ils sont gardés pour tous les persos
--- du compte (WowPlannerDB.nodes[carte] = liste de points) ; rien n'est envoyé au site.
+-- du compte (WowPlannerDB.nodes[carte] = liste de points). Le client les envoie au site, qui les met en commun : ceux
+-- de la guilde reviennent dans Data.lua (bloc `nodes`) et s'affichent aussi, avec un liseré gris.
 --
 -- Relevé : UNIT_SPELLCAST_SENT donne le sort (cueillette, minage, ouverture) et le nom de la cible (le point de
 -- récolte) ; le point est noté quand le même sort réussit (UNIT_SPELLCAST_SUCCEEDED). Un point déjà connu à moins de
@@ -11,7 +12,11 @@ ns = ns or {}
 
 local MERGE_YARDS = 15
 local PIN_SIZE = 14       -- taille des points sur la carte du monde (à l'écran)
-local MINI_SIZE = 12      -- taille des points sur la minimap
+local MINI_SIZE = 11      -- taille des points sur la minimap
+-- Le jeu dessine ses points de pistage (cercle jaune d'une herbe ou d'un filon présent) avec le fond de la minimap :
+-- un cadre posé sur la minimap passe forcément au-dessus. Nos points y sont donc à demi transparents, pour que le
+-- cercle jaune reste visible à travers.
+local MINI_ALPHA = 0.55
 local MINIMAP_EVERY = 0.05
 local ORDER = { "herb", "mine", "chest" }
 local KINDS = {
@@ -46,6 +51,7 @@ local function settings()
   local s = WowPlannerDB.settings
   if s.gatherMap == nil then s.gatherMap = true end
   if s.gatherMinimap == nil then s.gatherMinimap = true end
+  if s.gatherGuild == nil then s.gatherGuild = true end
   s.gatherHidden = s.gatherHidden or {}
   return s
 end
@@ -172,7 +178,54 @@ function ns.recordNode(kind, name, map, x, y)
   return n, true
 end
 
+-- Points de la guilde (bloc `nodes` de Data.lua, mis en commun par le site) : { [carte] = { {x, y, "nom", "h|m|c"} } }.
+local GUILD_KINDS = { h = "herb", m = "mine", c = "chest" }
+local guildCache = {}  -- carte -> liste de points (lue une fois par session)
+
+local function nodeKey(map, n)
+  return map .. ":" .. string.format("%.4f:%.4f", n.x, n.y)
+end
+
+local function guildNodes(map)
+  if guildCache[map] then return guildCache[map] end
+  local out = {}
+  local raw = WowPlannerData and WowPlannerData.nodes and WowPlannerData.nodes[map]
+  for _, r in ipairs(raw or {}) do
+    local kind = GUILD_KINDS[r[4]]
+    if kind and r[1] and r[2] and r[3] then
+      out[#out + 1] = { x = r[1], y = r[2], name = r[3], kind = kind, guild = true }
+    end
+  end
+  guildCache[map] = out
+  return out
+end
+
+-- Points à afficher sur une carte : ceux du compte, puis ceux de la guilde qui ne sont ni déjà connus (même nom, tout
+-- près) ni oubliés à la main.
+local function shownNodes(map)
+  local own = mapNodes(map) or {}
+  local s = settings()
+  if not s.gatherGuild then return own end
+  local out, hidden = {}, WowPlannerDB.hiddenNodes or {}
+  for i, n in ipairs(own) do out[i] = n end
+  for _, g in ipairs(guildNodes(map)) do
+    local known = hidden[nodeKey(map, g)]
+    for _, n in ipairs(own) do
+      if known then break end
+      known = n.name == g.name and close(map, n, g.x, g.y)
+    end
+    if not known then out[#out + 1] = g end
+  end
+  return out
+end
+
 local function forget(map, node)
+  if node.guild then
+    WowPlannerDB.hiddenNodes = WowPlannerDB.hiddenNodes or {}
+    WowPlannerDB.hiddenNodes[nodeKey(map, node)] = true
+    worldDirty = true
+    return true
+  end
   local list = mapNodes(map)
   for i, n in ipairs(list or {}) do
     if n == node then
@@ -195,8 +248,12 @@ local function showTooltip(pin)
   if not (n and GameTooltip and GameTooltip.SetOwner) then return end
   GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
   GameTooltip:AddLine(n.name)
-  GameTooltip:AddLine(KINDS[n.kind].label .. " · récolté " .. (n.n or 1) .. " fois, dernière fois le "
-    .. date("%d/%m/%Y", n.t or time()), 0.8, 0.8, 0.8)
+  if n.guild then
+    GameTooltip:AddLine(KINDS[n.kind].label .. " · trouvé par la guilde", 0.8, 0.8, 0.8)
+  else
+    GameTooltip:AddLine(KINDS[n.kind].label .. " · récolté " .. (n.n or 1) .. " fois, dernière fois le "
+      .. date("%d/%m/%Y", n.t or time()), 0.8, 0.8, 0.8)
+  end
   if pin.world then GameTooltip:AddLine("Maj + clic droit : oublier ce point", 0.6, 0.6, 0.6) end
   GameTooltip:Show()
 end
@@ -207,13 +264,17 @@ local function newPin(parent, world)
   pin.icon = pin:CreateTexture(nil, "OVERLAY")
   pin.icon:SetAllPoints(pin)
   if pin.icon.SetTexCoord then pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+  -- Liseré : doré pour les points du compte, gris pour ceux de la guilde.
+  pin.border = pin:CreateTexture(nil, "BACKGROUND")
+  pin.border:SetPoint("TOPLEFT", pin, "TOPLEFT", -1, 1)
+  pin.border:SetPoint("BOTTOMRIGHT", pin, "BOTTOMRIGHT", 1, -1)
   pin:SetScript("OnEnter", showTooltip)
   pin:SetScript("OnLeave", function() if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end end)
   if world then
     pin:SetScript("OnMouseUp", function(self, button)
       if button == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() and self.map then
         forget(self.map, self.node)
-        say("point oublié : " .. self.node.name .. ".")
+        say("point oublié : " .. self.node.name .. (self.node.guild and " (masqué pour toi)." or "."))
         if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
       end
     end)
@@ -229,7 +290,11 @@ local function place(pool, i, parent, world, node, map, size)
   end
   pin.node, pin.map = node, map
   pin.icon:SetTexture(KINDS[node.kind].icon)
+  if pin.border.SetColorTexture then
+    if node.guild then pin.border:SetColorTexture(0.6, 0.6, 0.6, 0.9) else pin.border:SetColorTexture(1, 0.82, 0, 1) end
+  end
   pin:SetSize(size, size)
+  if pin.SetAlpha then pin:SetAlpha(world and 1 or MINI_ALPHA) end
   if pin.SetFrameLevel and parent.GetFrameLevel then pin:SetFrameLevel((parent:GetFrameLevel() or 0) + 20) end
   pin:Show()
   return pin
@@ -251,7 +316,7 @@ function ns.refreshWorldPins()
   local canvas = worldCanvas()
   if not canvas then return 0 end
   local map = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
-  local list = settings().gatherMap and map and mapNodes(map) or {}
+  local list = settings().gatherMap and map and shownNodes(map) or {}
   local w, h = canvas:GetWidth() or 0, canvas:GetHeight() or 0
   local scale = canvas.GetScale and canvas:GetScale() or 1
   if not scale or scale <= 0 then scale = 1 end
@@ -274,14 +339,14 @@ local function watchWorldMap()
   if worldState.driver or not worldCanvas() then return end
   local driver = CreateFrame("Frame", nil, WorldMapFrame)
   worldState.driver = driver
-  -- Case à cocher sur la carte (en haut à droite) : afficher ou masquer les points sans passer par les réglages.
+  -- Case à cocher sur la carte (en bas à gauche du plan) : afficher ou masquer les points sans passer par les réglages.
   local box = CreateFrame("CheckButton", "WowPlannerGatherMapToggle", WorldMapFrame, "UICheckButtonTemplate")
   worldState.toggle = box
   box:SetSize(24, 24)
-  box:SetPoint("TOPRIGHT", WorldMapFrame, "TOPRIGHT", -110, -28)
+  box:SetPoint("BOTTOMLEFT", WorldMapFrame.ScrollContainer, "BOTTOMLEFT", 6, 6)
   if box.SetFrameStrata then box:SetFrameStrata("HIGH") end
   local caption = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-  caption:SetPoint("RIGHT", box, "LEFT", -2, 1)
+  caption:SetPoint("LEFT", box, "RIGHT", 2, 1)
   caption:SetText("Récolte")
   box:SetChecked(settings().gatherMap)
   box:SetScript("OnClick", function(self)
@@ -311,7 +376,7 @@ function ns.refreshMinimapPins()
   local used = 0
   local map, px, py
   if settings().gatherMinimap then map, px, py = playerPosition() end
-  local list = map and mapNodes(map)
+  local list = map and shownNodes(map)
   local size = list and mapSize(map)
   if size then
     local zoom = Minimap.GetZoom and Minimap:GetZoom() or 0
@@ -367,6 +432,8 @@ function ns.setGatherOption(key, on)
     if worldState.toggle then worldState.toggle:SetChecked(on) end
   elseif key == "minimap" then
     s.gatherMinimap = on
+  elseif key == "guild" then
+    s.gatherGuild = on
   end
   refreshAll()
 end
@@ -376,19 +443,41 @@ function ns.gatherOption(key)
   if KINDS[key] then return not s.gatherHidden[key] end
   if key == "map" then return s.gatherMap end
   if key == "minimap" then return s.gatherMinimap end
+  if key == "guild" then return s.gatherGuild end
 end
 
 ns.gatherKinds = { order = ORDER, kinds = KINDS }
 
+-- Chiffres pour la fenêtre Récolte (Hub.lua) : points du compte par type, points de la guilde, et ressources de la
+-- zone où est le joueur (compte et guilde, sans doublon) : { {nom, type, nombre}, … } du plus fréquent au moins.
+function ns.gatherStats()
+  local total, by = count()
+  local guild = 0
+  for _, list in pairs(WowPlannerData and WowPlannerData.nodes or {}) do guild = guild + #list end
+  local map = playerPosition()
+  local here, names = {}, {}
+  for _, n in ipairs(map and shownNodes(map) or {}) do
+    local key = n.kind .. ":" .. n.name
+    if not names[key] then
+      names[key] = { n.name, n.kind, 0 }
+      here[#here + 1] = names[key]
+    end
+    names[key][3] = names[key][3] + 1
+  end
+  table.sort(here, function(a, b) if a[3] ~= b[3] then return a[3] > b[3] end return a[1] < b[1] end)
+  local zone = map and C_Map.GetMapInfo and C_Map.GetMapInfo(map)
+  return { total = total, by = by, guild = guild, here = here, zone = zone and zone.name }
+end
+
 local ALIASES = { herbes = "herb", herbe = "herb", minerais = "mine", minerai = "mine", mines = "mine", mine = "mine",
-  filons = "mine", coffres = "chest", coffre = "chest", carte = "map", minimap = "minimap" }
+  filons = "mine", coffres = "chest", coffre = "chest", carte = "map", minimap = "minimap", guilde = "guild" }
 
 function ns.gatherCommand(arg)
   local key = ALIASES[arg or ""]
   if key then
     local on = not ns.gatherOption(key)
     ns.setGatherOption(key, on)
-    local what = KINDS[key] and KINDS[key].label:lower() or (key == "map" and "carte du monde" or "minimap")
+    local what = KINDS[key] and KINDS[key].label:lower() or (({ map = "carte du monde", minimap = "minimap", guild = "de la guilde" })[key])
     say("points de récolte (" .. what .. ") " .. (on and "affichés." or "masqués."))
     return
   end
@@ -400,7 +489,7 @@ function ns.gatherCommand(arg)
   end
   say(total .. " points de récolte notés : " .. table.concat(parts, ", ") .. ". Carte du monde "
     .. (settings().gatherMap and "oui" or "non") .. ", minimap " .. (settings().gatherMinimap and "oui" or "non") .. ".")
-  say("/wp recolte herbes | minerais | coffres | carte | minimap : afficher ou masquer. Maj + clic droit sur un point "
+  say("/wp recolte herbes | minerais | coffres | carte | minimap | guilde : afficher ou masquer. Maj + clic droit sur un point "
     .. "de la carte du monde : l'oublier.")
 end
 

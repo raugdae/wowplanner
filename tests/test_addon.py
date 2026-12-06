@@ -340,7 +340,7 @@ end
     lua.execute("C_Container.GetContainerItemInfo = function() error('boum') end")
     lines = list(g.hover("|Hitem:2589:0|h", g.modernButton(0, 1)).values())  # pile illisible : un exemplaire
     assert len(lines) == 2 and lines[0].endswith("= 1200c")
-    g.SlashCmdList.WOWPLANNER("")
+    g.SlashCmdList.WOWPLANNER("aide")
     assert any("boum" in line for line in g.printed.values())
 
 
@@ -370,7 +370,7 @@ def test_addon_without_prices():
     g.fire("ADDON_LOADED", "WowPlanner")
     g.fire("PLAYER_LOGIN")
     assert len(g.hover("|Hitem:2589:0|h", None)) == 0
-    g.SlashCmdList.WOWPLANNER("")
+    g.SlashCmdList.WOWPLANNER("aide")
     assert "pas encore de prix" in "".join(g.printed.values())
 
 

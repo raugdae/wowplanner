@@ -2,9 +2,15 @@
 proches, affichage sur la carte du monde et sur la minimap, options."""
 from __future__ import annotations
 
+import asyncio
 import math
+import time
 
-from test_addon import run_addon
+import pytest
+
+from test_addon import client, run_addon
+from wowplanner.addon import hash_token
+from wowplanner.db import Database
 
 # Carte 1429 (Forêt d'Elwynn) de 4 000 × 2 000 mètres ; joueur au milieu. Les cadres gardent leur position (SetPoint).
 MAP_API = r"""
@@ -121,3 +127,91 @@ def test_gathering_nodes_are_recorded_and_shown():
     g.SlashCmdList.WOWPLANNER("recolte")
     text = " | ".join(g.printed.values())
     assert "2 points de récolte notés : 1 herbes (masqués), 1 minerais, 0 coffres" in text
+
+
+def test_guild_nodes_from_the_site_are_shown_in_game():
+    data = ('WowPlannerData = { ts = 1, generated = 1, items = {}, nodes = {[1429]={{0.5000,0.5000,"Feuillargent","h"},'
+            '{0.6000,0.5000,"Pacifique","h"},{0.4000,0.5000,"Filon de fer","m"}}} }')
+    lua = run_addon(None, MAP_API, data)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.gather(2366, "Feuillargent", "Cast-1", True)  # le même point que celui de la guilde : affiché une fois
+    g.tick_frames()
+    world = lua.eval("function() local out = {} for _, f in ipairs(frames) do if rawget(f, 'node') and f.shown "
+                     "and f.point[2] == WorldMapFrame.ScrollContainer.Child then out[#out + 1] = f end end return out end")
+    pins = {(p.node.name, bool(p.node.guild)) for p in world().values()}
+    assert pins == {("Feuillargent", False), ("Pacifique", True), ("Filon de fer", True)}
+    # Maj + clic droit sur un point de la guilde : masqué pour ce compte seulement.
+    iron = next(p for p in world().values() if p.node.name == "Filon de fer")
+    iron.scripts.OnMouseUp(iron, "RightButton")
+    g.tick_frames()
+    assert {p.node.name for p in world().values()} == {"Feuillargent", "Pacifique"}
+    # Points de la guilde masqués d'un coup.
+    g.SlashCmdList.WOWPLANNER("recolte guilde")
+    g.tick_frames()
+    assert {p.node.name for p in world().values()} == {"Feuillargent"}
+
+
+def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner import gather, webgather
+    from wowplanner.web import WebSite
+
+    elwynn = {1429: {"name": "Forêt d'Elwynn", "w": 1002, "h": 668, "yards": [3470.8, 2314.6], "continent": "Royaumes de l'Est"}}
+    monkeypatch.setattr(gather, "zones", lambda: elwynn)
+    monkeypatch.setattr(webgather, "zones", lambda: elwynn)
+
+    db = Database(tmp_path / "t.db")
+    site = WebSite(db, lambda: 1)
+    uid, now = 77, int(time.time())
+    db.conn.execute(
+        "INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (?, 'Elwyn', 'mage', 'humain', 0)",
+        (uid,))
+    db.conn.commit()
+    token = "wp_test"
+    db.set_addon_token(uid, hash_token(token), now)
+    # Ce que le jeu enregistre (WowPlannerDB.nodes), relu par le client.
+    saved = {"WowPlannerDB": {"chars": {"Elwyn - Forever": {"name": "Elwyn", "bags": {}}}, "nodes": {
+        1429: [{"x": 0.5, "y": 0.5, "name": "Feuillargent", "kind": "herb", "n": 2, "t": now - 100},
+               {"x": 0.52, "y": 0.5, "name": "Filon de cuivre", "kind": "mine", "n": 1, "t": now - 50}],
+        1437: {1: {"x": 0.3, "y": 0.7, "name": "Feuillargent", "kind": "herb", "n": 1, "t": now - 10}}}}}
+    payload = client.inventory_payload(saved)
+    assert len(payload["nodes"]) == 3 and payload["nodes"][0]["map"] in (1429, 1437)
+    other = [{"map": 1429, "x": 0.5005, "y": 0.5, "name": "Feuillargent", "kind": "herb", "t": now},  # même point
+             {"map": 1429, "x": 0.9, "y": 0.9, "name": "Coffre usé", "kind": "chest", "t": now},
+             {"map": 1429, "x": 1.5, "y": 0.9, "name": "Hors carte", "kind": "herb", "t": now},     # ignoré
+             {"map": 1429, "x": 0.1, "y": 0.1, "name": "Autre", "kind": "poisson", "t": now}]     # ignoré
+    got = {}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        base, auth = f"http://127.0.0.1:{port}", {"Authorization": f"Bearer {token}"}
+        chars = [{"name": "Elwyn", "bags": {}}]
+        async with aiohttp.ClientSession() as s:
+            for key, nodes in (("first", payload["nodes"]), ("second", other)):
+                async with s.post(base + "/api/addon/inventaire", headers=auth,
+                                  json={"characters": chars, "nodes": nodes}) as r:
+                    got[key] = await r.json()
+            async with s.get(base + "/api/addon/data", headers=auth) as r:
+                got["data"] = await r.text()
+            for key, path in (("page", "/recolte?r=Feuillargent"), ("zone", "/recolte/zone/1429?r=Feuillargent")):
+                async with s.get(base + path) as r:
+                    got[key] = (r.status, await r.text())
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert got["first"]["nodes"] == {"received": 3, "new": 3}
+    assert got["second"]["nodes"] == {"received": 2, "new": 1}
+    rows = {(r["map"], r["name"]): r for r in db.gather_nodes()}
+    assert rows[(1429, "Feuillargent")]["hits"] == 2 and len(rows) == 4
+    assert ('nodes = {[1429]={{0.9000,0.9000,"Coffre usé","c"},{0.5000,0.5000,"Feuillargent","h"},'
+            '{0.5200,0.5000,"Filon de cuivre","m"}},[1437]={{0.3000,0.7000,"Feuillargent","h"}}},') in got["data"]
+    status, page = got["page"]
+    # Sans connexion Discord configurée, les pages des membres sont ouvertes.
+    assert status == 200 and "/recolte/zone/1429" in page and "/recolte/zone/1437" in page and "Forêt d&#x27;Elwynn" in page
+    status, zone = got["zone"]
+    assert status == 200 and zone.count('class="dot"') == 1 and zone.count('class="dot dim"') == 2
+    assert "/static/zones/1429.webp" in zone
+    db.close()

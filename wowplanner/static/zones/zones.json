@@ -1,0 +1,462 @@
+{
+ "1411": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Durotar",
+  "w": 1002,
+  "yards": [
+   5287.5,
+   3525.0
+  ]
+ },
+ "1412": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Mulgore",
+  "w": 1002,
+  "yards": [
+   5137.5,
+   3425.0
+  ]
+ },
+ "1413": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Les Tarides",
+  "w": 1002,
+  "yards": [
+   10133.3,
+   6756.2
+  ]
+ },
+ "1416": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Montagnes d'Alterac",
+  "w": 1002,
+  "yards": [
+   2800.0,
+   1866.7
+  ]
+ },
+ "1417": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Hautes-terres d'Arathi",
+  "w": 1002,
+  "yards": [
+   3600.0,
+   2400.0
+  ]
+ },
+ "1418": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Terres ingrates",
+  "w": 1002,
+  "yards": [
+   2487.5,
+   1658.3
+  ]
+ },
+ "1419": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Terres foudroyées",
+  "w": 1002,
+  "yards": [
+   3350.0,
+   2233.3
+  ]
+ },
+ "1420": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Clairières de Tirisfal",
+  "w": 1002,
+  "yards": [
+   4518.7,
+   3012.5
+  ]
+ },
+ "1421": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Forêt des Pins argentés",
+  "w": 1002,
+  "yards": [
+   4200.0,
+   2800.0
+  ]
+ },
+ "1422": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Maleterres de l'ouest",
+  "w": 1002,
+  "yards": [
+   4300.0,
+   2866.7
+  ]
+ },
+ "1423": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Maleterres de l'est",
+  "w": 1002,
+  "yards": [
+   3870.8,
+   2581.2
+  ]
+ },
+ "1424": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Contreforts d'Hillsbrad",
+  "w": 1002,
+  "yards": [
+   3200.0,
+   2133.3
+  ]
+ },
+ "1425": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Les Hinterlands",
+  "w": 1002,
+  "yards": [
+   3850.0,
+   2566.7
+  ]
+ },
+ "1426": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Dun Morogh",
+  "w": 1002,
+  "yards": [
+   4925.0,
+   3283.3
+  ]
+ },
+ "1427": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Gorge des Vents brûlants",
+  "w": 1002,
+  "yards": [
+   2231.2,
+   1487.5
+  ]
+ },
+ "1428": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Steppes ardentes",
+  "w": 1002,
+  "yards": [
+   2929.2,
+   1952.1
+  ]
+ },
+ "1429": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Forêt d'Elwynn",
+  "w": 1002,
+  "yards": [
+   3470.8,
+   2314.6
+  ]
+ },
+ "1430": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Défilé de Deuillevent",
+  "w": 1002,
+  "yards": [
+   2500.0,
+   1666.7
+  ]
+ },
+ "1431": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Bois de la Pénombre",
+  "w": 1002,
+  "yards": [
+   2700.0,
+   1800.0
+  ]
+ },
+ "1432": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Loch Modan",
+  "w": 1002,
+  "yards": [
+   2758.3,
+   1839.6
+  ]
+ },
+ "1433": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Les Carmines",
+  "w": 1002,
+  "yards": [
+   2170.8,
+   1447.9
+  ]
+ },
+ "1434": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Vallée de Strangleronce",
+  "w": 1002,
+  "yards": [
+   6381.2,
+   4254.2
+  ]
+ },
+ "1435": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Marais des Chagrins",
+  "w": 1002,
+  "yards": [
+   2293.8,
+   1529.2
+  ]
+ },
+ "1436": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Marche de l'Ouest",
+  "w": 1002,
+  "yards": [
+   3500.0,
+   2333.3
+  ]
+ },
+ "1437": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Les Paluns",
+  "w": 1002,
+  "yards": [
+   4135.4,
+   2756.2
+  ]
+ },
+ "1438": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Teldrassil",
+  "w": 1002,
+  "yards": [
+   5091.7,
+   3393.8
+  ]
+ },
+ "1439": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Sombrivage",
+  "w": 1002,
+  "yards": [
+   6550.0,
+   4366.7
+  ]
+ },
+ "1440": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Orneval",
+  "w": 1002,
+  "yards": [
+   5766.7,
+   3843.7
+  ]
+ },
+ "1441": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Mille pointes",
+  "w": 1002,
+  "yards": [
+   4400.0,
+   2933.3
+  ]
+ },
+ "1442": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Les Serres-Rocheuses",
+  "w": 1002,
+  "yards": [
+   4883.3,
+   3256.2
+  ]
+ },
+ "1443": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Désolace",
+  "w": 1002,
+  "yards": [
+   4495.8,
+   2997.9
+  ]
+ },
+ "1444": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Féralas",
+  "w": 1002,
+  "yards": [
+   6950.0,
+   4633.3
+  ]
+ },
+ "1445": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Marécage d'Âprefange",
+  "w": 1002,
+  "yards": [
+   5250.0,
+   3500.0
+  ]
+ },
+ "1446": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Tanaris",
+  "w": 1002,
+  "yards": [
+   6900.0,
+   4600.0
+  ]
+ },
+ "1447": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Azshara",
+  "w": 1002,
+  "yards": [
+   5070.8,
+   3381.2
+  ]
+ },
+ "1448": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Gangrebois",
+  "w": 1002,
+  "yards": [
+   5750.0,
+   3833.3
+  ]
+ },
+ "1449": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Cratère d'Un'Goro",
+  "w": 1002,
+  "yards": [
+   3700.0,
+   2466.7
+  ]
+ },
+ "1450": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Reflet-de-Lune",
+  "w": 1002,
+  "yards": [
+   2308.3,
+   1539.6
+  ]
+ },
+ "1451": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Silithus",
+  "w": 1002,
+  "yards": [
+   3483.3,
+   2322.9
+  ]
+ },
+ "1452": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Berceau-de-l'Hiver",
+  "w": 1002,
+  "yards": [
+   7100.0,
+   4733.3
+  ]
+ },
+ "1453": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Cité de Stormwind",
+  "w": 1002,
+  "yards": [
+   1344.3,
+   896.4
+  ]
+ },
+ "1454": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Orgrimmar",
+  "w": 1002,
+  "yards": [
+   1402.6,
+   935.4
+  ]
+ },
+ "1455": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Ironforge",
+  "w": 1002,
+  "yards": [
+   790.6,
+   527.6
+  ]
+ },
+ "1456": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Thunder Bluff",
+  "w": 1002,
+  "yards": [
+   1043.7,
+   695.8
+  ]
+ },
+ "1457": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Darnassus",
+  "w": 1002,
+  "yards": [
+   1058.3,
+   705.7
+  ]
+ },
+ "1458": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Undercity",
+  "w": 1002,
+  "yards": [
+   959.4,
+   640.1
+  ]
+ }
+}

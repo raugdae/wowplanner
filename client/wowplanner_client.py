@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -455,7 +455,8 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank": counts(entry["bank"]) if isinstance(entry.get("bank"), dict) else None,
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
         })
-    return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db)}
+    return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
+            "nodes": nodes_payload(db)}
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:
@@ -465,6 +466,21 @@ def scans_payload(db: Any) -> list[dict[str, Any]]:
     for house, entry in (scans or {}).items() if isinstance(scans, dict) else ():
         if isinstance(entry, dict) and isinstance(entry.get("data"), str) and entry.get("ts"):
             out.append({"house": str(house), "ts": entry["ts"], "char": entry.get("char"), "data": entry["data"]})
+    return out
+
+
+def nodes_payload(db: Any) -> list[dict[str, Any]]:
+    """Points de récolte relevés en jeu (WowPlannerDB.nodes : carte → liste de {x, y, name, kind, n, t}), tous ; le
+    client ne renvoie ensuite que ceux qui ont changé (t plus récent que le dernier envoi)."""
+    nodes = db.get("nodes") if isinstance(db, dict) else None
+    out = []
+    for ui, entries in (nodes or {}).items() if isinstance(nodes, dict) else ():
+        if isinstance(entries, dict):  # liste Lua -> dict selon le lecteur de SavedVariables
+            entries = [entries[k] for k in sorted(entries, key=lambda k: int(k) if str(k).isdigit() else 0)]
+        for n in entries or []:
+            if isinstance(n, dict) and str(ui).isdigit() and n.get("name"):
+                out.append({"map": int(ui), "x": n.get("x"), "y": n.get("y"), "name": n.get("name"),
+                            "kind": n.get("kind"), "t": int(n.get("t") or 0)})
     return out
 
 
@@ -977,9 +993,12 @@ class Sync:
             if not payload["characters"]:
                 self.settings.sent[key] = mtime
                 continue
-            # Un relevé de l'HdV ne part qu'une fois (il pèse plus lourd que le reste).
+            # Un relevé de l'HdV ne part qu'une fois (il pèse plus lourd que le reste) ; les points de récolte, seulement
+            # ceux qui ont changé depuis le dernier envoi.
             payload["scans"] = [s for s in payload["scans"]
                                 if self.settings.sent.get(f"hdv|{s['house']}") != s["ts"]]
+            nodes_since = self.settings.sent.get(f"recolte|{key}") or 0
+            payload["nodes"] = [n for n in payload["nodes"] if n["t"] > nodes_since]
             try:
                 result = json.loads(api.request("POST", "/api/addon/inventaire", payload)[2])
             except ApiError as exc:
@@ -988,6 +1007,8 @@ class Sync:
             self.settings.sent[key] = mtime
             for s in payload["scans"]:
                 self.settings.sent[f"hdv|{s['house']}"] = s["ts"]
+            if payload["nodes"]:
+                self.settings.sent[f"recolte|{key}"] = max(n["t"] for n in payload["nodes"])
             self.settings.save()
             if result.get("updated"):
                 self.log("Inventaire envoyé : " + ", ".join(result["updated"]) + ".")
@@ -1002,6 +1023,9 @@ class Sync:
                 self.log(f"🔗 Chasse au trésor : {hunt['links']} suite(s) de quêtes découverte(s) !")
             if (result.get("scans") or {}).get("stored"):
                 self.log(f"🏷️ Relevé de l'hôtel des ventes envoyé au site ({result['scans']['items']} objets).")
+            if (result.get("nodes") or {}).get("received"):
+                self.log(f"🌿 Points de récolte envoyés : {result['nodes']['received']}, dont "
+                         f"{result['nodes']['new']} nouveau(x) pour la guilde.")
             if (result.get("loot") or {}).get("new"):
                 self.log(f"💎 Chasse au butin : {result['loot']['new']} objet(s) de boss relevé(s) pour la première fois !")
 

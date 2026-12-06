@@ -196,6 +196,19 @@ CREATE TABLE IF NOT EXISTS ah_ingame (
     quantity     INTEGER NOT NULL,
     PRIMARY KEY (house, item_id)
 ) WITHOUT ROWID;
+-- Points de récolte de la guilde (gather.py) : position de 0 à 1 sur la carte (UiMap) ; hits = relevés reçus.
+CREATE TABLE IF NOT EXISTS gather_nodes (
+    id        INTEGER PRIMARY KEY,
+    map       INTEGER NOT NULL,
+    x         REAL    NOT NULL,
+    y         REAL    NOT NULL,
+    kind      TEXT    NOT NULL,
+    name      TEXT    NOT NULL,
+    hits      INTEGER NOT NULL DEFAULT 1,
+    first_ts  INTEGER NOT NULL,
+    last_ts   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gather_nodes_map ON gather_nodes (map, name);
 CREATE TABLE IF NOT EXISTS ah_favorites (
     user_id INTEGER NOT NULL,
     item_id INTEGER NOT NULL,
@@ -1229,6 +1242,48 @@ class Database:
                 [(house, item, ts, price, qty) for item, (price, qty) in items.items()],
             )
         return True
+
+    def store_gather_nodes(self, nodes: list[Any], now: int) -> int:
+        """Points de récolte reçus (gather.Node) : un point du même nom à moins de 15 mètres est le même (relevé une
+        fois de plus), sinon il est ajouté. Renvoie le nombre de nouveaux points."""
+        from .gather import close
+
+        new = 0
+        with self.conn:
+            known: dict[tuple[int, str], list[sqlite3.Row]] = {}
+            for n in nodes:
+                key = (n.map, n.name)
+                if key not in known:
+                    known[key] = list(self.conn.execute(
+                        "SELECT id, x, y FROM gather_nodes WHERE map = ? AND name = ?", key))
+                when = min(n.t or now, now)
+                match = next((r for r in known[key] if close(n.map, r["x"], r["y"], n.x, n.y)), None)
+                if match is not None:
+                    self.conn.execute("UPDATE gather_nodes SET hits = hits + 1, last_ts = MAX(last_ts, ?) WHERE id = ?",
+                                      (when, match["id"]))
+                    continue
+                cur = self.conn.execute(
+                    "INSERT INTO gather_nodes (map, x, y, kind, name, first_ts, last_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (n.map, n.x, n.y, n.kind, n.name, when, when))
+                known[key].append(self.conn.execute("SELECT id, x, y FROM gather_nodes WHERE id = ?",
+                                                    (cur.lastrowid,)).fetchone())
+                new += 1
+        return new
+
+    def gather_version(self) -> str:
+        row = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(hits), 0) FROM gather_nodes").fetchone()
+        return f"{row[0]}.{row[1]}"
+
+    def gather_nodes(self, map_id: int | None = None) -> list[sqlite3.Row]:
+        if map_id is None:
+            return list(self.conn.execute("SELECT * FROM gather_nodes ORDER BY map, kind, name, id"))
+        return list(self.conn.execute("SELECT * FROM gather_nodes WHERE map = ? ORDER BY kind, name, id", (map_id,)))
+
+    def gather_summary(self) -> list[sqlite3.Row]:
+        """Nombre de points par ressource et par carte (page Récolte)."""
+        return list(self.conn.execute(
+            """SELECT name, kind, map, COUNT(*) AS nodes, SUM(hits) AS hits, MAX(last_ts) AS last_ts
+               FROM gather_nodes GROUP BY name, kind, map"""))
 
     def ah_ingame_time(self, house: str) -> int | None:
         row = self.conn.execute("SELECT MAX(ts) FROM ah_ingame WHERE house = ?", (house,)).fetchone()

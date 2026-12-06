@@ -421,12 +421,26 @@ local function fontString(parent, template)
   return fs
 end
 
-local function createPanel()
-  local parent = AuctionHouseFrame or AuctionFrame
+-- Place le panneau : à droite de la fenêtre de l'HdV, ou dans la fenêtre « Hôtel des ventes » de WoW Planner (Hub.lua)
+-- quand l'HdV est fermé (listes d'achat, courses, dernier relevé).
+local function dock(parent, inside)
+  panel:SetParent(parent)
+  panel:ClearAllPoints()
+  if inside then
+    panel:SetPoint("TOPLEFT", parent, "TOPLEFT", 10, -10)
+    panel:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -10, 10)
+  else
+    panel:SetWidth(WIDTH)
+    panel:SetPoint("TOPLEFT", parent, "TOPRIGHT", 4, 0)
+    panel:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 4, 0)
+  end
+  panel.inside = inside
+end
+
+local function createPanel(host)
+  local parent = host or AuctionHouseFrame or AuctionFrame
   panel = CreateFrame("Frame", "WowPlannerAuctionPanel", parent, BackdropTemplateMixin and "BackdropTemplate" or nil)
-  panel:SetWidth(WIDTH)
-  panel:SetPoint("TOPLEFT", parent, "TOPRIGHT", 4, 0)
-  panel:SetPoint("BOTTOMLEFT", parent, "BOTTOMRIGHT", 4, 0)
+  dock(parent, host ~= nil)
   if panel.SetBackdrop then
     panel:SetBackdrop({
       bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -540,6 +554,16 @@ local function createPanel()
   panel:SetScript("OnShow", refresh)
 end
 
+-- Fenêtre « Hôtel des ventes » de WoW Planner : le panneau y est montré quand l'HdV du jeu est fermé.
+function ns.dockAuctionPanel(host)
+  local ah = AuctionHouseFrame or AuctionFrame
+  if ah and ah.IsShown and ah:IsShown() then return false end  -- HdV ouvert : le panneau reste à côté
+  if not panel then createPanel(host) else dock(host, true) end
+  panel:Show()
+  refresh()
+  return true
+end
+
 function ns.toggleAuctionPanel()
   local settings = WowPlannerDB and WowPlannerDB.settings
   if not settings then return end
@@ -580,14 +604,19 @@ events:SetScript("OnEvent", function(_, event, arg)
     local settings = WowPlannerDB and WowPlannerDB.settings
     if settings and settings.auctionPanel == false then return end
     local function show()
-      if not panel and (AuctionHouseFrame or AuctionFrame) then createPanel() end
+      local parent = AuctionHouseFrame or AuctionFrame
+      if not panel and parent then createPanel() end
+      if panel and parent and panel.inside then
+        if ns.hideHubWindow then ns.hideHubWindow("hdv") end
+        dock(parent, false)
+      end
       if panel then panel:Show(); refresh() end
     end
     -- La fenêtre de l'HdV (Blizzard_AuctionHouseUI) est chargée à la première ouverture, parfois juste après cet
     -- événement : on réessaie à l'image suivante.
     if (AuctionHouseFrame or AuctionFrame) or not (C_Timer and C_Timer.After) then show() else C_Timer.After(0, show) end
   elseif event == "AUCTION_HOUSE_CLOSED" then
-    if panel then panel:Hide() end
+    if panel and not panel.inside then panel:Hide() end
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
     local ok, err = pcall(onReplicate)
     if not ok then scan = nil; status("Relevé interrompu : " .. tostring(err)) end

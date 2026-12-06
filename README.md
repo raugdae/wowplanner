@@ -588,8 +588,18 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   point est noté dans `WowPlannerDB.nodes[carte]` (`C_Map.GetPlayerMapPosition`, commun aux persos du compte) ; même
   nom à moins de 15 mètres (`C_Map.GetMapWorldSize`) = même point, compté une fois de plus. Affichage sur la carte du
   monde (canevas de `WorldMapFrame`, case « Récolte » en haut à droite, Maj + clic droit pour oublier un point) et sur
-  la minimap (diamètre en mètres selon le zoom, dehors ou à l'intérieur, rotation avec `GetPlayerFacing`). Rien
-  n'est envoyé au site.
+  la minimap (diamètre en mètres selon le zoom, dehors ou à l'intérieur, rotation avec `GetPlayerFacing`). Chaque
+  point est envoyé au site par le client (`nodes` de l'envoi de l'inventaire, seulement les points changés depuis le dernier
+  envoi) : le site les met en commun (`gather.py`, table `gather_nodes`, même fusion à 15 mètres, sans garder qui les a
+  relevés) et les redonne à l'addon (bloc `nodes` de `Data.lua`), affichés avec un liseré gris ; Maj + clic droit sur
+  un point de la guilde le masque pour ce compte (`WowPlannerDB.hiddenNodes`). Page **Récolte** du site
+  (`webgather.py`) : choix d'une ressource → zones où la trouver ; carte d'une zone avec ses points. Cartes des zones :
+  `tools/zone_maps.py` (fichiers de Classic Era via wago.tools → `static/zones/<carte>.webp` et `zones.json`, avec la
+  taille de chaque zone en mètres).
+  `Hub.lua` : fenêtre principale (`/wp`, clic sur le bouton de la minimap ; aide : `/wp aide`). Les fenêtres Quêtes,
+  Métiers et Commerce, et deux nouvelles (Hôtel des ventes : le panneau de l'HdV avec ses listes, même HdV fermé ;
+  Récolte : points notés, options, ressources de la zone) deviennent des onglets : une rangée d'onglets se colle sous
+  la fenêtre ouverte, un clic ouvre l'autre au même endroit ; « Réglages » ouvre la page des options.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu
