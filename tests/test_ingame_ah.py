@@ -141,6 +141,8 @@ def test_site_takes_ingame_scans(tmp_path):
         (uid,))
     db.conn.executemany("INSERT INTO ah_items (id, name, search, quality) VALUES (?, ?, 'x', 'COMMON')",
                         [(2589, "Étoffe de lin"), (14047, "Étoffe runique")])
+    db.conn.execute("""INSERT INTO ah_items (id, name, search, quality, purchase_price, purchase_quantity)
+                       VALUES (2320, 'Fil grossier', 'x', 'COMMON', 50, 5)""")  # 5 fils pour 50 pc au marchand
     db.conn.commit()
     api_ts = now // 3600 * 3600 - 3600
     db.store_ah_snapshot(api_ts, {2589: PricePoint(1200, 1500, 50, 4), 14047: PricePoint(3000, 3000, 9, 3)})
@@ -173,6 +175,7 @@ def test_site_takes_ingame_scans(tmp_path):
     assert "[2589]={1000,1500,0,1300}," in got["data"]
     # Listes d'achat de l'addon : acheter au neutre (5 pa), revendre ici (30 pa, moins 5 %) : 23,5 pa.
     assert 'gaps = { a = {}, n = {{14047,500,3000,2350,"Étoffe runique"}} },' in got["data"]
+    assert "vendor = {[2320]=10}," in got["data"]  # composants vendus par les marchands, à l'unité (fenêtre Métiers)
     # Un relevé plus ancien que celui déjà gardé ne le remplace pas.
     assert not db.store_ingame_scan("alliance", now - 3600, {2589: (5, 1)})
     db.close()

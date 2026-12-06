@@ -31,6 +31,7 @@ from . import commerce, news
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
 from .auctions import FACTION_CUT, NEUTRAL_CUT, parse_ingame_scans
+from .profit import VENDOR_REAGENTS
 from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
@@ -333,8 +334,10 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
                 [r for r in db.ah_gaps(buy_neutral, (FACTION_CUT, NEUTRAL_CUT), GAPS_MIN_GAIN, 200)
                  if r["sell_quantity"] >= MIN_SELL_QUANTITY][:GAPS_IN_ADDON]
                 for buy_neutral in (False, True)))
+        vendor = {i: -(-r["purchase_price"] // max(r["purchase_quantity"] or 1, 1))
+                  for i, r in db.ah_items_map(VENDOR_REAGENTS).items() if r["purchase_price"]}
         text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read(),
-                        trade, gaps)
+                        trade, gaps, vendor)
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response

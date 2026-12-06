@@ -6,8 +6,9 @@
 --   plus récent que le relevé du site, il donne le prix le plus bas à toute la guilde ;
 -- - l'objet cherché ou mis en vente : le moins cher maintenant, un prix de vente conseillé, les prix du site
 --   (Alliance, Baie-du-Butin, ventes estimées) et ceux du dernier relevé fait en jeu ;
--- - listes d'achat : objets demandés par les commissions Commerce, écarts avec l'autre HdV (Data.lua, bloc « gaps ») ;
---   clic : recherche à l'HdV.
+-- - listes d'achat : objets demandés par les commissions Commerce, écarts avec l'autre HdV (Data.lua, bloc « gaps »),
+--   courses (composants ajoutés depuis la fenêtre Métiers, WowPlannerDB.shopping : objet → quantité) ; clic :
+--   recherche à l'HdV.
 -- Infobulles : une ligne « relevé en jeu » quand ce relevé est plus récent que les prix du site.
 
 local _, ns = ...
@@ -27,6 +28,7 @@ local NEUTRAL_ZONES = { ["Baie-du-Butin"] = true, ["Booty Bay"] = true, ["Gadget
 local HOUSE_NAMES = { alliance = "Alliance", horde = "Horde", neutral = "Baie-du-Butin" }
 
 local panel, scan, current, listTab = nil, nil, nil, "writs"
+local refresh  -- défini plus bas
 local cache = {}  -- hôtel → {ts, items = {[objet] = {prix, quantité}}}, lu une fois depuis WowPlannerDB.scans
 
 -- ------------------------------------------------------------------ outils
@@ -90,6 +92,27 @@ local function scanned(house)
 end
 ns.auctionScanned = scanned
 
+-- Prix d'achat d'un objet à l'unité : (prix, source) ou nil. Marchand pour les composants qu'ils vendent (Data.lua,
+-- bloc « vendor »), sinon le plus bas de l'HdV : relevé fait en jeu s'il est plus récent que les prix du site.
+function ns.unitPrice(id)
+  local d = WowPlannerData
+  local vendor = d and d.vendor and d.vendor[id]
+  if vendor then return vendor, "marchand" end
+  local items, saved = scanned("alliance")
+  if items and items[id] and (saved.ts or 0) > (d and d.ts or 0) then return items[id][1], "relevé" end
+  local p = d and d.items and d.items[id]
+  if p and p[1] and p[1] > 0 then return p[1], "hdv" end
+  return nil
+end
+
+-- Courses : objets à acheter, ajoutés par la fenêtre Métiers (quantités cumulées).
+function ns.addShopping(id, qty)
+  if not WowPlannerDB then return end
+  WowPlannerDB.shopping = WowPlannerDB.shopping or {}
+  WowPlannerDB.shopping[id] = (WowPlannerDB.shopping[id] or 0) + qty
+  if refresh then refresh() end
+end
+
 -- Recherche à l'HdV ouvert (interface actuelle, puis l'ancienne) ; false s'il est fermé ou le nom inconnu.
 function ns.searchAuction(id, name)
   name = name or (id and itemInfo(id))
@@ -117,8 +140,6 @@ function ns.searchAuction(id, name)
 end
 
 -- ------------------------------------------------------------------ relevé complet
-
-local refresh  -- défini plus bas
 
 local function status(text)
   if panel then panel.status:SetText(text) end
@@ -328,6 +349,17 @@ local function listEntries()
       end
       if #out >= LIST_ROWS then break end
     end
+  elseif listTab == "shop" then
+    local ids = {}
+    for id in pairs(WowPlannerDB and WowPlannerDB.shopping or {}) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local qty, name = WowPlannerDB.shopping[id], itemInfo(id)
+      local unit = ns.unitPrice(id)
+      out[#out + 1] = { qty .. " × " .. (name or ("objet " .. id)), unit and money(unit * qty) or (GREY .. "?|r"),
+        id, name, nil, true }
+      if #out >= LIST_ROWS then break end
+    end
   else
     local house = currentHouse()
     local gaps = WowPlannerData and WowPlannerData.gaps
@@ -343,6 +375,8 @@ end
 local function listTitle()
   if listTab == "writs" then
     return GREY .. "Objets demandés par les commissions (coût d'une commission). Clic droit : la commission.|r"
+  elseif listTab == "shop" then
+    return GREY .. "Composants ajoutés depuis /wp metiers. Clic : chercher ; clic droit : rayer de la liste.|r"
   end
   local house = currentHouse()
   if house == "horde" then return GREY .. "Pas de comparaison pour l'HdV de la Horde.|r" end
@@ -372,7 +406,7 @@ refresh = function()
     local e = entries[i]
     r.text:SetText(e and e[1] or "")
     r.right:SetText(e and e[2] or "")
-    r.item, r.name, r.alt = e and e[3], e and e[4], e and e[5]
+    r.item, r.name, r.alt, r.shop = e and e[3], e and e[4], e and e[5], e and e[6]
     if r.EnableMouse then r:EnableMouse(e ~= nil) end
   end
   if #entries == 0 then panel.rows[1].text:SetText(GREY .. "Rien pour l'instant.|r") end
@@ -443,10 +477,11 @@ local function createPanel()
 
   y = y - 8
   panel.tabs = {}
-  for i, t in ipairs({ { key = "writs", label = "Commissions" }, { key = "gaps", label = "Écarts" } }) do
+  for i, t in ipairs({ { key = "writs", label = "Commissions" }, { key = "gaps", label = "Écarts" },
+    { key = "shop", label = "Courses" } }) do
     local b = CreateFrame("Button", nil, panel)
-    b:SetSize((WIDTH - 28) / 2, 20)
-    b:SetPoint("TOPLEFT", panel, "TOPLEFT", 12 + (i - 1) * ((WIDTH - 28) / 2 + 4), y)
+    b:SetSize((WIDTH - 32) / 3, 20)
+    b:SetPoint("TOPLEFT", panel, "TOPLEFT", 12 + (i - 1) * ((WIDTH - 32) / 3 + 4), y)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetAllPoints(b)
     b.text = fontString(b, "GameFontNormalSmall")
@@ -480,7 +515,10 @@ local function createPanel()
     r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
     if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     r:SetScript("OnClick", function(self, button)
-      if button == "RightButton" and self.alt then
+      if button == "RightButton" and self.shop then
+        WowPlannerDB.shopping[self.item] = nil
+        refresh()
+      elseif button == "RightButton" and self.alt then
         ns.searchAuction(self.alt)
       elseif self.item then
         ns.searchAuction(self.item, self.name)

@@ -571,7 +571,15 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   "objet:prix:quantité,…"}`) ; l'objet cherché ou mis en vente (moins cher hors de ses annonces, prix conseillé 1 pc
   dessous, avertissement sous 70 % du médian du site, prix du site et du relevé) ; listes d'achat (objets des
   commissions, bloc `gaps` de `Data.lua` : 15 meilleurs écarts avec l'autre HdV dans chaque sens), clic = recherche.
-  Infobulles : « Relevé en jeu » quand il est plus récent que les prix du site.
+  Infobulles : « Relevé en jeu » quand il est plus récent que les prix du site. Onglet Courses :
+  `WowPlannerDB.shopping` (objet → quantité), rempli par `Trade.lua`.
+  `Trade.lua` : suivi des métiers (`/wp metiers`, ou le bouton WoW Planner posé sur la fenêtre de métier du jeu). À
+  chaque ouverture d'une fenêtre de métier (TradeSkill, et Craft pour l'Enchantement), il note les recettes avec leur
+  couleur, l'objet fabriqué et les composants (`WowPlannerDB.chars[…].trade`, par métier). Calculs dans le jeu : prix
+  d'un composant = marchand (bloc `vendor` de `Data.lua` : composants de `profit.VENDOR_REAGENTS`), sinon le plus bas
+  de l'HdV (relevé fait en jeu s'il est plus récent), ou son coût de fabrication s'il est moins cher (deux niveaux) ;
+  stock = sacs et banque (`GetItemCount(id, true)`). Onglet « Monter » : à payer (stock déduit) ÷ chance d'un point
+  (orange 1, jaune 0,6, vert 0,2, estimations) ; onglet « Rentable » : prix de l'HdV × 0,95 − coût des composants.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu

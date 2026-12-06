@@ -34,6 +34,15 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.8.0", None, (
+        "<b>Suivi des métiers</b> : <code>/wp metiers</code> ou le bouton WoW Planner de la fenêtre de métier. Pour "
+        "chaque métier, les meilleures recettes pour <b>monter</b> (coût estimé d'un point, d'après la couleur) ou "
+        "pour <b>gagner de l'or</b> (prix à l'HdV moins les composants).",
+        "Détail d'une recette : composants, ce que tu as déjà (sacs et banque), ce qu'il reste à acheter et à quel "
+        "prix (HdV, marchand, ou fabriqué par toi si c'est moins cher), pour 1 ou plusieurs fabrications.",
+        "<b>Ajouter aux courses</b> : les composants manquants vont dans le nouvel onglet Courses du panneau de "
+        "l'HdV, clic pour les chercher.",
+    )),
     News(date(2026, 12, 6), "1.7.0", "1.8.0", (
         "<b>À l'hôtel des ventes</b>, un panneau WoW Planner à droite de la fenêtre : le moins cher maintenant, un "
         "<b>prix de vente conseillé</b> (avec un avertissement s'il est bien sous le prix habituel), les prix du site "

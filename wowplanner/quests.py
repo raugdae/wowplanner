@@ -514,7 +514,8 @@ def lua_gaps(buy_here: list[Any], buy_neutral: list[Any]) -> str:
 
 def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: list[tuple[int, int]],
              places: dict[int, set[str]] | None = None, loot: dict[str, dict[str, list[int]]] | None = None,
-             spells: list[int] | None = None, commerce: str | None = None, gaps: str | None = None) -> str:
+             spells: list[int] | None = None, commerce: str | None = None, gaps: str | None = None,
+             vendor: dict[int, int] | None = None) -> str:
     """Data.lua complet de l'addon : prix de l'HdV (même format qu'avant) et quêtes de donjon.
 
     quests : id -> {"title", "area_id", "faction", "quest_level", "min_level", "npc_name", "zone", "map_id", "x", "y",
@@ -599,5 +600,7 @@ def lua_data(prices: dict[str, Any], quests: dict[int, dict[str, Any]], links: l
         lines.append(commerce)
     if gaps:  # bloc déjà prêt (lua_gaps)
         lines.append(gaps)
+    if vendor:  # composants vendus par les marchands : prix d'achat à l'unité (fenêtre Métiers de l'addon)
+        lines.append("vendor = {" + ",".join(f"[{int(k)}]={int(v)}" for k, v in sorted(vendor.items())) + "},")
     lines.append(f"found = {found}, total = {len(shown)} }}")
     return "\n".join(lines) + "\n"

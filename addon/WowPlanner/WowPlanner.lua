@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.7.0"
+local VERSION = "1.8.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -242,6 +242,8 @@ SlashCmdList.WOWPLANNER = function(text)
     if ns.toggleQuests then ns.toggleQuests() end
   elseif command == "commerce" or command == "reputation" or command == "réputation" then
     if ns.toggleCommerce then ns.toggleCommerce() end
+  elseif command == "metiers" or command == "métiers" or command == "metier" or command == "métier" then
+    if ns.toggleTrade then ns.toggleTrade() end
   elseif command == "hdv" or command == "ah" then
     if ns.toggleAuctionPanel then ns.toggleAuctionPanel() end
   elseif command == "bouton" then
@@ -311,7 +313,7 @@ SlashCmdList.WOWPLANNER = function(text)
     else
       say("pas de quêtes de donjon dans les données : client WoW Planner 1.3 ou plus, puis /wp maj.")
     end
-    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
+    say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp metiers : suivi des métiers (meilleures recettes pour monter ou pour gagner de l'or, composants, stock, prix) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
     if lastError then say("dernière erreur d'infobulle (à signaler) : " .. lastError) end
   end
@@ -332,6 +334,7 @@ frame:SetScript("OnEvent", function(_, event, arg)
     local key = UnitName("player") .. " - " .. GetRealmName()
     db.chars[key] = db.chars[key] or {}
     me = db.chars[key]
+    ns.me = me
     me.name, me.realm = UnitName("player"), GetRealmName()
     me.class = select(2, UnitClass("player"))
     hookTooltips()
