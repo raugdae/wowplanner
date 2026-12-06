@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.8.0"
+local VERSION = "1.8.1"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -86,11 +86,22 @@ local function scanBank()
   me.bankAt = time()
 end
 
+-- Métiers et niveaux : GetProfessions (jeu actuel, dont Forever), sinon la liste des compétences (anciens clients).
 local function scanSkills()
   local skills = {}
-  for i = 1, GetNumSkillLines() do
-    local name, header, _, rank = GetSkillLineInfo(i)
-    if name and not header then skills[name] = rank end
+  if GetProfessions and GetProfessionInfo then
+    local list = { GetProfessions() }  -- métier 1, métier 2, archéologie, pêche, cuisine (des trous possibles)
+    for i = 1, 6 do
+      if list[i] then
+        local name, _, rank = GetProfessionInfo(list[i])
+        if name then skills[name] = rank end
+      end
+    end
+  elseif GetNumSkillLines then
+    for i = 1, GetNumSkillLines() do
+      local name, header, _, rank = GetSkillLineInfo(i)
+      if name and not header then skills[name] = rank end
+    end
   end
   me.professions = skills
 end
@@ -112,12 +123,13 @@ local function addRecipes(profession, count, info, link)
 end
 
 local function scanTradeSkill()
+  if not GetTradeSkillLine then return end  -- jeu actuel : recettes lues par Trade.lua (C_TradeSkillUI)
   local profession = GetTradeSkillLine()
   addRecipes(profession, GetNumTradeSkills(), GetTradeSkillInfo, GetTradeSkillItemLink)
 end
 
 local function scanCraft()  -- Enchantement (et le dressage des familiers du chasseur, sans niveau : ignoré)
-  if not GetCraftDisplaySkillLine then return end
+  if not GetCraftDisplaySkillLine or not GetNumCrafts then return end
   local profession, rank = GetCraftDisplaySkillLine()
   if not rank or rank == 0 then return end
   addRecipes(profession, GetNumCrafts(), function(i)
@@ -315,7 +327,8 @@ SlashCmdList.WOWPLANNER = function(text)
     end
     say("/wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp metiers : suivi des métiers (meilleures recettes pour monter ou pour gagner de l'or, composants, stock, prix) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
-    if lastError then say("dernière erreur d'infobulle (à signaler) : " .. lastError) end
+    if lastError then say("dernière erreur (à signaler) : " .. lastError) end
+    if ns.tradeError then say("dernière erreur de la fenêtre de métier (à signaler) : " .. ns.tradeError) end
   end
 end
 
@@ -345,7 +358,8 @@ frame:SetScript("OnEvent", function(_, event, arg)
     end
   elseif event == "PLAYER_LOGIN" then
     scanInventory()
-    scanSkills()
+    local ok, err = pcall(scanSkills)
+    if not ok then lastError = tostring(err) end
   elseif event == "PLAYER_LOGOUT" then
     scanInventory()  -- enregistré par le jeu juste après
   elseif event == "BAG_UPDATE" or event == "PLAYERBANKSLOTS_CHANGED" then
@@ -353,15 +367,17 @@ frame:SetScript("OnEvent", function(_, event, arg)
   elseif event == "PLAYER_MONEY" then
     me.money = GetMoney()
   elseif event == "SKILL_LINES_CHANGED" then
-    scanSkills()
+    pcall(scanSkills)
   elseif event == "BANKFRAME_OPENED" then
     bankOpen = true
     scanBank()
   elseif event == "BANKFRAME_CLOSED" then
     bankOpen = false
   elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
-    scanTradeSkill()
+    local ok, err = pcall(scanTradeSkill)
+    if not ok then lastError = tostring(err) end
   elseif event == "CRAFT_SHOW" or event == "CRAFT_UPDATE" then
-    scanCraft()
+    local ok, err = pcall(scanCraft)
+    if not ok then lastError = tostring(err) end
   end
 end)

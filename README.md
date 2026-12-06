@@ -573,8 +573,11 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   commissions, bloc `gaps` de `Data.lua` : 15 meilleurs écarts avec l'autre HdV dans chaque sens), clic = recherche.
   Infobulles : « Relevé en jeu » quand il est plus récent que les prix du site. Onglet Courses :
   `WowPlannerDB.shopping` (objet → quantité), rempli par `Trade.lua`.
+  Métiers et niveaux : `GetProfessions` / `GetProfessionInfo` (Forever n'a plus `GetNumSkillLines`).
   `Trade.lua` : suivi des métiers (`/wp metiers`, ou le bouton WoW Planner posé sur la fenêtre de métier du jeu). À
-  chaque ouverture d'une fenêtre de métier (TradeSkill, et Craft pour l'Enchantement), il note les recettes avec leur
+  chaque ouverture d'une fenêtre de métier (Forever : interface du jeu actuel, `C_TradeSkillUI.GetAllRecipeIDs` /
+  `GetRecipeInfo` / `GetRecipeSchematic`, composants obligatoires seulement ; anciens clients : TradeSkill, et Craft
+  pour l'Enchantement), il note aussi les recettes connues pour le site (`recipes`) et les recettes avec leur
   couleur, l'objet fabriqué et les composants (`WowPlannerDB.chars[…].trade`, par métier). Calculs dans le jeu : prix
   d'un composant = marchand (bloc `vendor` de `Data.lua` : composants de `profit.VENDOR_REAGENTS`), sinon le plus bas
   de l'HdV (relevé fait en jeu s'il est plus récent), ou son coût de fabrication s'il est moins cher (deux niveaux) ;

@@ -34,6 +34,10 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.8.1", None, (
+        "Métiers : l'addon lit enfin la fenêtre de métier de Forever (interface du jeu actuel). Tes métiers, niveaux "
+        "et recettes partent au site, et <code>/wp metiers</code> se remplit à l'ouverture d'une fenêtre de métier.",
+    )),
     News(date(2026, 12, 6), "1.8.0", None, (
         "<b>Suivi des métiers</b> : <code>/wp metiers</code> ou le bouton WoW Planner de la fenêtre de métier. Pour "
         "chaque métier, les meilleures recettes pour <b>monter</b> (coût estimé d'un point, d'après la couleur) ou "

@@ -1,6 +1,7 @@
 -- WoW Planner : suivi des métiers (/wp metiers, ou le bouton WoW Planner sur la fenêtre de métier).
 --
--- Relevé : à chaque ouverture d'une fenêtre de métier (TradeSkill, et Craft pour l'Enchantement), les recettes
+-- Relevé : à chaque ouverture d'une fenêtre de métier (C_TradeSkillUI sur le jeu actuel, dont Forever ; TradeSkill
+-- et Craft, pour l'Enchantement, sur les anciens clients), les recettes
 -- connues avec leur couleur (orange, jaune, vert, gris), l'objet fabriqué et les composants, gardés par perso dans
 -- WowPlannerDB.chars[…].trade (métier → {rank, max, ts, r = {nom → {item, made, color, reagents = {{objet, nb}}}}}).
 -- La fenêtre se consulte ensuite n'importe où.
@@ -105,7 +106,73 @@ local API = {
   },
 }
 
+-- Jeu actuel (Forever) : métier ouvert, toutes ses recettes apprises, avec leur fiche (objet fabriqué, composants).
+local DIFFICULTY = { [0] = "optimal", [1] = "medium", [2] = "easy", [3] = "trivial" }
+
+local function modernLine()
+  local C = C_TradeSkillUI
+  for _, f in ipairs({ C.GetBaseProfessionInfo or false, C.GetChildProfessionInfo or false }) do
+    if f then
+      local ok, info = pcall(f)
+      if ok and type(info) == "table" and info.professionName and (info.maxSkillLevel or 0) > 0 then
+        return info.professionName, info.skillLevel, info.maxSkillLevel
+      end
+    end
+  end
+  if C.GetTradeSkillLine then
+    local _, name, rank, max = C.GetTradeSkillLine()
+    return name, rank, max
+  end
+end
+
+local function modernReagents(id)
+  local C, list, item, made = C_TradeSkillUI, {}, nil, 1
+  local s = C.GetRecipeSchematic and C.GetRecipeSchematic(id, false)
+  if type(s) ~= "table" then return list, item, made end
+  item = s.outputItemID
+  made = ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2
+  local basic = Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic
+  for _, slot in ipairs(s.reagentSlotSchematics or {}) do
+    local r = slot.reagents and slot.reagents[1]
+    -- Composants obligatoires seulement (pas les composants optionnels ou de qualité des métiers récents).
+    if r and r.itemID and (slot.quantityRequired or 0) > 0 and (basic == nil or slot.reagentType == nil
+      or slot.reagentType == basic) then
+      list[#list + 1] = { r.itemID, slot.quantityRequired }
+    end
+  end
+  return list, item, made
+end
+
+local function readModern()
+  local C, m = C_TradeSkillUI, me()
+  if not m then return end
+  if (C.IsTradeSkillLinked and C.IsTradeSkillLinked()) or (C.IsTradeSkillGuild and C.IsTradeSkillGuild()) then
+    return  -- métier d'un autre joueur (lien dans le chat, guilde)
+  end
+  local name, rank, max = modernLine()
+  if not name or name == "" or not rank or rank == 0 then return end
+  m.trade = m.trade or {}
+  local entry = m.trade[name] or { r = {} }
+  m.trade[name] = entry
+  entry.rank, entry.max, entry.ts, entry.kind = rank, max, time(), "modern"
+  m.recipes = m.recipes or {}  -- recettes connues, envoyées au site (voir WowPlanner.lua)
+  local known = m.recipes[name] or {}
+  m.recipes[name] = known
+  for _, id in ipairs(C.GetAllRecipeIDs() or {}) do
+    local info = C.GetRecipeInfo(id)
+    if type(info) == "table" and info.learned and info.name then
+      local color = info.difficulty
+      if type(color) ~= "string" then color = DIFFICULTY[info.relativeDifficulty or color] end
+      local list, item, made = modernReagents(id)
+      entry.r[info.name] = { item = item, made = made, color = COLORS[color] and color or "trivial", reagents = list }
+      known[info.name] = { item = item, spell = not item and id or nil, name = info.name }
+    end
+  end
+  if window and window:IsShown() then ns.refreshTrade() end
+end
+
 local function readWindow(kind)
+  if kind == "modern" then return readModern() end
   local api, m = API[kind], me()
   if not m then return end
   local name, rank, max = api.line()
@@ -523,26 +590,33 @@ local function attachButton(frameName, kind)
   b:SetSize(110, 20)
   b:SetText("WoW Planner")
   b:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -40, -14)
-  b:SetScript("OnClick", function() ns.toggleTrade((API[kind].line())) end)
+  b:SetScript("OnClick", function()
+    ns.toggleTrade((kind == "modern" and modernLine or API[kind].line)())
+  end)
   parent.wowPlannerButton = b
 end
 
 -- ------------------------------------------------------------------ événements
 
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "CRAFT_SHOW", "CRAFT_UPDATE" }) do
+for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_UPDATE", "TRADE_SKILL_LIST_UPDATE",
+  "TRADE_SKILL_DATA_SOURCE_CHANGED", "CRAFT_SHOW", "CRAFT_UPDATE" }) do
   pcall(events.RegisterEvent, events, e)
 end
 local waiting = {}
+local MODERN = C_TradeSkillUI and C_TradeSkillUI.GetAllRecipeIDs and C_TradeSkillUI.GetRecipeInfo and true
 events:SetScript("OnEvent", function(_, event)
-  local kind = event:match("^CRAFT") and "craft" or "trade"
+  local kind = event:match("^CRAFT") and "craft" or (MODERN and "modern") or "trade"
+  if kind == "craft" and MODERN then return end  -- jeu actuel : l'Enchantement passe aussi par C_TradeSkillUI
   local function run()
     waiting[kind] = nil
     local ok, err = pcall(readWindow, kind)
     if not ok then ns.tradeError = tostring(err) end
-    pcall(attachButton, kind == "craft" and "CraftFrame" or "TradeSkillFrame", kind)
+    for _, name in ipairs(kind == "craft" and { "CraftFrame" } or { "ProfessionsFrame", "TradeSkillFrame" }) do
+      if _G[name] then pcall(attachButton, name, kind); break end
+    end
   end
-  if event:match("_SHOW$") or not (C_Timer and C_Timer.After) then
+  if (event:match("_SHOW$") and kind ~= "modern") or not (C_Timer and C_Timer.After) then
     run()
   elseif not waiting[kind] then  -- les mises à jour arrivent par rafales : une lecture après la rafale
     waiting[kind] = true
