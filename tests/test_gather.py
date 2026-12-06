@@ -124,6 +124,8 @@ def test_gathering_nodes_are_recorded_and_shown():
     chest.scripts.OnMouseUp(chest, "RightButton")
     assert {n.name for n in g.WowPlannerDB.nodes[1429].values()} == {"Feuillargent", "Filon de cuivre"}
 
+    g.SlashCmdList.WOWPLANNER("recolte test")  # diagnostic de la carte du monde
+    assert "points de cette carte : 2, affichés 1" in " | ".join(g.printed.values())  # herbes masquées
     g.SlashCmdList.WOWPLANNER("recolte")
     text = " | ".join(g.printed.values())
     assert "2 points de récolte notés : 1 herbes (masqués), 1 minerais, 0 coffres" in text

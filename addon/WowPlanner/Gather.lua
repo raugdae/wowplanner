@@ -260,7 +260,7 @@ end
 
 local function newPin(parent, world)
   local pin = CreateFrame("Button", nil, parent)
-  pin.world = world
+  pin.world, pin.wowPlannerPin = world, true
   pin.icon = pin:CreateTexture(nil, "OVERLAY")
   pin.icon:SetAllPoints(pin)
   if pin.icon.SetTexCoord then pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
@@ -282,7 +282,7 @@ local function newPin(parent, world)
   return pin
 end
 
-local function place(pool, i, parent, world, node, map, size)
+local function place(pool, i, parent, world, node, map, size, level)
   local pin = pool[i]
   if not pin then
     pin = newPin(parent, world)
@@ -295,7 +295,9 @@ local function place(pool, i, parent, world, node, map, size)
   end
   pin:SetSize(size, size)
   if pin.SetAlpha then pin:SetAlpha(world and 1 or MINI_ALPHA) end
-  if pin.SetFrameLevel and parent.GetFrameLevel then pin:SetFrameLevel((parent:GetFrameLevel() or 0) + 20) end
+  if pin.SetFrameLevel then
+    pin:SetFrameLevel(level or ((parent.GetFrameLevel and parent:GetFrameLevel() or 0) + 20))
+  end
   pin:Show()
   return pin
 end
@@ -312,6 +314,18 @@ local function worldCanvas()
   return f and f.ScrollContainer and f.ScrollContainer.Child
 end
 
+-- Niveau de nos points sur la carte du monde : au-dessus de tous les cadres du plan (le fond de la carte du jeu
+-- actuel est dessiné dans des sous-cadres de niveau élevé, qui cachaient les points posés juste au-dessus du plan).
+local function worldPinLevel(canvas)
+  local top = canvas.GetFrameLevel and canvas:GetFrameLevel() or 0
+  if canvas.GetChildren then
+    for _, child in ipairs({ canvas:GetChildren() }) do
+      if not child.wowPlannerPin and child.GetFrameLevel then top = math.max(top, child:GetFrameLevel() or 0) end
+    end
+  end
+  return math.min(top + 5, 9000)
+end
+
 function ns.refreshWorldPins()
   local canvas = worldCanvas()
   if not canvas then return 0 end
@@ -321,16 +335,18 @@ function ns.refreshWorldPins()
   local scale = canvas.GetScale and canvas:GetScale() or 1
   if not scale or scale <= 0 then scale = 1 end
   local used = 0
+  local level = #list > 0 and worldPinLevel(canvas)
   for _, n in ipairs(list) do
     if visible(n) then
       used = used + 1
-      local pin = place(worldPins, used, canvas, true, n, map, PIN_SIZE / scale)
+      local pin = place(worldPins, used, canvas, true, n, map, PIN_SIZE / scale, level)
       pin:ClearAllPoints()
       pin:SetPoint("CENTER", canvas, "TOPLEFT", n.x * w, -n.y * h)
     end
   end
   hideFrom(worldPins, used + 1)
   worldState.map, worldState.scale, worldState.w = map, scale, w
+  worldState.used, worldState.level, worldState.listed = used, level, #list
   worldDirty = false
   return used
 end
@@ -472,7 +488,28 @@ end
 local ALIASES = { herbes = "herb", herbe = "herb", minerais = "mine", minerai = "mine", mines = "mine", mine = "mine",
   filons = "mine", coffres = "chest", coffre = "chest", carte = "map", minimap = "minimap", guilde = "guild" }
 
+-- /wp recolte test : ce que voit l'addon sur la carte du monde (à copier si les points ne s'affichent pas).
+local function diagnose()
+  local canvas = worldCanvas()
+  local map = WorldMapFrame and WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+  local here = playerPosition()
+  say("carte du monde : " .. (canvas and "trouvée" or "|cffff8080introuvable|r") .. ", carte affichée "
+    .. tostring(map) .. ", zone du joueur " .. tostring(here) .. ", affichage " .. tostring(settings().gatherMap) .. ".")
+  if canvas then
+    ns.refreshWorldPins()
+    local first = worldPins[1]
+    say("points de cette carte : " .. tostring(worldState.listed) .. ", affichés " .. tostring(worldState.used)
+      .. ", taille du plan " .. math.floor(canvas:GetWidth() or 0) .. "×" .. math.floor(canvas:GetHeight() or 0)
+      .. ", échelle " .. string.format("%.2f", worldState.scale or 0) .. ", niveau " .. tostring(worldState.level)
+      .. (first and (", 1er point visible " .. tostring((first:IsVisible()))) or "") .. ".")
+  end
+end
+
 function ns.gatherCommand(arg)
+  if arg == "test" then
+    diagnose()
+    return
+  end
   local key = ALIASES[arg or ""]
   if key then
     local on = not ns.gatherOption(key)

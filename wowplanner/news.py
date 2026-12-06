@@ -34,6 +34,10 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.10.1", None, (
+        "Points de récolte : ils s'affichent enfin sur la carte du monde (ils étaient cachés sous le fond de la carte). "
+        "Si ce n'est toujours pas le cas, <code>/wp recolte test</code> donne de quoi trouver la panne.",
+    )),
     News(date(2026, 12, 6), "1.10.0", "1.9.0", (
         "Fenêtre principale : <code>/wp</code> (ou clic sur le bouton de la minimap) ouvre l'addon avec des onglets "
         "Quêtes, Métiers, Commerce, Hôtel des ventes (listes d'achat et courses, même loin de l'HdV), Récolte et "
