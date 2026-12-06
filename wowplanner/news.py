@@ -37,6 +37,8 @@ NEWS: list[News] = [
     News(date(2026, 12, 6), "1.10.3", None, (
         "Minimap : anneaux de récolte plus fins, plus larges que le point du pistage et à demi transparents, pour voir "
         "d'un coup d'œil si la plante ou le filon est là.",
+        "Carte du monde : icônes de récolte plus petites et un peu transparentes, posées sous la flèche du joueur et "
+        "les repères du jeu (quêtes, groupe) au lieu de les cacher.",
     )),
     News(date(2026, 12, 6), "1.10.2", None, (
         "Points de récolte sur la minimap : un petit anneau de couleur (vert pour les herbes, orange pour les filons, "

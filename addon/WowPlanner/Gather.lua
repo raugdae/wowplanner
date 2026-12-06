@@ -11,7 +11,8 @@ local ADDON, ns = ...
 ns = ns or {}
 
 local MERGE_YARDS = 15
-local PIN_SIZE = 14       -- taille des points sur la carte du monde (à l'écran)
+local PIN_SIZE = 10       -- taille des points sur la carte du monde (à l'écran)
+local WORLD_ALPHA, WORLD_GUILD_ALPHA = 0.85, 0.6
 local MINI_SIZE = 16      -- taille des anneaux sur la minimap (plus grands que le point du pistage du jeu)
 -- Le jeu dessine ses points de pistage (cercle jaune d'une herbe ou d'un filon présent) avec le fond de la minimap :
 -- un cadre posé sur la minimap passe forcément au-dessus. Sur la minimap, nos points sont donc des anneaux vides
@@ -304,7 +305,10 @@ local function place(pool, i, parent, world, node, map, size, level)
     if pin.icon.SetVertexColor then pin.icon:SetVertexColor(c[1], c[2], c[3]) end
   end
   pin:SetSize(size, size)
-  if pin.SetAlpha then pin:SetAlpha(world and 1 or (node.guild and GUILD_ALPHA or MINI_ALPHA)) end
+  if pin.SetAlpha then
+    if world then pin:SetAlpha(node.guild and WORLD_GUILD_ALPHA or WORLD_ALPHA)
+    else pin:SetAlpha(node.guild and GUILD_ALPHA or MINI_ALPHA) end
+  end
   if pin.SetFrameLevel then
     pin:SetFrameLevel(level or ((parent.GetFrameLevel and parent:GetFrameLevel() or 0) + 20))
   end
@@ -324,16 +328,27 @@ local function worldCanvas()
   return f and f.ScrollContainer and f.ScrollContainer.Child
 end
 
--- Niveau de nos points sur la carte du monde : au-dessus de tous les cadres du plan (le fond de la carte du jeu
--- actuel est dessiné dans des sous-cadres de niveau élevé, qui cachaient les points posés juste au-dessus du plan).
+-- Niveau de nos points sur la carte du monde : juste au-dessus du fond de la carte (le jeu actuel le dessine dans des
+-- sous-cadres de niveau élevé, qui cachaient les points posés sur le plan), mais sous les repères du jeu (flèche du
+-- joueur, quêtes, groupe : cadres « pin » de la carte, qui ont un pinTemplate).
 local function worldPinLevel(canvas)
-  local top = canvas.GetFrameLevel and canvas:GetFrameLevel() or 0
+  local layers = canvas.GetFrameLevel and canvas:GetFrameLevel() or 0
+  local lowestPin
   if canvas.GetChildren then
     for _, child in ipairs({ canvas:GetChildren() }) do
-      if not child.wowPlannerPin and child.GetFrameLevel then top = math.max(top, child:GetFrameLevel() or 0) end
+      local level = not child.wowPlannerPin and child.GetFrameLevel and child:GetFrameLevel()
+      if level then
+        if child.pinTemplate then
+          lowestPin = math.min(lowestPin or level, level)
+        else
+          layers = math.max(layers, level)
+        end
+      end
     end
   end
-  return math.min(top + 5, 9000)
+  local level = layers + 1
+  if lowestPin and lowestPin - 1 > layers then level = lowestPin - 1 end
+  return math.min(level, 9000)
 end
 
 function ns.refreshWorldPins()

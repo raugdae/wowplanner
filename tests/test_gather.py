@@ -227,3 +227,29 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
     assert "inv_ore_copper_01.jpg" in zone and "inv_misc_herb_10.jpg" in page
     assert "/static/zones/1429.webp" in zone
     db.close()
+
+
+def test_world_pins_sit_between_map_layers_and_game_pins():
+    # Fond de la carte dans un sous-cadre de niveau 50, flèche du joueur (cadre « pin » de la carte) au niveau 300.
+    extra = MAP_API + r"""
+local canvas = WorldMapFrame.ScrollContainer.Child
+function canvas:GetFrameLevel() return 3 end
+local layer = { GetFrameLevel = function() return 50 end }
+local player = { pinTemplate = "GroupMembersPinTemplate", GetFrameLevel = function() return 300 end }
+function canvas:GetChildren() return layer, player end
+LEVELS = {}
+local base = mock
+function mock(kind, name)
+  local o = base(kind, name)
+  function o:SetFrameLevel(l) LEVELS[#LEVELS + 1] = l end
+  return o
+end
+"""
+    lua = run_addon(None, extra)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.gather(2366, "Feuillargent", "Cast-1", True)
+    g.LEVELS = lua.table()
+    g.tick_frames()
+    assert 299 in list(g.LEVELS.values())  # au-dessus du fond (50), sous la flèche du joueur (300)
