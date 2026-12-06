@@ -151,6 +151,11 @@ local function refresh()
   end
   if widgets.advanced then widgets.advanced:SetChecked(ns.advancedLog()) end
   if widgets.tooltip then widgets.tooltip:SetChecked(s.tooltip ~= false) end
+  if ns.gatherOption then
+    if widgets.gatherMap then widgets.gatherMap:SetChecked(ns.gatherOption("map")) end
+    if widgets.gatherMinimap then widgets.gatherMinimap:SetChecked(ns.gatherOption("minimap")) end
+    for kind, box in pairs(widgets.gatherKinds or {}) do box:SetChecked(ns.gatherOption(kind)) end
+  end
   if widgets.spells and ns.spellsToRead then
     local n = #ns.spellsToRead()
     widgets.spellsState:SetText(ns.spellsReading() and "Lecture en cours…"
@@ -213,8 +218,23 @@ local function build()
   widgets.spellsState = label(panel, "", "GameFontHighlightSmall", 270, -404)
   if widgets.spellsState.SetWidth then widgets.spellsState:SetWidth(320) end
 
-  label(panel, "Commandes : /wp (aide), /wp quetes, /wp reglages, /wp sorts, /wp maj (prendre les derniers prix).",
-    "GameFontDisableSmall", 16, -440)
+  label(panel, "Points de récolte", "GameFontNormal", 16, -440)
+  label(panel, "Chaque herbe cueillie, filon miné ou coffre ouvert est noté ; Maj + clic droit sur un point de la "
+    .. "carte du monde pour l'oublier.", "GameFontDisableSmall", 16, -458)
+  widgets.gatherMap = checkbox(panel, "Sur la carte du monde", nil, 16, -476, function(on)
+    ns.setGatherOption("map", on)
+  end)
+  widgets.gatherMinimap = checkbox(panel, "Sur la minimap", nil, 220, -476, function(on)
+    ns.setGatherOption("minimap", on)
+  end)
+  widgets.gatherKinds = {}
+  for i, kind in ipairs(ns.gatherKinds and ns.gatherKinds.order or {}) do
+    widgets.gatherKinds[kind] = checkbox(panel, ns.gatherKinds.kinds[kind].label, nil, 16 + (i - 1) * 140, -504,
+      function(on) ns.setGatherOption(kind, on) end)
+  end
+
+  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp reglages, /wp sorts, /wp maj (prendre les "
+    .. "derniers prix).", "GameFontDisableSmall", 16, -544)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then

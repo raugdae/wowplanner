@@ -1,0 +1,459 @@
+-- WoW Planner : points de récolte. Chaque herbe cueillie, filon miné ou coffre ouvert est noté avec sa position (carte
+-- de la zone) ; les points sont affichés sur la carte du monde et sur la minimap. Ils sont gardés pour tous les persos
+-- du compte (WowPlannerDB.nodes[carte] = liste de points) ; rien n'est envoyé au site.
+--
+-- Relevé : UNIT_SPELLCAST_SENT donne le sort (cueillette, minage, ouverture) et le nom de la cible (le point de
+-- récolte) ; le point est noté quand le même sort réussit (UNIT_SPELLCAST_SUCCEEDED). Un point déjà connu à moins de
+-- MERGE_YARDS mètres et du même nom est compté une fois de plus au lieu d'être doublé.
+
+local ADDON, ns = ...
+ns = ns or {}
+
+local MERGE_YARDS = 15
+local PIN_SIZE = 14       -- taille des points sur la carte du monde (à l'écran)
+local MINI_SIZE = 12      -- taille des points sur la minimap
+local MINIMAP_EVERY = 0.05
+local ORDER = { "herb", "mine", "chest" }
+local KINDS = {
+  herb = { label = "Herbes", icon = "Interface\\Icons\\INV_Misc_Flower_02",
+    spells = { 2366, 2368, 3570, 11993 }, words = { "herb", "cueillette" } },
+  mine = { label = "Minerais", icon = "Interface\\Icons\\INV_Ore_Copper_01",
+    spells = { 2575, 2576, 3564, 10248 }, words = { "mining", "minage" } },
+  -- « Ouverture » sert aussi aux objets de quête : seuls les coffres sont gardés.
+  chest = { label = "Coffres", icon = "Interface\\Icons\\INV_Box_02",
+    spells = { 3365, 6247, 6477, 6478, 8917, 21248, 22810 }, words = { "opening", "ouverture" },
+    targets = { "coffre", "chest", "trésor", "treasure" } },
+}
+-- Diamètre de la minimap en mètres (yards) pour chaque niveau de zoom, dehors et en intérieur.
+local MINIMAP_YARDS = {
+  outdoor = { [0] = 466 + 2 / 3, 400, 333 + 1 / 3, 266 + 2 / 3, 200, 133 + 1 / 3 },
+  indoor = { [0] = 300, 240, 180, 120, 80, 50 },
+}
+
+local pending           -- sort de récolte en cours : { kind, name, cast, map, x, y }
+local byId, byName      -- sort -> type de point
+local sizes = {}        -- carte -> { largeur, hauteur } en mètres (false : inconnue)
+local worldPins, miniPins = {}, {}
+local worldDirty = true
+
+local function say(text)
+  if ns.say then ns.say(text) else DEFAULT_CHAT_FRAME:AddMessage("WoW Planner : " .. text) end
+end
+
+local function settings()
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
+  local s = WowPlannerDB.settings
+  if s.gatherMap == nil then s.gatherMap = true end
+  if s.gatherMinimap == nil then s.gatherMinimap = true end
+  s.gatherHidden = s.gatherHidden or {}
+  return s
+end
+
+local function allNodes()
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.nodes = WowPlannerDB.nodes or {}
+  return WowPlannerDB.nodes
+end
+
+local function mapNodes(map, create)
+  local all = allNodes()
+  if create and not all[map] then all[map] = {} end
+  return all[map]
+end
+
+-- ------------------------------------------------------------------ sorts de récolte
+
+local function spellName(id)
+  if C_Spell and C_Spell.GetSpellName then
+    local ok, name = pcall(C_Spell.GetSpellName, id)
+    if ok and name then return name end
+  end
+  if GetSpellInfo then
+    local ok, name = pcall(GetSpellInfo, id)
+    if ok and type(name) == "string" then return name end
+  end
+end
+
+local function buildSpells()
+  byId, byName = {}, {}
+  for kind, k in pairs(KINDS) do
+    for _, id in ipairs(k.spells) do
+      byId[id] = kind
+      local name = spellName(id)
+      if name then byName[name:lower()] = kind end
+    end
+  end
+end
+
+local function kindOf(spellID, name)
+  if not byId then buildSpells() end
+  if spellID and byId[spellID] then return byId[spellID] end
+  local lower = name and name:lower()
+  if not lower then return nil end
+  if byName[lower] then return byName[lower] end
+  for kind, k in pairs(KINDS) do
+    for _, word in ipairs(k.words) do
+      if lower:find(word, 1, true) then return kind end
+    end
+  end
+end
+
+local function acceptedTarget(kind, target)
+  if not target or target == "" then return false end
+  local words = KINDS[kind].targets
+  if not words then return true end
+  local lower = target:lower()
+  for _, word in ipairs(words) do
+    if lower:find(word, 1, true) then return true end
+  end
+  return false
+end
+
+-- ------------------------------------------------------------------ positions
+
+local function xy(pos)
+  if not pos then return nil end
+  if pos.GetXY then return pos:GetXY() end
+  return pos.x, pos.y
+end
+
+local function playerPosition()
+  if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return nil end
+  local map = C_Map.GetBestMapForUnit("player")
+  if not map then return nil end
+  local x, y = xy(C_Map.GetPlayerMapPosition(map, "player"))
+  if not x or not y or (x == 0 and y == 0) then return nil end
+  return map, x, y
+end
+
+-- Taille de la carte en mètres : pour fusionner les points proches et placer ceux de la minimap.
+local function mapSize(map)
+  if sizes[map] == nil then
+    local w, h
+    if C_Map and C_Map.GetMapWorldSize then w, h = C_Map.GetMapWorldSize(map) end
+    if (not w or w == 0) and C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D then
+      local _, a = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(0, 0))
+      local _, b = C_Map.GetWorldPosFromMapPos(map, CreateVector2D(1, 1))
+      local ax, ay = xy(a)
+      local bx, by = xy(b)
+      if ax and bx then w, h = math.abs(ay - by), math.abs(ax - bx) end  -- x du monde : nord, y : ouest
+    end
+    sizes[map] = (w and w > 0 and h and h > 0) and { w, h } or false
+  end
+  return sizes[map] or nil
+end
+
+local function close(map, a, x, y)
+  local size = mapSize(map)
+  if size then
+    local dx, dy = (a.x - x) * size[1], (a.y - y) * size[2]
+    return dx * dx + dy * dy <= MERGE_YARDS * MERGE_YARDS
+  end
+  local dx, dy = a.x - x, a.y - y
+  return dx * dx + dy * dy <= 0.004 * 0.004
+end
+
+local function round(v) return math.floor(v * 10000 + 0.5) / 10000 end
+
+function ns.recordNode(kind, name, map, x, y)
+  local list = mapNodes(map, true)
+  local now = time()
+  for _, n in ipairs(list) do
+    if n.name == name and close(map, n, x, y) then
+      n.n, n.t = (n.n or 1) + 1, now
+      worldDirty = true
+      return n, false
+    end
+  end
+  local n = { x = round(x), y = round(y), name = name, kind = kind, n = 1, t = now }
+  list[#list + 1] = n
+  worldDirty = true
+  return n, true
+end
+
+local function forget(map, node)
+  local list = mapNodes(map)
+  for i, n in ipairs(list or {}) do
+    if n == node then
+      table.remove(list, i)
+      worldDirty = true
+      return true
+    end
+  end
+end
+
+local function visible(n)
+  local hidden = settings().gatherHidden
+  return KINDS[n.kind] and not hidden[n.kind]
+end
+
+-- ------------------------------------------------------------------ points affichés
+
+local function showTooltip(pin)
+  local n = pin.node
+  if not (n and GameTooltip and GameTooltip.SetOwner) then return end
+  GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+  GameTooltip:AddLine(n.name)
+  GameTooltip:AddLine(KINDS[n.kind].label .. " · récolté " .. (n.n or 1) .. " fois, dernière fois le "
+    .. date("%d/%m/%Y", n.t or time()), 0.8, 0.8, 0.8)
+  if pin.world then GameTooltip:AddLine("Maj + clic droit : oublier ce point", 0.6, 0.6, 0.6) end
+  GameTooltip:Show()
+end
+
+local function newPin(parent, world)
+  local pin = CreateFrame("Button", nil, parent)
+  pin.world = world
+  pin.icon = pin:CreateTexture(nil, "OVERLAY")
+  pin.icon:SetAllPoints(pin)
+  if pin.icon.SetTexCoord then pin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
+  pin:SetScript("OnEnter", showTooltip)
+  pin:SetScript("OnLeave", function() if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end end)
+  if world then
+    pin:SetScript("OnMouseUp", function(self, button)
+      if button == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() and self.map then
+        forget(self.map, self.node)
+        say("point oublié : " .. self.node.name .. ".")
+        if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end
+      end
+    end)
+  end
+  return pin
+end
+
+local function place(pool, i, parent, world, node, map, size)
+  local pin = pool[i]
+  if not pin then
+    pin = newPin(parent, world)
+    pool[i] = pin
+  end
+  pin.node, pin.map = node, map
+  pin.icon:SetTexture(KINDS[node.kind].icon)
+  pin:SetSize(size, size)
+  if pin.SetFrameLevel and parent.GetFrameLevel then pin:SetFrameLevel((parent:GetFrameLevel() or 0) + 20) end
+  pin:Show()
+  return pin
+end
+
+local function hideFrom(pool, first)
+  for i = first, #pool do pool[i]:Hide() end
+end
+
+-- Carte du monde : les points de la carte affichée (zone où ils ont été relevés).
+local worldState = {}
+
+local function worldCanvas()
+  local f = WorldMapFrame
+  return f and f.ScrollContainer and f.ScrollContainer.Child
+end
+
+function ns.refreshWorldPins()
+  local canvas = worldCanvas()
+  if not canvas then return 0 end
+  local map = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+  local list = settings().gatherMap and map and mapNodes(map) or {}
+  local w, h = canvas:GetWidth() or 0, canvas:GetHeight() or 0
+  local scale = canvas.GetScale and canvas:GetScale() or 1
+  if not scale or scale <= 0 then scale = 1 end
+  local used = 0
+  for _, n in ipairs(list) do
+    if visible(n) then
+      used = used + 1
+      local pin = place(worldPins, used, canvas, true, n, map, PIN_SIZE / scale)
+      pin:ClearAllPoints()
+      pin:SetPoint("CENTER", canvas, "TOPLEFT", n.x * w, -n.y * h)
+    end
+  end
+  hideFrom(worldPins, used + 1)
+  worldState.map, worldState.scale, worldState.w = map, scale, w
+  worldDirty = false
+  return used
+end
+
+local function watchWorldMap()
+  if worldState.driver or not worldCanvas() then return end
+  local driver = CreateFrame("Frame", nil, WorldMapFrame)
+  worldState.driver = driver
+  -- Case à cocher sur la carte (en haut à droite) : afficher ou masquer les points sans passer par les réglages.
+  local box = CreateFrame("CheckButton", "WowPlannerGatherMapToggle", WorldMapFrame, "UICheckButtonTemplate")
+  worldState.toggle = box
+  box:SetSize(24, 24)
+  box:SetPoint("TOPRIGHT", WorldMapFrame, "TOPRIGHT", -110, -28)
+  if box.SetFrameStrata then box:SetFrameStrata("HIGH") end
+  local caption = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+  caption:SetPoint("RIGHT", box, "LEFT", -2, 1)
+  caption:SetText("Récolte")
+  box:SetChecked(settings().gatherMap)
+  box:SetScript("OnClick", function(self)
+    ns.setGatherOption("map", self:GetChecked() and true or false)
+  end)
+  box:SetScript("OnEnter", function(self)
+    if not (GameTooltip and GameTooltip.SetOwner) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("WoW Planner : points de récolte")
+    GameTooltip:AddLine("Afficher ou masquer les herbes, filons et coffres notés sur cette carte.", 0.8, 0.8, 0.8, true)
+    GameTooltip:Show()
+  end)
+  box:SetScript("OnLeave", function() if GameTooltip and GameTooltip.Hide then GameTooltip:Hide() end end)
+  driver:SetScript("OnUpdate", function()
+    local canvas = worldCanvas()
+    local map = WorldMapFrame.GetMapID and WorldMapFrame:GetMapID()
+    local scale = canvas.GetScale and canvas:GetScale() or 1
+    if worldDirty or map ~= worldState.map or scale ~= worldState.scale or canvas:GetWidth() ~= worldState.w then
+      ns.refreshWorldPins()
+    end
+  end)
+end
+
+-- Minimap : les points de la zone du joueur, à leur distance réelle, tournés avec la minimap si elle tourne.
+function ns.refreshMinimapPins()
+  if not Minimap then return 0 end
+  local used = 0
+  local map, px, py
+  if settings().gatherMinimap then map, px, py = playerPosition() end
+  local list = map and mapNodes(map)
+  local size = list and mapSize(map)
+  if size then
+    local zoom = Minimap.GetZoom and Minimap:GetZoom() or 0
+    local table_ = (IsIndoors and IsIndoors()) and MINIMAP_YARDS.indoor or MINIMAP_YARDS.outdoor
+    local yards = table_[zoom or 0] or table_[0]
+    local width = Minimap:GetWidth() or 140
+    local perYard, radius = width / yards, width / 2 - MINI_SIZE / 3
+    local rotate = GetCVar and GetCVar("rotateMinimap") == "1"
+    local facing = rotate and GetPlayerFacing and GetPlayerFacing() or 0
+    local c, s = math.cos(facing), math.sin(facing)
+    for _, n in ipairs(list) do
+      if visible(n) then
+        local x, y = (n.x - px) * size[1] * perYard, -(n.y - py) * size[2] * perYard  -- x : est, y : nord
+        if rotate then x, y = x * c + y * s, -x * s + y * c end
+        if x * x + y * y <= radius * radius then
+          used = used + 1
+          local pin = place(miniPins, used, Minimap, false, n, map, MINI_SIZE)
+          pin:ClearAllPoints()
+          pin:SetPoint("CENTER", Minimap, "CENTER", x, y)
+        end
+      end
+    end
+  end
+  hideFrom(miniPins, used + 1)
+  return used
+end
+
+-- ------------------------------------------------------------------ réglages et commande
+
+local function count()
+  local total, by = 0, {}
+  for _, list in pairs(allNodes()) do
+    for _, n in ipairs(list) do
+      total = total + 1
+      by[n.kind] = (by[n.kind] or 0) + 1
+    end
+  end
+  return total, by
+end
+
+local function refreshAll()
+  worldDirty = true
+  ns.refreshMinimapPins()
+  if WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() then ns.refreshWorldPins() end
+end
+
+function ns.setGatherOption(key, on)
+  local s = settings()
+  if KINDS[key] then
+    s.gatherHidden[key] = not on or nil
+  elseif key == "map" then
+    s.gatherMap = on
+    if worldState.toggle then worldState.toggle:SetChecked(on) end
+  elseif key == "minimap" then
+    s.gatherMinimap = on
+  end
+  refreshAll()
+end
+
+function ns.gatherOption(key)
+  local s = settings()
+  if KINDS[key] then return not s.gatherHidden[key] end
+  if key == "map" then return s.gatherMap end
+  if key == "minimap" then return s.gatherMinimap end
+end
+
+ns.gatherKinds = { order = ORDER, kinds = KINDS }
+
+local ALIASES = { herbes = "herb", herbe = "herb", minerais = "mine", minerai = "mine", mines = "mine", mine = "mine",
+  filons = "mine", coffres = "chest", coffre = "chest", carte = "map", minimap = "minimap" }
+
+function ns.gatherCommand(arg)
+  local key = ALIASES[arg or ""]
+  if key then
+    local on = not ns.gatherOption(key)
+    ns.setGatherOption(key, on)
+    local what = KINDS[key] and KINDS[key].label:lower() or (key == "map" and "carte du monde" or "minimap")
+    say("points de récolte (" .. what .. ") " .. (on and "affichés." or "masqués."))
+    return
+  end
+  local total, by = count()
+  local parts = {}
+  for _, kind in ipairs(ORDER) do
+    parts[#parts + 1] = (by[kind] or 0) .. " " .. KINDS[kind].label:lower()
+      .. (settings().gatherHidden[kind] and " (masqués)" or "")
+  end
+  say(total .. " points de récolte notés : " .. table.concat(parts, ", ") .. ". Carte du monde "
+    .. (settings().gatherMap and "oui" or "non") .. ", minimap " .. (settings().gatherMinimap and "oui" or "non") .. ".")
+  say("/wp recolte herbes | minerais | coffres | carte | minimap : afficher ou masquer. Maj + clic droit sur un point "
+    .. "de la carte du monde : l'oublier.")
+end
+
+-- ------------------------------------------------------------------ événements
+
+local events = CreateFrame("Frame")
+for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED",
+  "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "ZONE_CHANGED_NEW_AREA" }) do
+  events:RegisterEvent(e)
+end
+events:SetScript("OnEvent", function(_, event, unit, a, b, c)
+  if event == "UNIT_SPELLCAST_SENT" then
+    if unit ~= "player" then return end
+    -- Interface actuelle : (unité, cible, cast, sort) ; ancienne : (unité, nom du sort, rang, cible).
+    local target, cast, spellID, name
+    if type(c) == "number" then
+      target, cast, spellID = a, b, c
+    else
+      name, target = a, c
+    end
+    local kind = kindOf(spellID, name or spellName(spellID or 0))
+    pending = nil
+    if kind and acceptedTarget(kind, target) then
+      local map, x, y = playerPosition()
+      if map then pending = { kind = kind, name = target, cast = cast, spell = spellID or name, map = map, x = x, y = y } end
+    end
+  elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
+    if unit ~= "player" or not pending then return end
+    -- Interface actuelle : (unité, cast, sort) ; ancienne : (unité, nom du sort, rang).
+    local same = (pending.cast and a == pending.cast) or b == pending.spell or a == pending.spell
+    if same then
+      local p = pending
+      pending = nil
+      ns.recordNode(p.kind, p.name, p.map, p.x, p.y)
+      ns.refreshMinimapPins()
+    end
+  elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
+    if unit == "player" then pending = nil end
+  elseif event == "ADDON_LOADED" then
+    if unit == "Blizzard_WorldMap" then watchWorldMap() end
+  elseif event == "PLAYER_LOGIN" then
+    settings()
+    watchWorldMap()
+    if Minimap then
+      local ticker, elapsed = CreateFrame("Frame", nil, Minimap), 0
+      ticker:SetScript("OnUpdate", function(_, dt)
+        elapsed = elapsed + (dt or 0)
+        if elapsed < MINIMAP_EVERY then return end
+        elapsed = 0
+        ns.refreshMinimapPins()
+      end)
+    end
+  elseif event == "ZONE_CHANGED_NEW_AREA" then
+    ns.refreshMinimapPins()
+  end
+end)

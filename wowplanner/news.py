@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 6), "1.9.0", None, (
+        "Points de récolte : chaque herbe cueillie, filon miné ou coffre ouvert est noté et s'affiche sur la carte "
+        "du monde et la minimap (pour tous tes persos du compte). Case « Récolte » sur la carte pour les afficher ou "
+        "les masquer, <code>/wp recolte</code> pour choisir herbes, minerais ou coffres.",
+    )),
     News(date(2026, 12, 6), "1.8.1", None, (
         "Métiers : l'addon lit enfin la fenêtre de métier de Forever (interface du jeu actuel). Tes métiers, niveaux "
         "et recettes partent au site, et <code>/wp metiers</code> se remplit à l'ouverture d'une fenêtre de métier.",

@@ -583,6 +583,13 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   de l'HdV (relevé fait en jeu s'il est plus récent), ou son coût de fabrication s'il est moins cher (deux niveaux) ;
   stock = sacs et banque (`GetItemCount(id, true)`). Onglet « Monter » : à payer (stock déduit) ÷ chance d'un point
   (orange 1, jaune 0,6, vert 0,2, estimations) ; onglet « Rentable » : prix de l'HdV × 0,95 − coût des composants.
+  `Gather.lua` : points de récolte (`/wp recolte`). `UNIT_SPELLCAST_SENT` (sort de cueillette, de minage ou
+  d'ouverture, cible = nom du point ; « Ouverture » seulement sur les coffres) puis `UNIT_SPELLCAST_SUCCEEDED` : le
+  point est noté dans `WowPlannerDB.nodes[carte]` (`C_Map.GetPlayerMapPosition`, commun aux persos du compte) ; même
+  nom à moins de 15 mètres (`C_Map.GetMapWorldSize`) = même point, compté une fois de plus. Affichage sur la carte du
+  monde (canevas de `WorldMapFrame`, case « Récolte » en haut à droite, Maj + clic droit pour oublier un point) et sur
+  la minimap (diamètre en mètres selon le zoom, dehors ou à l'intérieur, rotation avec `GetPlayerFacing`). Rien
+  n'est envoyé au site.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu
