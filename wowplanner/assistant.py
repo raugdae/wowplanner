@@ -221,7 +221,37 @@ def _slope_pct(points: list[tuple[float, float]]) -> int | None:
     return round(slope * 7 / my * 100)
 
 
-def _item_history(ctx: Context, item_id: int, days: int, neutral: bool) -> dict[str, Any]:
+HOURLY_DAYS = 7  # le site garde un relevé par heure 7 jours (db.compact_ah_prices), puis un par jour
+
+
+def _hour_profile(ctx: Context, item_id: int, neutral: bool) -> dict[str, Any] | None:
+    """Heure par heure de la journée, sur les relevés horaires des 7 derniers jours : prix le plus bas comparé à la
+    moyenne, ventes estimées par heure et stock en vente (moyennes sur les jours relevés)."""
+    db = ctx.db
+    since = ctx.now - HOURLY_DAYS * 86400  # tout ce qui est plus récent est encore heure par heure
+    rows = (db.ah_neutral_history if neutral else db.ah_history)(item_id, since)
+    if len(rows) < 48:
+        return None
+    prices: dict[int, list[int]] = defaultdict(list)
+    stock: dict[int, list[int]] = defaultdict(list)
+    for ts, low, _median, qty, _listings in rows:
+        hour = datetime.fromtimestamp(ts, ctx.tz).hour
+        prices[hour].append(low)
+        stock[hour].append(qty)
+    sold: dict[int, list[int]] = defaultdict(list)
+    for ts, n, hours in ([] if neutral else db.ah_sales_history(item_id, since)):
+        if hours == 1:
+            sold[datetime.fromtimestamp(ts, ctx.tz).hour].append(n)
+    ref = statistics.mean(r[1] for r in rows)
+    return {
+        "colonnes": ["heure", "prix_vs_moyenne_pct", "ventes_par_heure", "quantite", "jours_releves"],
+        "lignes": [[f"{h:02d}h", _pct(statistics.mean(prices[h]), ref),
+                    round(statistics.mean(sold[h]), 1) if sold[h] else None,
+                    round(statistics.mean(stock[h])), len(prices[h])] for h in sorted(prices)],
+    }
+
+
+def _item_history(ctx: Context, item_id: int, days: int, neutral: bool, hourly: bool) -> dict[str, Any]:
     db = ctx.db
     row = db.ah_item(item_id)
     if row is None:
@@ -229,8 +259,6 @@ def _item_history(ctx: Context, item_id: int, days: int, neutral: bool) -> dict[
     since = ctx.now - days * 86400
     history = (db.ah_neutral_history if neutral else db.ah_history)(item_id, since)
     sales = [] if neutral else db.ah_sales_history(item_id, since)
-    hourly = days <= 2  # au-delà, un point par jour (le site ne garde l'heure que 7 jours)
-
     def bucket(ts: int) -> str:
         d = datetime.fromtimestamp(ts, ctx.tz)
         return d.strftime("%d/%m %Hh") if hourly else d.strftime("%d/%m/%Y")
@@ -286,23 +314,16 @@ def _item_history(ctx: Context, item_id: int, days: int, neutral: bool) -> dict[
         "ventes_estimees_total": sum(sold) if sold else None,
         "ventes_estimees_par_jour": round(sum(sold) / days, 1) if sold else None,
     }.items() if v is not None}
-    # Jour de la semaine (≥ 14 jours de données journalières) et heure de la journée (relevés horaires, 7 derniers
-    # jours) : prix le plus bas moyen comparé à la moyenne de la période.
+    # Jour de la semaine (≥ 14 jours de données journalières) : prix le plus bas moyen comparé à la moyenne.
     if not hourly and days >= 14:
         by_day: dict[int, list[int]] = defaultdict(list)
         for ts, p in priced:
             by_day[datetime.fromtimestamp(ts, ctx.tz).weekday()].append(p)
         if len(by_day) == 7:
             out["par_jour_de_semaine_pct"] = {WEEKDAYS[d]: _pct(statistics.mean(v), avg) for d, v in sorted(by_day.items())}
-    hours_rows = [h for h in (db.ah_neutral_history if neutral else db.ah_history)(item_id, ctx.now - 7 * 86400)
-                  if h[0] % 86400]
-    if len(hours_rows) >= 48:
-        by_hour: dict[int, list[int]] = defaultdict(list)
-        for h in hours_rows:
-            by_hour[datetime.fromtimestamp(h[0], ctx.tz).hour // 4].append(h[1])
-        ref = statistics.mean(h[1] for h in hours_rows)
-        out["par_tranche_horaire_7j_pct"] = {f"{b * 4:02d}h-{b * 4 + 4:02d}h": _pct(statistics.mean(v), ref)
-                                             for b, v in sorted(by_hour.items())}
+    profile = _hour_profile(ctx, item_id, neutral)
+    if profile:
+        out["par_heure_de_la_journee_7j"] = profile
     out["colonnes"] = ["periode", "plus_bas_pc", "median_pc", "quantite", "annonces", "ventes_estimees"]
     out["lignes"] = lines
     return out
@@ -325,13 +346,22 @@ def price_history(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     if hotel not in ("principal", "neutre"):
         raise ToolError("Paramètre « hotel » : « principal » ou « neutre ».")
     neutral = hotel == "neutre"
+    step = normalize(_text(args, "pas", required=False) or "auto")
+    if step not in ("auto", "heure", "jour"):
+        raise ToolError("Paramètre « pas » : « auto », « heure » ou « jour ».")
+    if step == "heure" and days > HOURLY_DAYS:
+        raise ToolError(f"Pas « heure » : {HOURLY_DAYS} jours au plus (le site ne garde l'heure que {HOURLY_DAYS} "
+                        "jours, puis un relevé par jour).")
+    hourly = step == "heure" or (step == "auto" and days <= 2)
     return {
         "releve": _when(ctx, ctx.db.ah_neutral_snapshot_time() if neutral else ctx.db.ah_snapshot_time()),
-        "objets": [_item_history(ctx, i, days, neutral) for i in ids],
-        "note": "Une ligne par heure (2 jours ou moins) ou par jour : plus bas prix de la période, moyenne des "
-                "médianes, quantité et annonces en vente (moyennes), ventes estimées (hôtel principal seulement). "
-                "Le site garde un relevé par heure 7 jours, puis un par jour, 90 jours au plus. Les « _pct » "
-                "comparent à la moyenne de la période ; pente_par_semaine_pct : tendance linéaire.",
+        "objets": [_item_history(ctx, i, days, neutral, hourly) for i in ids],
+        "note": "Une ligne par heure (pas « heure », jusqu'à 7 jours ; par défaut pour 2 jours ou moins) ou par jour : "
+                "plus bas prix de la période, moyenne des médianes, quantité et annonces en vente (moyennes), ventes "
+                "estimées (hôtel principal seulement). Le site garde un relevé par heure 7 jours, puis un par jour, 90 "
+                "jours au plus. Les « _pct » comparent à la moyenne de la période ; pente_par_semaine_pct : tendance "
+                "linéaire. par_heure_de_la_journee_7j : chaque heure de la journée moyennée sur les 7 derniers jours "
+                "(prix, ventes par heure, stock), pour voir quand ça se vend et quand c'est moins cher.",
     }
 
 
@@ -493,12 +523,16 @@ TOOLS: list[Tool] = [
     Tool("historique_prix", "Historique des prix",
          "Historique de l'HdV pour 1 à 6 objets, jusqu'à 90 jours : série (plus bas prix, médiane, quantité en vente, "
          "annonces, ventes estimées) par heure ou par jour, et un résumé (moyenne, plus bas / plus haut et leur date, "
-         "évolution, pente par semaine, volatilité, évolution du stock, prix selon le jour de la semaine et l'heure). "
+         "évolution, pente par semaine, volatilité, évolution du stock, prix selon le jour de la semaine) et, heure "
+         "par heure de la journée sur les 7 derniers jours, prix, ventes et stock moyens. "
          "Pour discuter de l'évolution du cours d'un composant et du bon moment pour acheter ou vendre.",
          _schema({"objets_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 6,
                                  "description": "Identifiants des objets (voir chercher_objet)."},
                   "jours": {"type": "integer", "minimum": 1, "maximum": 90,
-                            "description": "Période en jours (30 par défaut ; 2 ou moins : un point par heure)."},
+                            "description": "Période en jours (30 par défaut)."},
+                  "pas": {"type": "string", "enum": ["auto", "heure", "jour"],
+                          "description": "Un point par heure (7 jours au plus) ou par jour ; auto (défaut) : par "
+                                         "heure jusqu'à 2 jours, par jour au-delà."},
                   "hotel": {"type": "string", "enum": ["principal", "neutre"],
                             "description": "Hôtel des ventes : principal (défaut) ou neutre (Baie-du-Butin)."}},
                  ["objets_ids"]), price_history),

@@ -1315,10 +1315,11 @@ class Database:
         """Dernier relevé d'un objet à l'hôtel des ventes neutre (None : pas en vente)."""
         return self.conn.execute("SELECT * FROM ah_neutral_latest WHERE item_id = ?", (item_id,)).fetchone()
 
-    def ah_neutral_history(self, item_id: int, since: int) -> list[tuple[int, int, int, int, int]]:
+    def ah_neutral_history(self, item_id: int, since: int,
+                           until: int | None = None) -> list[tuple[int, int, int, int, int]]:
         rows = self.conn.execute(
             """SELECT ts, min_price, median_price, quantity, listings FROM ah_neutral_prices
-               WHERE item_id = ? AND ts >= ? ORDER BY ts""", (item_id, since))
+               WHERE item_id = ? AND ts >= ? AND ts <= ? ORDER BY ts""", (item_id, since, until or 2**62))
         return [tuple(r) for r in rows]
 
     def ah_gaps(self, buy_neutral: bool, cuts: tuple[float, float], min_gain: int, limit: int) -> list[sqlite3.Row]:
@@ -1400,13 +1401,13 @@ class Database:
             self.conn.execute("DELETE FROM ah_sales WHERE ts < ?", (now - keep_days * 86400,))
             self.conn.execute("DELETE FROM ah_sales_cover WHERE ts < ?", (now - keep_days * 86400,))
 
-    def ah_sales_history(self, item_id: int, since: int) -> list[tuple[int, int, int]]:
-        """[(ts, quantité vendue, heures couvertes)] depuis `since` : une ligne par heure (ou par jour au-delà de 7
-        jours) où l'estimation a pu se faire, 0 si rien ne s'est vendu."""
+    def ah_sales_history(self, item_id: int, since: int, until: int | None = None) -> list[tuple[int, int, int]]:
+        """[(ts, quantité vendue, heures couvertes)] de `since` à `until` (inclus) : une ligne par heure (ou par jour
+        au-delà de 7 jours) où l'estimation a pu se faire, 0 si rien ne s'est vendu."""
         rows = self.conn.execute(
             """SELECT c.ts, COALESCE(s.sold, 0), c.hours FROM ah_sales_cover c
-               LEFT JOIN ah_sales s ON s.item_id = ? AND s.ts = c.ts WHERE c.ts >= ? ORDER BY c.ts""",
-            (item_id, since),
+               LEFT JOIN ah_sales s ON s.item_id = ? AND s.ts = c.ts WHERE c.ts >= ? AND c.ts <= ? ORDER BY c.ts""",
+            (item_id, since, until or 2**62),
         )
         return [tuple(r) for r in rows]
 
@@ -1826,12 +1827,13 @@ class Database:
             (item_id,),
         ).fetchone()
 
-    def ah_history(self, item_id: int, since: int) -> list[tuple[int, int, int, int, int]]:
-        """[(ts, prix mini, médiane, quantité, annonces)] depuis `since`, du plus ancien au plus récent."""
+    def ah_history(self, item_id: int, since: int, until: int | None = None) -> list[tuple[int, int, int, int, int]]:
+        """[(ts, prix mini, médiane, quantité, annonces)] de `since` à `until` (inclus), du plus ancien au plus
+        récent."""
         rows = self.conn.execute(
             """SELECT ts, min_price, median_price, quantity, listings FROM ah_prices
-               WHERE item_id = ? AND ts >= ? ORDER BY ts""",
-            (item_id, since),
+               WHERE item_id = ? AND ts >= ? AND ts <= ? ORDER BY ts""",
+            (item_id, since, until or 2**62),
         )
         return [tuple(r) for r in rows]
 

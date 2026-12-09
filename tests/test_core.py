@@ -2421,6 +2421,14 @@ def test_auction_pages(tmp_path):
             got["favs"] = await get("/hdv?favoris=1")
             got["item"] = await get("/hdv/objet/2589?periode=3j")
             got["unknown"] = await get("/hdv/objet/424242")
+            from datetime import datetime as dt
+
+            from wowplanner.webmember import DEFAULT_TZ
+            local = lambda ts: dt.fromtimestamp(ts, DEFAULT_TZ).strftime("%Y-%m-%dT%H:%M")  # noqa: E731
+            got["custom"] = await get(f"/hdv/objet/2589?du={local(now - 24 * 3600)}&au={local(now)}&comparer=veille")
+            got["invalid"] = await get("/hdv/objet/2589?du=2026-01-01T10:00&au=2025-01-01T10:00")
+            got["preset_cmp"] = await get(f"/hdv/objet/2589?periode=3j&du={local(now - 71 * 3600)}&au={local(now)}"
+                                          "&comparer=precedente")
             async with s.get(base + "/api/hdv/2589/historique?jours=7") as resp:
                 got["api"] = await resp.json()
         await site.stop()
@@ -2446,6 +2454,17 @@ def test_auction_pages(tmp_path):
     assert 'class="price-chart sales-chart"' not in text and text.count('<g class="bar') == 24
     assert 'class="price-chart hours-chart"' in text and "Quand ça se vend" in text and "Vendus (24 h)" in text
     assert got["unknown"][0] == 404
+    # Période libre (du / au, à l'heure près) comparée à la veille : courbes et ventes alignées, écarts.
+    status, text = got["custom"]
+    assert status == 200 and "Cours du " in text and 'title="Même durée, juste avant"' in text
+    data = json.loads(re.search(r'class="chart-data">(.*?)</script>', text, re.S).group(1))
+    assert len(data["points"]) == 5 and len(data["cmp"]["points"]) == 5 and data["cmp"]["offset"] == 86400
+    assert [p[0] for p in data["cmp"]["points"]] == [p[0] for p in data["points"]]  # alignés sur le même axe
+    assert '<path class="c1"' in text and text.count('<rect class="vol prev"') == 6
+    assert "Plus bas moyen, la veille" in text and "Ventes, la veille" in text
+    assert "Période invalide" in got["invalid"][1]
+    status, text = got["preset_cmp"]  # formulaire renvoyé tel quel : reste « 3 jours », comparé aux 3 d'avant
+    assert "Cours sur 3 jours" in text and 'value="precedente" selected' in text and "Pas de relevé la période d" in text
     assert got["api"]["name"] == "Étoffe de lin" and len(got["api"]["points"]) == 9
 
 

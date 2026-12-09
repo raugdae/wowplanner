@@ -342,8 +342,12 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   bas et leur prix médian à l'unité, la quantité disponible, le nombre d'annonces et la variation sur 24 h ;
   recherche par nom, filtre par type et sous-type (Artisanat · Tissu, Consommable · Potion, Artisanat ·
   Enchantement…), tri, et **favoris** (☆ sur chaque ligne, case « Mes favoris »). Au survol d'un prix, une petite
-  **courbe des 7 derniers jours** ; un clic ouvre la **fiche de l'objet** : sa courbe sur 24 h, 3, 7, 30 ou 90 jours
-  (prix le plus bas en trait plein, médian en pointillé, valeurs au survol), le tableau des relevés, son prix chez le
+  **courbe des 7 derniers jours** ; un clic ouvre la **fiche de l'objet** : sa courbe sur 24 h, 3, 7, 30 ou 90 jours,
+  ou sur une période libre (« du … au … » à l'heure près, ◀ ▶ pour la décaler de sa durée), avec les prix en or
+  (plus bas en trait plein, médian en pointillé, échelle à gauche) et les ventes estimées en barres violettes dans le
+  même cadre (échelle à droite) ; « Comparer à » la veille, la semaine d'avant ou la période d'avant superpose l'autre
+  période alignée sur la même heure (plus bas en gris, ventes en barres grises côte à côte, écarts au survol et en
+  chiffres) ; le tableau des relevés, son prix chez le
   marchand, qui le fabrique sur le serveur (avec « Commander ») et dans quelles recettes il sert ;
 - **Commerce** (menu du haut) : la réputation Administration commerciale d'Azeroth / Transports logistiques Durotar au
   meilleur prix, coût d'une remise, la plus rentable d'abord : chaque commission d'artisan (commission + objet demandé, à l'HdV ou fabriqué par
@@ -489,7 +493,7 @@ un objet en vente à un prix reconnaissable et chercher dans quel hôtel il appa
   ont pu expirer : l'estimation est plutôt basse. Pas d'estimation si plus de 2 h séparent deux relevés (bot
   arrêté longtemps, par exemple). Les ventes sont rangées par heure (table `ah_sales`, et `ah_sales_cover`
   pour les heures où l'estimation a pu se faire), puis par jour au-delà de 7 jours. La fiche d'un objet en tire les
-  barres sous la courbe, « Vendus (24 h) » et la demande selon l'heure de la journée.
+  barres derrière la courbe, « Vendus (24 h) » et la demande selon l'heure de la journée.
 - **Quotas** : 2 requêtes toutes les 20 minutes, plus le catalogue et les icônes : très loin des 36 000 par heure.
 
 ### Connexion avec Discord
@@ -632,7 +636,8 @@ jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorizat
 table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
 `initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Huit outils
 en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet`, `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
-hôtel principal ou neutre : série par heure ou par jour, tendance, volatilité, stock, jour de la semaine et heure),
+hôtel principal ou neutre : série par heure (7 jours au plus) ou par jour, tendance, volatilité, stock, jour de la
+semaine, et heure par heure de la journée sur 7 jours : prix, ventes et stock moyens),
 `mes_persos`, `inventaire`, `metiers_rentables`, `butin_donjon` ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.

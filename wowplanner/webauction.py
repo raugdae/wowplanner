@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import math
 import time
 from datetime import datetime
 from typing import Any
@@ -25,6 +26,10 @@ PAGE_SIZE = 50
 PERIODS = {"24h": (1, "24 heures"), "3j": (3, "3 jours"), "7j": (7, "7 jours"), "30j": (30, "30 jours"),
            "90j": (90, "90 jours")}
 DEFAULT_PERIOD = "7j"
+# Comparaison : la même période décalée (None : décalée de sa propre durée).
+COMPARES = {"veille": (86400, "la veille"), "semaine": (7 * 86400, "la semaine d'avant"),
+            "precedente": (None, "la période d'avant")}
+MAX_DAYS = 90  # le site ne garde pas plus vieux (db.compact_ah_prices)
 SORTS = {"nom": "Nom", "prix": "Prix croissant", "-prix": "Prix décroissant", "quantite": "Plus disponibles",
          "annonces": "Plus d'annonces"}
 
@@ -102,95 +107,122 @@ def _nice_step(span: float) -> float:
     return 10 * power
 
 
-def price_chart_svg(points: list[tuple[int, int, int, int, int]], days: int, tz: Any,
-                    sales: list[tuple[int, int, int]] = ()) -> str:
-    """Courbe du prix le plus bas (trait plein) et du prix médian (pointillé) et, dessous sur le même axe du temps,
-    les ventes estimées en barres (par heure ; moyenne par heure pour les jours compactés). SVG sans bibliothèque,
-    graduations rondes ; la couche de survol (curseur commun + infobulle prix et ventes) est ajoutée par CHART_SCRIPT."""
-    with_sales = any(r[1] for r in sales)
-    width, left, top, bottom = 820, 70, 16, 30
-    right = 52 if with_sales else 16  # échelle des ventes à droite
-    plot_w, plot_h = width - left - right, 250
-    band_gap, band_h = 32, 100 if with_sales else 0
-    band_top = top + plot_h + band_gap
-    height = top + plot_h + bottom + (band_gap + band_h if with_sales else 0)
-    values = [p[1] for p in points] + [p[2] for p in points]
+def _nice_ceil(value: float) -> float:
+    """Plus petit nombre « rond » (1, 2, 2,5, 5 × 10^n) au moins égal à `value`."""
+    if value <= 0:
+        return 1
+    power = 10 ** math.floor(math.log10(value))
+    for mult in (1, 2, 2.5, 5, 10):
+        if value <= mult * power + 1e-9:
+            return mult * power
+    return 10 * power
+
+
+def _count(value: float) -> str:
+    return number(int(value)) if value == int(value) else f"{value:.1f}".replace(".", ",")
+
+
+def price_chart_svg(points: list[tuple[int, int, int, int, int]], days: float, tz: Any,
+                    sales: list[tuple[int, int, int]] = (), window: tuple[int, int] | None = None,
+                    compare: dict[str, Any] | None = None) -> str:
+    """Courbe du prix le plus bas (trait plein) et du prix médian (pointillé), échelle dorée à gauche, et dans le même
+    cadre les ventes estimées en barres (par heure ; moyenne par heure pour les jours compactés), échelle violette à
+    droite calée sur la même grille. `window` : (début, fin) de l'axe du temps. `compare` : {"label", "offset",
+    "points", "sales"} d'une autre période, décalée de `offset` secondes pour s'aligner : son prix le plus bas en gris,
+    ses ventes en barres grises à côté de celles de la période. SVG sans bibliothèque ; la couche de survol (curseur
+    commun + infobulle) est ajoutée par CHART_SCRIPT."""
+    offset = compare["offset"] if compare else 0
+    cmp_points = [(p[0] + offset, *p[1:]) for p in compare["points"]] if compare else []
+    cmp_sales = [(t + offset, n, h) for t, n, h in compare["sales"]] if compare else []
+    with_sales = any(r[1] for r in sales) or any(r[1] for r in cmp_sales)
+    width, left, top, bottom = 820, 70, 22, 30
+    right = 56 if with_sales else 16  # échelle des ventes à droite
+    plot_w, plot_h = width - left - right, 300
+    height = top + plot_h + bottom
+    values = [p[1] for p in points] + [p[2] for p in points] + [p[1] for p in cmp_points]
     low, high = min(values), max(values)
     step = _nice_step(high - low or high or 1)
     y0 = max(int(low // step * step), 0)
     y1 = int(-(-high // step) * step) or step
     if y1 <= y0:
         y1 = y0 + step
-    t0, t1 = points[0][0], points[-1][0]
+    t0, t1 = window or (points[0][0], points[-1][0])
     if t1 <= t0:
         t1 = t0 + 3600
     x = lambda t: left + (min(max(t, t0), t1) - t0) / (t1 - t0) * plot_w  # noqa: E731
     y = lambda v: top + (1 - (v - y0) / (y1 - y0)) * plot_h  # noqa: E731
 
+    # Grille commune : prix à gauche (or), ventes à droite (violet), mêmes lignes.
+    intervals = max(1, round((y1 - y0) / step))
+    rate = lambda r: r[1] / r[2]  # noqa: E731  (ventes par heure)
+    top_rate = max([rate(r) for r in sales if r[2]] + [rate(r) for r in cmp_sales if r[2]] + [0])
+    vstep = _nice_ceil(top_rate / intervals) if top_rate else 1
+    v1 = vstep * intervals
+    vy = lambda v: top + (1 - v / v1) * plot_h  # noqa: E731
     grid = []
-    tick = y0
-    while tick <= y1 + 1e-9:
-        gy = y(tick)
+    for i in range(intervals + 1):
+        gy = top + plot_h - i * plot_h / intervals
         grid.append(
             f'<line class="grid" x1="{left}" x2="{width - right}" y1="{gy:.1f}" y2="{gy:.1f}"/>'
-            f'<text class="axis" x="{left - 8}" y="{gy + 4:.1f}" text-anchor="end">{esc(money_text(int(tick)))}</text>'
+            f'<text class="axis paxis" x="{left - 8}" y="{gy + 4:.1f}" text-anchor="end">'
+            f'{esc(money_text(int(y0 + i * step)))}</text>'
         )
-        tick += step
+        if with_sales:
+            grid.append(f'<text class="axis vaxis" x="{width - right + 6}" y="{gy + 4:.1f}">{_count(i * vstep)}</text>')
+    grid.append(f'<text class="axis paxis" x="{left - 8}" y="{top - 9}" text-anchor="end">Prix</text>')
+    if with_sales:
+        grid.append(f'<text class="axis vaxis" x="{width - right + 6}" y="{top - 9}">Ventes/h</text>')
     labels = []
     count = 6
     for i in range(count):
         t = t0 + (t1 - t0) * i / (count - 1)
         when = datetime.fromtimestamp(t, tz)
-        text = when.strftime("%H:%M" if days <= 1 else "%d/%m %Hh" if days <= 3 else "%d/%m")
+        text = when.strftime("%d/%m %Hh" if days <= 3 else "%d/%m")
         anchor = "start" if i == 0 else "end" if i == count - 1 else "middle"
         labels.append(f'<text class="axis" x="{x(t):.1f}" y="{height - 10}" text-anchor="{anchor}">{text}</text>')
 
-    # Bande des ventes : barres d'une heure (ou d'un jour, ramenées à une moyenne par heure).
-    band, bars = "", []
-    if with_sales:
-        rates = [(ts, ts + (86400 if hours > 1 else 3600), sold, hours, sold / hours) for ts, sold, hours in sales]
-        vstep = max(_nice_step(max(r[4] for r in rates)), 1)
-        v1 = int(-(-max(r[4] for r in rates) // vstep) * vstep) or vstep
-        vy = lambda v: band_top + (1 - v / v1) * band_h  # noqa: E731
-        parts = [
-            f'<line class="grid" x1="{left}" x2="{width - right}" y1="{vy(v):.1f}" y2="{vy(v):.1f}"/>'
-            f'<text class="axis vaxis" x="{width - right + 6}" y="{vy(v) + 3:.1f}">{number(int(v))}</text>'
-            for v in (0, v1 / 2, v1)
-        ]
-        parts.append(f'<text class="axis band-title" x="{width - right}" y="{band_top - 8}" '
-                     'text-anchor="end">Ventes estimées par heure</text>')
-        for i, (start, stop, sold, hours, rate) in enumerate(rates):
-            if stop <= t0 or start >= t1 or not rate:
+    # Barres des ventes, derrière les courbes ; avec une comparaison, deux barres côte à côte par créneau.
+    shapes, bars, cmp_bars = [], [], []
+    for kind, rows in (("", sales), (" prev", cmp_sales)):
+        for i, (start, sold, hours) in enumerate(rows):
+            stop = start + (86400 if hours > 1 else 3600)
+            (bars if not kind else cmp_bars).append([start, stop, sold, hours])
+            r = sold / hours if hours else 0
+            if stop <= t0 or start >= t1 or not r:
                 continue
             bx, bw = x(start), x(stop) - x(start)
+            if compare:
+                bw /= 2
+                bx += 0 if kind else bw
             gap = min(1.0, bw / 4)
-            parts.append(
-                f'<rect class="vol" data-i="{i}" x="{bx + gap / 2:.1f}" y="{vy(rate):.1f}" width="{max(bw - gap, 0.6):.1f}" '
-                f'height="{max(vy(0) - vy(rate), 0):.1f}"/>'
+            attr = "data-j" if kind else "data-i"
+            shapes.append(
+                f'<rect class="vol{kind}" {attr}="{i}" x="{bx + gap / 2:.1f}" y="{vy(r):.1f}" '
+                f'width="{max(bw - gap, 0.6):.1f}" height="{max(vy(0) - vy(r), 0):.1f}"/>'
             )
-        band = "".join(parts)
-        bars = [[start, stop, sold, hours] for start, stop, sold, hours, _ in rates]
 
-    def path(index: int) -> str:
-        return "M" + " L".join(f"{x(p[0]):.1f},{y(p[index]):.1f}" for p in points)
+    def path(pts: list, index: int) -> str:
+        return "M" + " L".join(f"{x(p[0]):.1f},{y(p[index]):.1f}" for p in pts)
 
     single = len(points) == 1
     dots = (
-        f'<circle class="s1" cx="{x(t0):.1f}" cy="{y(points[0][1]):.1f}" r="4"/>'
-        f'<circle class="s2" cx="{x(t0):.1f}" cy="{y(points[0][2]):.1f}" r="4"/>'
+        f'<circle class="s1" cx="{x(points[0][0]):.1f}" cy="{y(points[0][1]):.1f}" r="4"/>'
+        f'<circle class="s2" cx="{x(points[0][0]):.1f}" cy="{y(points[0][2]):.1f}" r="4"/>'
         if single else ""
     )
-    bottom_edge = band_top + band_h if with_sales else top + plot_h
+    cmp_path = f'<path class="c1" d="{path(cmp_points, 1)}"/>' if len(cmp_points) > 1 else ""
     data = json.dumps({
         "x0": t0, "x1": t1, "y0": y0, "y1": y1, "left": left, "top": top, "w": plot_w, "h": plot_h,
         "points": [[p[0], p[1], p[2], p[3]] for p in points], "sales": bars,
+        "cmp": {"label": compare["label"], "offset": offset, "points": [[p[0], p[1], p[2], p[3]] for p in cmp_points],
+                "sales": cmp_bars} if compare else None,
     })
     return f"""<div class="chart-wrap"><svg class="price-chart" viewBox="0 0 {width} {height}" role="img"
 aria-label="Courbe des prix et ventes estimées, voir le tableau des relevés pour les valeurs">
-{"".join(grid)}{"".join(labels)}{band}
-<path class="s2" d="{path(2)}"/><path class="s1" d="{path(1)}"/>{dots}
-<g class="hover" hidden><line class="cross" y1="{top}" y2="{bottom_edge}"/><circle class="s2" r="5"/><circle class="s1" r="5"/></g>
-<rect class="hit" x="{left}" y="{top}" width="{plot_w}" height="{bottom_edge - top}"/>
+{"".join(grid)}{"".join(labels)}{"".join(shapes)}
+{cmp_path}<path class="s2" d="{path(points, 2)}"/><path class="s1" d="{path(points, 1)}"/>{dots}
+<g class="hover" hidden><line class="cross" y1="{top}" y2="{top + plot_h}"/><circle class="s2" r="5"/><circle class="s1" r="5"/><circle class="c1" r="4" hidden/></g>
+<rect class="hit" x="{left}" y="{top}" width="{plot_w}" height="{plot_h}"/>
 </svg><div class="chart-tip" hidden></div><script type="application/json" class="chart-data">{data.replace("</", "<" + chr(92) + "/")}</script></div>"""
 
 
@@ -352,7 +384,12 @@ CHART_SCRIPT = """
     if (!raw) return;
     const d = JSON.parse(raw.textContent), svg = wrap.querySelector("svg"), tip = wrap.querySelector(".chart-tip");
     const hover = svg.querySelector("g.hover"), cross = hover.querySelector("line");
-    const [c2, c1] = hover.querySelectorAll("circle");
+    const [c2, c1] = hover.querySelectorAll("circle"), cc = hover.querySelector("circle.c1");
+    const pct = (a, b) => {
+      if (!b) return "";
+      const v = Math.round((a - b) / b * 100);
+      return v ? ` <span class="chg ${v > 0 ? "up" : "down"}">${v > 0 ? "▲" : "▼"} ${Math.abs(v)} %</span>` : " (=)";
+    };
     const X = t => d.left + (t - d.x0) / ((d.x1 - d.x0) || 1) * d.w;
     const Y = v => d.top + (1 - (v - d.y0) / ((d.y1 - d.y0) || 1)) * d.h;
     const fmt = t => new Date(t * 1000).toLocaleString("fr-FR", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
@@ -367,22 +404,39 @@ CHART_SCRIPT = """
       c2.setAttribute("cx", px); c2.setAttribute("cy", Y(best[2]));
       hover.removeAttribute("hidden");
       const t = d.x0 + (sx - d.left) / d.w * (d.x1 - d.x0);
-      const i = d.sales.findIndex(b => b[0] <= t && t < b[1]);
       svg.querySelectorAll("rect.vol.hot").forEach(r => r.classList.remove("hot"));
-      let sold = "";
-      if (i >= 0) {
-        const [start, , n, hours] = d.sales[i];
-        const h = new Date(start * 1000).getHours();
-        svg.querySelector(`rect.vol[data-i="${i}"]`)?.classList.add("hot");
-        sold = hours > 1
-          ? `<div><i class="kb"></i>≈ ${n.toLocaleString("fr-FR")} vendus ce jour-là</div>`
-          : `<div><i class="kb"></i>≈ ${n.toLocaleString("fr-FR")} vendus entre ${h}h et ${(h + 1) % 24}h</div>`;
+      const soldAt = (bars, attr, cls) => {
+        const i = bars.findIndex(b => b[0] <= t && t < b[1]);
+        if (i < 0) return null;
+        svg.querySelector(`rect[${attr}="${i}"]`)?.classList.add("hot");
+        return bars[i];
+      };
+      const say = (b, cls, who) => {
+        if (!b) return "";
+        const h = new Date((b[0] - (who ? d.cmp.offset : 0)) * 1000).getHours();
+        const when = b[3] > 1 ? "ce jour-là" : `entre ${h}h et ${(h + 1) % 24}h`;
+        return `<div><i class="${cls}"></i>≈ ${b[2].toLocaleString("fr-FR")} vendus ${when}${who ? " (" + who + ")" : ""}</div>`;
+      };
+      const mine = soldAt(d.sales, "data-i");
+      let sold = say(mine, "kb", "");
+      let other = "";
+      cc.setAttribute("hidden", "");
+      if (d.cmp) {
+        let near = null;
+        for (const p of d.cmp.points) if (!near || Math.abs(p[0] - best[0]) < Math.abs(near[0] - best[0])) near = p;
+        if (near && Math.abs(near[0] - best[0]) <= Math.max(5400, (d.x1 - d.x0) / 60)) {
+          cc.setAttribute("cx", X(near[0])); cc.setAttribute("cy", Y(near[1])); cc.removeAttribute("hidden");
+          other = `<div><i class="kc"></i>${d.cmp.label} (${fmt(near[0] - d.cmp.offset)}) : ${moneyText(near[1])}</div>
+            <div class="muted">écart du plus bas :${pct(best[1], near[1])}</div>`;
+        }
+        const theirs = soldAt(d.cmp.sales, "data-j");
+        sold += say(theirs, "kbp", d.cmp.label);
       }
       tip.innerHTML = `<b>${fmt(best[0])}</b><div><i class="k1"></i>Plus bas : ${moneyText(best[1])}</div>
-        <div><i class="k2"></i>Médian : ${moneyText(best[2])}</div><div class="muted">${best[3]} en vente</div>${sold}`;
+        <div><i class="k2"></i>Médian : ${moneyText(best[2])}</div><div class="muted">${best[3]} en vente</div>${other}${sold}`;
       tip.hidden = false;
       const left = px / vb.width * box.width;
-      tip.style.left = Math.min(Math.max(left - 90, 0), box.width - 190) + "px";
+      tip.style.left = Math.min(Math.max(left - 110, 0), box.width - 230) + "px";
     }
     const hit = svg.querySelector("rect.hit");
     hit.addEventListener("mousemove", move);
@@ -413,6 +467,17 @@ CHART_SCRIPT = """
 })();
 </script>
 """
+
+
+def _local_hour(value: str | None, tz: Any) -> int | None:
+    """« 2026-12-09T14:30 » (champ datetime-local, heure du site) → horodatage du début de l'heure ; None si invalide."""
+    if not value:
+        return None
+    try:
+        when = datetime.strptime(value[:13], "%Y-%m-%dT%H")
+    except ValueError:
+        return None
+    return int(when.replace(tzinfo=tz).timestamp())
 
 
 # Page Écarts : revente comptée seulement s'il y a au moins autant d'objets en vente de l'autre côté (sinon le « prix »
@@ -568,37 +633,101 @@ autocomplete="off">
         if row is None:
             raise web.HTTPNotFound(text="Objet inconnu.")
         user = self._web_user()
-        period = request.query.get("periode", DEFAULT_PERIOD)
+        tz = self.tz
+        now = int(time.time())
+        hour_now = now // 3600 * 3600
+        # Période : un des choix (jusqu'à maintenant) ou libre (« du » et « au », à l'heure près, « au » inclus).
+        query = request.query
+        period = query.get("periode", DEFAULT_PERIOD)
         if period not in PERIODS:
             period = DEFAULT_PERIOD
-        days, period_label = PERIODS[period]
-        now = int(time.time())
-        points = db.ah_history(item_id, now - days * 86400)
-        tz = self.tz
-        sales = db.ah_sales_history(item_id, now - max(days, 7) * 86400)
-        shown_sales = [r for r in sales if r[0] >= now - days * 86400]
+        first, last = _local_hour(query.get("du"), tz), _local_hour(query.get("au"), tz)
+        notice = ""
+        if first is not None and last is not None:
+            last = min(last, hour_now)
+            first = max(first, hour_now - MAX_DAYS * 86400)
+            if last < first:
+                notice = '<p class="muted">Période invalide (la fin est avant le début) : 7 derniers jours affichés.</p>'
+                first = last = None
+        elif query.get("du") or query.get("au"):
+            notice = '<p class="muted">Date incomplète ou invalide : choisis un début et une fin.</p>'
+        custom = first is not None and last is not None
+        preset_first = hour_now - PERIODS[period][0] * 86400 + 3600
+        if custom and "periode" in query and (first, last) == (preset_first, hour_now):
+            custom = False  # formulaire renvoyé tel quel (pour changer la comparaison) : on reste sur le choix
+        if not custom:
+            days = PERIODS[period][0]
+            last, first = hour_now, hour_now - days * 86400 + 3600
+        span = last - first + 3600
+        days = span / 86400
+        since, until = first, min(last + 3599, now)
+        period_label = (f"du {datetime.fromtimestamp(first, tz):%d/%m %Hh} au "
+                        f"{datetime.fromtimestamp(last, tz):%d/%m %Hh}" if custom else PERIODS[period][1])
+        compare_key = query.get("comparer", "")
+        if compare_key not in COMPARES:
+            compare_key = ""
+        points = db.ah_history(item_id, since, until)
+        sales = db.ah_sales_history(item_id, now - 7 * 86400)  # demande selon l'heure, ventes des 24 h
+        shown_sales = db.ah_sales_history(item_id, since, until)
+        compare = None
+        if compare_key:
+            shift, compare_label = COMPARES[compare_key]
+            shift = shift or span
+            compare = {"label": compare_label, "offset": shift,
+                       "points": db.ah_history(item_id, since - shift, until - shift),
+                       "sales": db.ah_sales_history(item_id, since - shift, until - shift)}
+
+        def link(**params: Any) -> str:
+            params = {k: v for k, v in {**params, "comparer": compare_key}.items() if v}
+            return f"/hdv/objet/{item_id}" + ("?" + urlencode(params) if params else "")
+
+        def hour_input(ts: int) -> str:
+            return datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%dT%H:00")
 
         tabs = "".join(
-            f'<a class="act{" on" if key == period else ""}" href="/hdv/objet/{item_id}?periode={key}">{esc(label)}</a>'
+            f'<a class="act{" on" if key == period and not custom else ""}" href="{esc(link(periode=key))}">{esc(label)}</a>'
             for key, (_, label) in PERIODS.items()
         )
+        before = link(du=hour_input(first - span), au=hour_input(last - span))
+        after = (link(du=hour_input(first + span), au=hour_input(min(last + span, hour_now)))
+                 if last < hour_now else "")
+        options = "".join(
+            f'<option value="{key}"{" selected" if key == compare_key else ""}>{esc(label)}</option>'
+            for key, (_, label) in [("", (0, "rien")), *COMPARES.items()]
+        )
+        hidden = "" if custom else f'<input type="hidden" name="periode" value="{esc(period)}">'
+        controls = f"""<div class="period-tabs">{tabs}</div>
+<form class="period-form" method="get" action="/hdv/objet/{item_id}">
+<a class="act" href="{esc(before)}" title="Même durée, juste avant">◀</a>
+<label>Du <input type="datetime-local" name="du" step="3600" value="{hour_input(first)}"></label>
+<label>au <input type="datetime-local" name="au" step="3600" value="{hour_input(last)}"></label>
+{f'<a class="act" href="{esc(after)}" title="Même durée, juste après">▶</a>' if after else '<span class="act" aria-disabled="true">▶</span>'}
+<label>Comparer à <select name="comparer" data-autosubmit>{options}</select></label>
+{hidden}<button class="act primary" type="submit">Afficher</button>
+</form>{notice}"""
         if points:
             lows = [p[1] for p in points]
             meds = [p[2] for p in points]
             stats = (
-                f'<div class="facts"><span class="fact"><small>Plus bas ({esc(period_label)})</small>{money_html(min(lows))}</span>'
-                f'<span class="fact"><small>Plus haut ({esc(period_label)})</small>{money_html(max(lows))}</span>'
+                f'<div class="facts"><span class="fact"><small>Plus bas</small>{money_html(min(lows))}</span>'
+                f'<span class="fact"><small>Plus haut</small>{money_html(max(lows))}</span>'
                 f'<span class="fact"><small>Médian moyen</small>{money_html(sum(meds) // len(meds))}</span></div>'
             )
-            chart = price_chart_svg(points, days, tz, shown_sales)
+            chart = price_chart_svg(points, days, tz, shown_sales, (since, until), compare)
             sold_total = sum(r[1] for r in shown_sales)
+            cmp_sold = sum(r[1] for r in compare["sales"]) if compare else 0
             legend = (
                 '<div class="chart-legend"><span><i class="k1"></i>Prix le plus bas</span>'
                 '<span><i class="k2"></i>Prix médian</span>'
                 + (f'<span><i class="kb"></i>Ventes estimées (≈ {number(sold_total)} sur la période)</span>'
                    if sold_total else "")
+                + (f'<span><i class="kc"></i>Plus bas, {esc(compare["label"])}</span>' if compare else "")
+                + (f'<span><i class="kbp"></i>Ventes, {esc(compare["label"])} (≈ {number(cmp_sold)})</span>'
+                   if cmp_sold else "")
                 + "</div>"
             )
+            if compare:
+                stats += self._compare_facts(points, shown_sales, compare)
             table_rows = "".join(
                 f"<tr><td>{datetime.fromtimestamp(t, tz):%d/%m %H:%M}</td>{money_cells(lo)}<td class=\"gap\"></td>"
                 f'{money_cells(med)}<td class="num split">{number(qty)}</td><td class="num">{number(n)}</td></tr>'
@@ -667,8 +796,7 @@ autocomplete="off">
                              + (f" et {len(uses) - 12} autre(s)" if len(uses) > 12 else "") + "</p>")
             guild = "".join(parts)
 
-        sections = [("cours", f"📈 Cours sur {esc(period_label)}",
-                     f'<div class="period-tabs">{tabs}</div>{history}')]
+        sections = [("cours", f"📈 Cours {'' if custom else 'sur '}{esc(period_label)}", f"{controls}{history}")]
         if demand:
             sections.append(("demande", "🕐 Quand ça se vend", demand))
         body = f"""
@@ -809,6 +937,27 @@ regarde la quantité et les ventes avant d'acheter en gros.</p>
         return self._render(request, title, "hdv", body, PAGE_TABS_SCRIPT)
 
     @staticmethod
+    def _compare_facts(points: list[tuple[int, int, int, int, int]], sales: list[tuple[int, int, int]],
+                       compare: dict[str, Any]) -> str:
+        """Période comparée : prix le plus bas moyen et ventes estimées, avec l'écart."""
+        label = esc(compare["label"])
+        theirs = compare["points"]
+        if not theirs:
+            return f'<p class="muted">Pas de relevé {label} pour comparer.</p>'
+        mine_avg = sum(p[1] for p in points) // len(points)
+        their_avg = sum(p[1] for p in theirs) // len(theirs)
+        parts = [f'<span class="fact"><small>Plus bas moyen</small>{money_html(mine_avg)}</span>'
+                 f'<span class="fact"><small>Plus bas moyen, {label}</small>{money_html(their_avg)} '
+                 f'{change_html(mine_avg, their_avg)}</span>']
+        if sales and compare["sales"]:
+            mine_sold, their_sold = sum(r[1] for r in sales), sum(r[1] for r in compare["sales"])
+            diff = (f" ({'+' if mine_sold >= their_sold else '−'}{abs(mine_sold - their_sold) / their_sold:.0%})"
+                    if their_sold else "")
+            parts.append(f'<span class="fact"><small>Ventes estimées</small><b>≈ {number(mine_sold)}</b></span>'
+                         f'<span class="fact"><small>Ventes, {label}</small><b>≈ {number(their_sold)}</b>{diff}</span>')
+        return f'<div class="facts compare">{"".join(parts)}</div>'
+
+    @staticmethod
     def _sales_note(sales: list[tuple[int, int, int]]) -> str:
         """Comment lire les ventes estimées (sous le graphique)."""
         if not sales:
@@ -816,7 +965,7 @@ regarde la quantité et les ventes avant d'acheter en gros.</p>
         if not any(r[1] for r in sales):
             return '<p class="muted small-note">Aucune vente repérée sur la période.</p>'
         return (
-            '<p class="muted small-note">Barres bleues : ventes estimées. Une annonce qui disparaît de l\'hôtel des '
+            '<p class="muted small-note">Barres violettes (échelle de droite) : ventes estimées par heure. Une annonce qui disparaît de l\'hôtel des '
             "ventes bien avant la fin de sa durée a été achetée (ou, plus rarement, retirée par le vendeur) ; celles "
             "qui allaient expirer ne sont pas comptées, le vrai chiffre est donc plutôt un peu plus haut. Au-delà de "
             "7 jours, une barre par jour (moyenne par heure). Survole le graphique pour lire le prix et les ventes "

@@ -83,6 +83,10 @@ def test_assistant_tools(tmp_path):
     assert soie["resume"]["evolution_debut_fin_pct"] == -20 and soie["resume"]["ventes_estimees_total"] == 7
     assert len([ln for ln in run("historique_prix", objets_ids=[4306], jours=2)["objets"][0]["lignes"] if ln[1]]) == 2
     assert "Aucun relevé" in run("historique_prix", objets_ids=[4306], hotel="neutre")["objets"][0]["note"]
+    week = run("historique_prix", objets_ids=[4306], jours=7, pas="heure")["objets"][0]
+    assert week["pas"] == "heure" and [ln[1] for ln in week["lignes"] if ln[1]] == [1500, 1200]
+    with pytest.raises(assistant.ToolError, match="7 jours au plus"):
+        run("historique_prix", objets_ids=[4306], jours=8, pas="heure")
     with pytest.raises(assistant.ToolError, match="Au plus 6"):
         run("historique_prix", objets_ids=list(range(7)))
     with pytest.raises(assistant.ToolError, match="inconnu"):
