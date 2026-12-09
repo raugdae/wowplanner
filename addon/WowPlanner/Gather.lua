@@ -244,6 +244,138 @@ local function visible(n)
   return KINDS[n.kind] and not hidden[n.kind]
 end
 
+-- ------------------------------------------------------------------ butin : taux et session de cueillette
+--
+-- Après chaque récolte réussie, le butin (LOOT_OPENED, dans les 5 secondes) est noté par nom de point, pour tout le
+-- compte : WowPlannerDB.gatherLoot[nom] = { n = récoltes, items = { [objet] = { q = quantité totale, h = récoltes où
+-- il est tombé, name } } }. L'objet tombé le plus souvent est la récolte principale ; les autres (Chardonnerette,
+-- Lichen, gemmes des filons…) sont les composants rares, avec leur taux = h / n, recalculé à chaque récolte.
+-- Session de cueillette (WowPlannerDB.gatherSession) : points récoltés, objets obtenus, durée ; valeur à l'HdV.
+
+local LOOT_WINDOW = 5
+local AH_CUT = 0.05
+local lootWatch  -- récolte réussie qui attend son butin : { name, kind, t }
+
+local function lootStats()
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.gatherLoot = WowPlannerDB.gatherLoot or {}
+  return WowPlannerDB.gatherLoot
+end
+
+local function session()
+  WowPlannerDB = WowPlannerDB or {}
+  local s = WowPlannerDB.gatherSession
+  if not s then
+    s = { nodes = 0, items = {}, names = {} }
+    WowPlannerDB.gatherSession = s
+  end
+  return s
+end
+
+-- Prix de vente d'un objet récolté : le plus bas à l'HdV (relevé fait en jeu s'il est plus récent que les prix du
+-- site), sinon le prix du marchand. Renvoie le prix et sa source.
+function ns.gatherPrice(id)
+  local d = WowPlannerData
+  local siteTs = d and d.ts or 0
+  local scan = WowPlannerDB and WowPlannerDB.scans and WowPlannerDB.scans.alliance
+  if scan and (scan.ts or 0) > siteTs and scan.data then
+    local price = ("," .. scan.data):match("," .. id .. ":(%d+):")
+    if price then return tonumber(price), "hdv" end
+  end
+  local p = d and d.items and d.items[id]
+  if p and p[1] and p[1] > 0 then return p[1], "hdv" end
+  local vendor = GetItemInfo and select(11, GetItemInfo(id))
+  if vendor and vendor > 0 then return vendor, "marchand" end
+  return nil
+end
+
+local function netValue(id, qty)
+  local price, source = ns.gatherPrice(id)
+  if not price then return 0 end
+  return math.floor(price * qty * (source == "hdv" and (1 - AH_CUT) or 1))
+end
+
+local function readLoot()
+  if not (GetNumLootItems and GetLootSlotLink) then return false end
+  local got = {}
+  for slot = 1, GetNumLootItems() do
+    local link = GetLootSlotLink(slot)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if id then
+      local _, name, qty = GetLootSlotInfo(slot)
+      local e = got[id] or { q = 0, name = name or link:match("%[(.-)%]") }
+      e.q = e.q + (tonumber(qty) or 1)
+      got[id] = e
+    end
+  end
+  if not next(got) then return false end
+  local w = lootWatch
+  local stats = lootStats()
+  local entry = stats[w.name] or { n = 0, items = {}, kind = w.kind }
+  stats[w.name] = entry
+  entry.n = entry.n + 1
+  local s = session()
+  if not s.start then s.start = time() end
+  s.stop = nil
+  s.nodes = s.nodes + 1
+  s.last = time()
+  for id, e in pairs(got) do
+    local item = entry.items[id] or { q = 0, h = 0 }
+    item.q, item.h, item.name = item.q + e.q, item.h + 1, e.name or item.name
+    entry.items[id] = item
+    s.items[id] = (s.items[id] or 0) + e.q
+    s.names[id] = e.name or s.names[id]
+  end
+  return true
+end
+
+-- Taux d'un type de point : { n = récoltes, list = { {objet, nom, par récolte, taux, principal}, … } }, la récolte
+-- principale d'abord, puis les composants rares du plus fréquent au plus rare. nil si jamais récolté.
+function ns.gatherRates(name)
+  local entry = lootStats()[name]
+  if not entry or (entry.n or 0) == 0 then return nil end
+  local list, main = {}, nil
+  for id, item in pairs(entry.items) do
+    list[#list + 1] = { id, item.name or ("objet " .. id), item.q / entry.n, item.h / entry.n }
+    if not main or item.h > entry.items[main].h then main = id end
+  end
+  table.sort(list, function(a, b)
+    if (a[1] == main) ~= (b[1] == main) then return a[1] == main end
+    return a[4] > b[4]
+  end)
+  for _, l in ipairs(list) do l[5] = l[1] == main end
+  return { n = entry.n, list = list, kind = entry.kind }
+end
+
+-- Bilan de la session : points, durée (secondes), valeur nette, objets { {objet, nom, quantité, valeur} } du plus
+-- rentable au moins.
+function ns.gatherSessionReport()
+  local s = session()
+  local items, value = {}, 0
+  for id, qty in pairs(s.items) do
+    local v = netValue(id, qty)
+    value = value + v
+    items[#items + 1] = { id, s.names[id] or ("objet " .. id), qty, v }
+  end
+  table.sort(items, function(a, b) if a[4] ~= b[4] then return a[4] > b[4] end return a[3] > b[3] end)
+  local elapsed = s.start and ((s.stop or time()) - s.start) or 0
+  local qty = 0
+  for _, i in ipairs(items) do qty = qty + i[3] end
+  return { nodes = s.nodes, elapsed = elapsed, value = value, items = items, quantity = qty, running = s.start and not s.stop,
+    perHour = elapsed >= 60 and math.floor(value * 3600 / elapsed) or nil,
+    perNode = s.nodes > 0 and math.floor(value / s.nodes) or nil }
+end
+
+function ns.stopGatherSession()
+  local s = session()
+  if s.start and not s.stop then s.stop = time() end
+end
+
+function ns.resetGatherSession()
+  WowPlannerDB.gatherSession = nil
+  session()
+end
+
 -- ------------------------------------------------------------------ points affichés
 
 local function showTooltip(pin)
@@ -256,6 +388,16 @@ local function showTooltip(pin)
   else
     GameTooltip:AddLine(KINDS[n.kind].label .. " · récolté " .. (n.n or 1) .. " fois, dernière fois le "
       .. date("%d/%m/%Y", n.t or time()), 0.8, 0.8, 0.8)
+  end
+  local rates = ns.gatherRates(n.name)
+  if rates then
+    GameTooltip:AddLine("Sur " .. rates.n .. " récolte(s) de ton compte :", 1, 0.82, 0)
+    for i, l in ipairs(rates.list) do
+      if i > 6 then break end
+      local text = l[5] and string.format("%.1f par récolte", l[3])
+        or string.format("%d %%", math.floor(l[4] * 100 + 0.5)) .. (l[3] > l[4] + 0.01 and string.format(" (%.1f)", l[3]) or "")
+      GameTooltip:AddDoubleLine((l[5] and "" or "Rare : ") .. l[2], text, 1, 1, 1, l[5] and 1 or 0.4, 1, l[5] and 1 or 0.4)
+    end
   end
   if pin.world then GameTooltip:AddLine("Maj + clic droit : oublier ce point", 0.6, 0.6, 0.6) end
   GameTooltip:Show()
@@ -559,7 +701,7 @@ end
 
 local events = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "UNIT_SPELLCAST_SENT", "UNIT_SPELLCAST_SUCCEEDED",
-  "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "ZONE_CHANGED_NEW_AREA" }) do
+  "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_INTERRUPTED", "ZONE_CHANGED_NEW_AREA", "LOOT_OPENED", "LOOT_READY" }) do
   events:RegisterEvent(e)
 end
 events:SetScript("OnEvent", function(_, event, unit, a, b, c)
@@ -586,7 +728,17 @@ events:SetScript("OnEvent", function(_, event, unit, a, b, c)
       local p = pending
       pending = nil
       ns.recordNode(p.kind, p.name, p.map, p.x, p.y)
+      lootWatch = { name = p.name, kind = p.kind, t = GetTime() }
       ns.refreshMinimapPins()
+    end
+  elseif event == "LOOT_OPENED" or event == "LOOT_READY" then
+    -- Le butin de la récolte qui vient de réussir (LOOT_READY puis LOOT_OPENED : lu une seule fois).
+    if lootWatch and GetTime() - lootWatch.t <= LOOT_WINDOW then
+      local ok, read = pcall(readLoot)
+      if ok and read then
+        lootWatch = nil
+        if ns.refreshGatherWindow then ns.refreshGatherWindow() end
+      end
     end
   elseif event == "UNIT_SPELLCAST_FAILED" or event == "UNIT_SPELLCAST_INTERRUPTED" then
     if unit == "player" then pending = nil end

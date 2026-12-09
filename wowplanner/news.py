@@ -34,6 +34,13 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 9), "1.11.0", None, (
+        "Composants rares : l'addon note le butin de chaque herbe et filon récolté, et calcule tout seul le taux des "
+        "composants rares (Chardonnerette, lichen, gemmes…) et le nombre moyen de plantes par point. Au survol d'un "
+        "point sur la carte ou la minimap, et dans l'onglet Récolte de la fenêtre principale.",
+        "Rentabilité de la cueillette : une session (onglet Récolte, elle démarre à la première récolte) compte les "
+        "points, les objets obtenus et leur valeur à l'HdV (commission déduite), avec le gain par point et par heure.",
+    )),
     News(date(2026, 12, 6), "1.10.3", None, (
         "Minimap : anneaux de récolte plus fins, plus larges que le point du pistage et à demi transparents, pour voir "
         "d'un coup d'œil si la plante ou le filon est là.",

@@ -73,8 +73,79 @@ local function auctionWindow()
   return windows.hdv
 end
 
--- Récolte : points notés, réglages d'affichage et ressources de la zone actuelle.
+-- Récolte : points notés, réglages d'affichage, session de cueillette (rentabilité) et taux des composants rares.
 local gather = {}
+local GATHER_W, GATHER_H = 380, 640
+
+local function coins(copper)
+  copper = math.floor(copper or 0)
+  if GetCoinTextureString then return GetCoinTextureString(copper) end
+  return copper .. "c"
+end
+
+local function duration(seconds)
+  local m = math.floor((seconds or 0) / 60)
+  if m < 60 then return m .. " min" end
+  return math.floor(m / 60) .. " h " .. string.format("%02d", m % 60)
+end
+
+local function sessionText()
+  local r = ns.gatherSessionReport()
+  if r.nodes == 0 then
+    return GREY .. "Pas encore de récolte : la session démarre toute seule à la prochaine cueillette.|r"
+  end
+  local lines = {
+    WHITE .. r.nodes .. " point(s)|r en " .. duration(r.elapsed) .. (r.running and "" or GREY .. " (arrêtée)|r")
+      .. " · " .. WHITE .. r.quantity .. "|r objet(s), " .. string.format("%.1f", r.quantity / r.nodes) .. " par point",
+    "Valeur à l'HdV (5 % déduits) : " .. WHITE .. coins(r.value) .. "|r",
+    "Par point : " .. WHITE .. coins(r.perNode or 0) .. "|r"
+      .. (r.perHour and ("   ·   par heure : |cff7fff7f" .. coins(r.perHour) .. "|r") or GREY .. "   ·   par heure : après 1 min|r"),
+  }
+  for i, item in ipairs(r.items) do
+    if i > 6 then lines[#lines + 1] = GREY .. "…|r" break end
+    lines[#lines + 1] = "  " .. item[2] .. " × " .. item[3] .. "  " .. GREY .. coins(item[4]) .. "|r"
+  end
+  return table.concat(lines, "\n")
+end
+
+-- Taux par type de point : ceux de la zone actuelle d'abord (avec leur nombre de points connus), puis les autres
+-- déjà récoltés, du plus récolté au moins.
+local function ratesText(here)
+  local names, seen = {}, {}
+  for _, r in ipairs(here) do
+    if not seen[r[1]] then seen[r[1]] = true; names[#names + 1] = { r[1], r[3] } end
+  end
+  local others = {}
+  for name, entry in pairs(WowPlannerDB and WowPlannerDB.gatherLoot or {}) do
+    if not seen[name] then others[#others + 1] = { name, nil, entry.n or 0 } end
+  end
+  table.sort(others, function(a, b) return a[3] > b[3] end)
+  for _, o in ipairs(others) do names[#names + 1] = o end
+  local lines, shown = {}, 0
+  for _, entry in ipairs(names) do
+    local rates = ns.gatherRates(entry[1])
+    if rates or entry[2] then
+      shown = shown + 1
+      if shown > 9 then lines[#lines + 1] = GREY .. "…|r" break end
+      local head = WHITE .. entry[1] .. "|r" .. (entry[2] and (GREY .. " · " .. entry[2] .. " point(s) ici|r") or "")
+      if not rates then
+        lines[#lines + 1] = head .. GREY .. " · pas encore récolté|r"
+      else
+        local parts = {}
+        for _, l in ipairs(rates.list) do
+          if l[5] then
+            parts[#parts + 1] = string.format("%.1f/récolte", l[3])
+          else
+            parts[#parts + 1] = "|cff4fc3ff" .. l[2] .. " " .. math.floor(l[4] * 100 + 0.5) .. " %|r"
+          end
+        end
+        lines[#lines + 1] = head .. GREY .. " (" .. rates.n .. ")|r : " .. table.concat(parts, ", ")
+      end
+    end
+  end
+  if shown == 0 then lines[1] = GREY .. "Récolte une herbe ou un filon : le butin de chaque point est noté ici.|r" end
+  return table.concat(lines, "\n")
+end
 
 local function refreshGather()
   local w = windows.recolte
@@ -86,24 +157,30 @@ local function refreshGather()
   gather.summary:SetText(WHITE .. s.total .. " point(s) notés par ton compte|r : " .. table.concat(parts, ", ")
     .. ".\n" .. WHITE .. s.guild .. " point(s) de la guilde|r reçus du site (liseré gris sur la carte).")
   for key, box in pairs(gather.boxes) do box:SetChecked(ns.gatherOption(key)) end
-  local lines = { "|cffffd100Dans cette zone" .. (s.zone and (" (" .. s.zone .. ")") or "") .. "|r" }
-  for i, r in ipairs(s.here) do
-    if i > 14 then lines[#lines + 1] = GREY .. "…|r" break end
-    lines[#lines + 1] = WHITE .. r[1] .. "|r " .. GREY .. "(" .. kinds.kinds[r[2]].label:lower() .. ")|r  × " .. r[3]
-  end
-  if #s.here == 0 then lines[#lines + 1] = GREY .. "Aucun point connu ici pour l'instant.|r" end
-  gather.zone:SetText(table.concat(lines, "\n"))
+  gather.session:SetText(sessionText())
+  local running = ns.gatherSessionReport().running
+  gather.stop:SetText(running and "Arrêter" or "Arrêtée")
+  if gather.stop.SetEnabled then gather.stop:SetEnabled(running and true or false) end
+  gather.ratesTitle:SetText("|cffffd100Butin par point|r" .. GREY .. "  (récolte principale, puis composants rares en %"
+    .. (s.zone and (" ; zone : " .. s.zone) or "") .. ")|r")
+  gather.rates:SetText(ratesText(s.here))
 end
 ns.refreshGatherWindow = refreshGather
+
+local function text(w, y, template)
+  local fs = w:CreateFontString(nil, "OVERLAY", template or "GameFontHighlightSmall")
+  fs:SetPoint("TOPLEFT", w, "TOPLEFT", 20, y)
+  fs:SetWidth(GATHER_W - 40)
+  fs:SetJustifyH("LEFT")
+  return fs
+end
 
 local function gatherWindow()
   if windows.recolte then return windows.recolte end
   local w = newWindow("WowPlannerGatherWindow", "Récolte")
+  w:SetSize(GATHER_W, GATHER_H)
   windows.recolte = w
-  gather.summary = w:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  gather.summary:SetPoint("TOPLEFT", w, "TOPLEFT", 20, -50)
-  gather.summary:SetWidth(SMALL_W - 40)
-  gather.summary:SetJustifyH("LEFT")
+  gather.summary = text(w, -50)
   gather.boxes = {}
   local options = { { "map", "Carte du monde" }, { "minimap", "Minimap" }, { "guild", "Points de la guilde" } }
   for _, kind in ipairs(ns.gatherKinds and ns.gatherKinds.order or {}) do
@@ -112,7 +189,7 @@ local function gatherWindow()
   for i, o in ipairs(options) do
     local box = CreateFrame("CheckButton", nil, w, "UICheckButtonTemplate")
     box:SetSize(24, 24)
-    box:SetPoint("TOPLEFT", w, "TOPLEFT", 18 + ((i - 1) % 2) * 150, -86 - math.floor((i - 1) / 2) * 24)
+    box:SetPoint("TOPLEFT", w, "TOPLEFT", 18 + ((i - 1) % 2) * 170, -86 - math.floor((i - 1) / 2) * 24)
     local caption = box:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     caption:SetPoint("LEFT", box, "RIGHT", 2, 1)
     caption:SetText(o[2])
@@ -122,18 +199,38 @@ local function gatherWindow()
     end)
     gather.boxes[o[1]] = box
   end
-  gather.zone = w:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-  gather.zone:SetPoint("TOPLEFT", w, "TOPLEFT", 20, -170)
-  gather.zone:SetWidth(SMALL_W - 40)
-  gather.zone:SetJustifyH("LEFT")
+
+  text(w, -166, "GameFontNormal"):SetText("Session de cueillette")
+  gather.reset = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
+  gather.reset:SetSize(120, 20)
+  gather.reset:SetPoint("TOPRIGHT", w, "TOPRIGHT", -20, -162)
+  gather.reset:SetText("Nouvelle session")
+  gather.reset:SetScript("OnClick", function() ns.resetGatherSession(); refreshGather() end)
+  gather.stop = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
+  gather.stop:SetSize(80, 20)
+  gather.stop:SetPoint("RIGHT", gather.reset, "LEFT", -4, 0)
+  gather.stop:SetText("Arrêter")
+  gather.stop:SetScript("OnClick", function() ns.stopGatherSession(); refreshGather() end)
+  gather.session = text(w, -190)
+
+  gather.ratesTitle = text(w, -350)
+  gather.rates = text(w, -368)
+
   local foot = w:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   foot:SetPoint("BOTTOMLEFT", w, "BOTTOMLEFT", 20, 16)
-  foot:SetWidth(SMALL_W - 40)
+  foot:SetWidth(GATHER_W - 40)
   foot:SetJustifyH("LEFT")
   foot:SetText("Carte de tous les points et recherche par ressource : page Récolte du site (wow.raug-info.ch/recolte).")
   w:SetScript("OnShow", refreshGather)
   w:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   w:SetScript("OnEvent", refreshGather)
+  local elapsed = 0
+  w:SetScript("OnUpdate", function(_, dt)  -- durée et gain par heure de la session en cours
+    elapsed = elapsed + (dt or 0)
+    if elapsed < 5 then return end
+    elapsed = 0
+    refreshGather()
+  end)
   return w
 end
 

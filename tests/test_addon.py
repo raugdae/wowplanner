@@ -163,6 +163,7 @@ def run_addon(prices: dict | None, extra: str = "", data: str | None = None):
         chunk = lua.globals().load(code, "=" + name)
         assert chunk is not None, name
         chunk("WowPlanner", namespace)
+    lua.globals().NS = namespace  # espace commun des fichiers de l'addon (ns), pour les tests
     return lua
 
 

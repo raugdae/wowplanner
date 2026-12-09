@@ -600,6 +600,11 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   (`webgather.py`) : choix d'une ressource → zones où la trouver ; carte d'une zone avec ses points. Cartes des zones :
   `tools/zone_maps.py` (fichiers de Classic Era via wago.tools → `static/zones/<carte>.webp` et `zones.json`, avec la
   taille de chaque zone en mètres).
+  Butin des récoltes (`LOOT_OPENED` juste après la récolte) : `WowPlannerDB.gatherLoot[nom du point]` = récoltes et,
+  par objet, quantité totale et nombre de récoltes où il est tombé ; l'objet le plus fréquent est la récolte
+  principale, les autres sont les composants rares (taux = récoltes où il tombe ÷ récoltes). Session de cueillette
+  (`WowPlannerDB.gatherSession`) : points, objets, durée ; valeur au plus bas de l'HdV moins 5 % (sinon prix du
+  marchand), gain par point et par heure (onglet Récolte).
   `Hub.lua` : fenêtre principale (`/wp`, clic sur le bouton de la minimap ; aide : `/wp aide`). Les fenêtres Quêtes,
   Métiers et Commerce, et deux nouvelles (Hôtel des ventes : le panneau de l'HdV avec ses listes, même HdV fermé ;
   Récolte : points notés, options, ressources de la zone) deviennent des onglets : une rangée d'onglets se colle sous

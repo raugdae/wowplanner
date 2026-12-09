@@ -253,3 +253,55 @@ end
     g.LEVELS = lua.table()
     g.tick_frames()
     assert 299 in list(g.LEVELS.values())  # au-dessus du fond (50), sous la flèche du joueur (300)
+
+
+LOOT_API = r"""
+LOOT = {}
+function GetNumLootItems() return #LOOT end
+function GetLootSlotLink(i) return "|cffffffff|Hitem:" .. LOOT[i][1] .. ":0|h[" .. LOOT[i][2] .. "]|h|r" end
+function GetLootSlotInfo(i) return "icone", LOOT[i][2], LOOT[i][3] end
+function loot_gather(cast, items)
+  gather(2366, "Mage royal", cast, true)
+  LOOT = items
+  fire("LOOT_READY")
+  fire("LOOT_OPENED")  -- le même butin : lu une seule fois
+  LOOT = {}
+end
+"""
+
+
+def test_rare_components_and_session_value():
+    # Mage royal à 1 pa à l'HdV, Chardonnerette à 5 pa ; 4 récoltes en 10 minutes, Chardonnerette sur 1 sur 4.
+    data = "WowPlannerData = { ts = 1, generated = 1, items = { [785]={100,120,5}, [2452]={500,600,1} } }"
+    lua = run_addon(None, MAP_API + LOOT_API, data)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    mage = lambda n: [785, "Mage royal", n]  # noqa: E731
+    thistle = [2452, "Chardonnerette", 1]
+    for i, items in enumerate(([mage(2)], [mage(3), thistle], [mage(2)], [mage(1)])):
+        g.PX = 0.1 + i * 0.1  # quatre points différents
+        g.loot_gather(f"Cast-{i}", lua.table_from([lua.table_from(x) for x in items]))
+    stats = g.WowPlannerDB.gatherLoot["Mage royal"]
+    assert stats.n == 4 and stats["items"][785].q == 8 and stats["items"][2452].h == 1
+
+    rates = g.NS.gatherRates("Mage royal")
+    main, rare = rates.list[1], rates.list[2]
+    assert main[2] == "Mage royal" and main[3] == 2 and main[5]  # 2 par récolte, récolte principale
+    assert rare[2] == "Chardonnerette" and rare[4] == 0.25 and not rare[5]  # 25 %
+
+    g.WowPlannerDB.gatherSession.start = 1795000000 - 600  # 10 minutes de cueillette
+    report = g.NS.gatherSessionReport()
+    # 8 Mage royal × 100 + 1 Chardonnerette × 500 = 1 300, moins 5 % = 1 235 ; 4 points ; 7 410 par heure.
+    assert report.nodes == 4 and report.quantity == 9 and report.value == 1235
+    assert report.perNode == 308 and report.perHour == 7410 and report.running
+    # La fenêtre Récolte s'ouvre avec la session et les taux (sans erreur).
+    g.SlashCmdList.WOWPLANNER("")
+    tabs = {b.tab.key: b for b in g.WowPlannerTabs.buttons.values()}
+    tabs["recolte"].scripts.OnClick(tabs["recolte"])
+    assert g.WowPlannerGatherWindow.shown
+    g.NS.stopGatherSession()
+    assert not g.NS.gatherSessionReport().running
+    g.NS.resetGatherSession()
+    assert g.NS.gatherSessionReport().nodes == 0
+
