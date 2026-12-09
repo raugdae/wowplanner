@@ -75,6 +75,19 @@ def test_assistant_tools(tmp_path):
     assert price["tendance_24h_pct"] == -20 and price["ventes_estimees"]["24h"] == 7
     assert price["net_apres_commission"] == "11 pa 40 pc" and price["meilleure_vente"] == "hdv"
 
+    hist = run("historique_prix", objets_ids=[4306, 2589], jours=7)
+    soie = hist["objets"][0]
+    assert soie["nom"] == "Étoffe de soie" and soie["pas"] == "jour" and len(soie["lignes"]) == 2
+    assert [ln[1] for ln in soie["lignes"]] == [1500, 1200] and sum(ln[5] or 0 for ln in soie["lignes"]) == 7
+    assert soie["resume"]["prix_actuel"] == "12 pa" and soie["resume"]["moyenne_pc"] == 1350
+    assert soie["resume"]["evolution_debut_fin_pct"] == -20 and soie["resume"]["ventes_estimees_total"] == 7
+    assert len([ln for ln in run("historique_prix", objets_ids=[4306], jours=2)["objets"][0]["lignes"] if ln[1]]) == 2
+    assert "Aucun relevé" in run("historique_prix", objets_ids=[4306], hotel="neutre")["objets"][0]["note"]
+    with pytest.raises(assistant.ToolError, match="Au plus 6"):
+        run("historique_prix", objets_ids=list(range(7)))
+    with pytest.raises(assistant.ToolError, match="inconnu"):
+        run("historique_prix", objets_ids=[123])
+
     persos = run("mes_persos")["persos"]
     assert [p["nom"] for p in persos] == ["Elwyn Tétine"]  # pas Grom
     assert persos[0]["argent"] == "12 po 34 pa 56 pc" and persos[0]["metiers"]["Couture"] == 120
@@ -167,8 +180,8 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     assert "Ne cite que des prix" in init["instructions"] and init["capabilities"]["tools"]
     assert got["notif"] == 202
     tools = {t["name"]: t for t in got["list"]["result"]["tools"]}
-    assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "mes_persos", "inventaire",
-                          "metiers_rentables", "butin_donjon"}
+    assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "historique_prix", "mes_persos",
+                          "inventaire", "metiers_rentables", "butin_donjon"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
     price = got["call0"]["result"]
     assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"

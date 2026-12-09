@@ -9,7 +9,9 @@ Les prix sont donnés en texte (« 12 po 34 pa 5 pc ») et en pièces de cuivre 
 """
 from __future__ import annotations
 
+import statistics
 import time
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from typing import Any, Callable
@@ -34,6 +36,9 @@ Règles :
   une vente (déjà déduite dans les champs « net »).
 - Les ventes estimées viennent des annonces disparues entre deux relevés : c'est un ordre de grandeur, plutôt bas.
 - Réponds en français, avec des chiffres concrets et une recommandation claire.
+- Pour parler de l'évolution d'un cours, utilise historique_prix (jusqu'à 90 jours) : appuie-toi sur les chiffres
+  (tendance, creux et pics, jours de la semaine, stock en vente, ventes) et présente toute projection comme une
+  hypothèse, pas une certitude.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -196,6 +201,140 @@ def item_price(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in result.items() if v is not None}
 
 
+WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+
+
+def _pct(new: float | None, old: float | None) -> int | None:
+    return round((new - old) / old * 100) if new is not None and old else None
+
+
+def _slope_pct(points: list[tuple[float, float]]) -> int | None:
+    """Pente de la droite des moindres carrés, en % de la moyenne par semaine (points : (jour, prix))."""
+    if len(points) < 3:
+        return None
+    xs, ys = [p[0] for p in points], [p[1] for p in points]
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    var = sum((x - mx) ** 2 for x in xs)
+    if not var or not my:
+        return None
+    slope = sum((x - mx) * (y - my) for x, y in points) / var
+    return round(slope * 7 / my * 100)
+
+
+def _item_history(ctx: Context, item_id: int, days: int, neutral: bool) -> dict[str, Any]:
+    db = ctx.db
+    row = db.ah_item(item_id)
+    if row is None:
+        raise ToolError(f"Objet {item_id} inconnu du site : cherche-le d'abord avec chercher_objet.")
+    since = ctx.now - days * 86400
+    history = (db.ah_neutral_history if neutral else db.ah_history)(item_id, since)
+    sales = [] if neutral else db.ah_sales_history(item_id, since)
+    hourly = days <= 2  # au-delà, un point par jour (le site ne garde l'heure que 7 jours)
+
+    def bucket(ts: int) -> str:
+        d = datetime.fromtimestamp(ts, ctx.tz)
+        return d.strftime("%d/%m %Hh") if hourly else d.strftime("%d/%m/%Y")
+
+    groups: dict[str, dict[str, Any]] = {}
+    for ts, low, median, qty, listings in history:
+        g = groups.setdefault(bucket(ts), {"ts": ts, "min": [], "med": [], "qty": [], "lst": [], "sold": 0, "h": 0})
+        g["min"].append(low)
+        g["med"].append(median)
+        g["qty"].append(qty)
+        g["lst"].append(listings)
+    for ts, sold, hours in sales:
+        g = groups.setdefault(bucket(ts), {"ts": ts, "min": [], "med": [], "qty": [], "lst": [], "sold": 0, "h": 0})
+        g["sold"] += sold
+        g["h"] += hours
+    lines = []
+    for key, g in sorted(groups.items(), key=lambda kv: kv[1]["ts"]):
+        lines.append([key, min(g["min"]) if g["min"] else None,
+                      round(statistics.mean(g["med"])) if g["med"] else None,
+                      round(statistics.mean(g["qty"])) if g["qty"] else None,
+                      round(statistics.mean(g["lst"])) if g["lst"] else None,
+                      g["sold"] if g["h"] else None])
+    priced = [(g["ts"], min(g["min"])) for g in groups.values() if g["min"]]
+    priced.sort()
+    out: dict[str, Any] = {
+        "id": item_id, "nom": row["name"], "hotel": "neutre" if neutral else "principal",
+        "periode_jours": days, "pas": "heure" if hourly else "jour",
+    }
+    if not priced:
+        out["note"] = "Aucun relevé de prix sur la période (objet absent de l'HdV)."
+        return out
+    lows = [p for _, p in priced]
+    current = (db.ah_neutral(item_id) if neutral else row)
+    current_low = current["min_price"] if current is not None else None
+    avg = round(statistics.mean(lows))
+    low_at = min(priced, key=lambda p: p[1])
+    high_at = max(priced, key=lambda p: p[1])
+    third = max(1, len(lows) // 3)
+    first_avg, last_avg = statistics.mean(lows[:third]), statistics.mean(lows[-third:])
+    qty = [ln[3] for ln in lines if ln[3] is not None]
+    qthird = max(1, len(qty) // 3)
+    sold = [ln[5] for ln in lines if ln[5] is not None]
+    out["resume"] = {k: v for k, v in {
+        "prix_actuel": _money(current_low), "prix_actuel_pc": current_low,
+        "moyenne": _money(avg), "moyenne_pc": avg,
+        "ecart_actuel_vs_moyenne_pct": _pct(current_low, avg),
+        "plus_bas": f"{_money(low_at[1])} le {bucket(low_at[0])}",
+        "plus_haut": f"{_money(high_at[1])} le {bucket(high_at[0])}",
+        "evolution_debut_fin_pct": _pct(last_avg, first_avg),
+        "pente_par_semaine_pct": _slope_pct([(ts / 86400, p) for ts, p in priced]),
+        "volatilite_pct": round(statistics.pstdev(lows) / avg * 100) if avg else None,
+        "stock_evolution_pct": _pct(statistics.mean(qty[-qthird:]), statistics.mean(qty[:qthird])) if qty else None,
+        "ventes_estimees_total": sum(sold) if sold else None,
+        "ventes_estimees_par_jour": round(sum(sold) / days, 1) if sold else None,
+    }.items() if v is not None}
+    # Jour de la semaine (≥ 14 jours de données journalières) et heure de la journée (relevés horaires, 7 derniers
+    # jours) : prix le plus bas moyen comparé à la moyenne de la période.
+    if not hourly and days >= 14:
+        by_day: dict[int, list[int]] = defaultdict(list)
+        for ts, p in priced:
+            by_day[datetime.fromtimestamp(ts, ctx.tz).weekday()].append(p)
+        if len(by_day) == 7:
+            out["par_jour_de_semaine_pct"] = {WEEKDAYS[d]: _pct(statistics.mean(v), avg) for d, v in sorted(by_day.items())}
+    hours_rows = [h for h in (db.ah_neutral_history if neutral else db.ah_history)(item_id, ctx.now - 7 * 86400)
+                  if h[0] % 86400]
+    if len(hours_rows) >= 48:
+        by_hour: dict[int, list[int]] = defaultdict(list)
+        for h in hours_rows:
+            by_hour[datetime.fromtimestamp(h[0], ctx.tz).hour // 4].append(h[1])
+        ref = statistics.mean(h[1] for h in hours_rows)
+        out["par_tranche_horaire_7j_pct"] = {f"{b * 4:02d}h-{b * 4 + 4:02d}h": _pct(statistics.mean(v), ref)
+                                             for b, v in sorted(by_hour.items())}
+    out["colonnes"] = ["periode", "plus_bas_pc", "median_pc", "quantite", "annonces", "ventes_estimees"]
+    out["lignes"] = lines
+    return out
+
+
+def price_history(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    ids = args.get("objets_ids")
+    if isinstance(ids, (int, str)):
+        ids = [ids]
+    if not isinstance(ids, list) or not ids:
+        raise ToolError("Paramètre « objets_ids » manquant : liste d'identifiants (voir chercher_objet).")
+    try:
+        ids = list(dict.fromkeys(int(i) for i in ids))
+    except (TypeError, ValueError):
+        raise ToolError("Paramètre « objets_ids » : identifiants numériques attendus.") from None
+    if len(ids) > 6:
+        raise ToolError("Au plus 6 objets à la fois.")
+    days = _int(args, "jours", 30, 1, 90)
+    hotel = normalize(_text(args, "hotel", required=False) or "principal")
+    if hotel not in ("principal", "neutre"):
+        raise ToolError("Paramètre « hotel » : « principal » ou « neutre ».")
+    neutral = hotel == "neutre"
+    return {
+        "releve": _when(ctx, ctx.db.ah_neutral_snapshot_time() if neutral else ctx.db.ah_snapshot_time()),
+        "objets": [_item_history(ctx, i, days, neutral) for i in ids],
+        "note": "Une ligne par heure (2 jours ou moins) ou par jour : plus bas prix de la période, moyenne des "
+                "médianes, quantité et annonces en vente (moyennes), ventes estimées (hôtel principal seulement). "
+                "Le site garde un relevé par heure 7 jours, puis un par jour, 90 jours au plus. Les « _pct » "
+                "comparent à la moyenne de la période ; pente_par_semaine_pct : tendance linéaire.",
+    }
+
+
 def _rep_text(r: dict[str, Any]) -> str:
     """« Honoré 1200/12000 » (rang et progression dans le rang, lus dans l'armurerie)."""
     tier = r.get("tier")
@@ -351,6 +490,18 @@ TOOLS: list[Tool] = [
          "moyenne sur 7 jours, ventes estimées sur 24 h et 7 jours, prix marchand et meilleure façon de le vendre.",
          _schema({"objet_id": {"type": "integer", "description": "Identifiant (voir chercher_objet)."}}, ["objet_id"]),
          item_price),
+    Tool("historique_prix", "Historique des prix",
+         "Historique de l'HdV pour 1 à 6 objets, jusqu'à 90 jours : série (plus bas prix, médiane, quantité en vente, "
+         "annonces, ventes estimées) par heure ou par jour, et un résumé (moyenne, plus bas / plus haut et leur date, "
+         "évolution, pente par semaine, volatilité, évolution du stock, prix selon le jour de la semaine et l'heure). "
+         "Pour discuter de l'évolution du cours d'un composant et du bon moment pour acheter ou vendre.",
+         _schema({"objets_ids": {"type": "array", "items": {"type": "integer"}, "minItems": 1, "maxItems": 6,
+                                 "description": "Identifiants des objets (voir chercher_objet)."},
+                  "jours": {"type": "integer", "minimum": 1, "maximum": 90,
+                            "description": "Période en jours (30 par défaut ; 2 ou moins : un point par heure)."},
+                  "hotel": {"type": "string", "enum": ["principal", "neutre"],
+                            "description": "Hôtel des ventes : principal (défaut) ou neutre (Baie-du-Butin)."}},
+                 ["objets_ids"]), price_history),
     Tool("mes_persos", "Mes persos",
          "Les persos du joueur : classe, race, niveau, métiers et leur niveau, réputations (rang et progression), argent "
          "et date des données de l'addon.",

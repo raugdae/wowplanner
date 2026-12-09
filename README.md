@@ -630,9 +630,10 @@ tête de `NEWS` (un test vérifie qu'elle annonce les versions du dépôt). Le s
 propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
 jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,
 table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
-`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Sept outils
-en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet`, `mes_persos`, `inventaire`, `metiers_rentables`,
-`butin_donjon` ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Huit outils
+en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet`, `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
+hôtel principal ou neutre : série par heure ou par jour, tendance, volatilité, stock, jour de la semaine et heure),
+`mes_persos`, `inventaire`, `metiers_rentables`, `butin_donjon` ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.
 
