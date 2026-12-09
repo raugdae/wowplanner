@@ -1804,7 +1804,7 @@ class Database:
         condition = " AND ".join(where)
         total = self.conn.execute(f"SELECT COUNT(*) {joins} WHERE {condition}", args).fetchone()[0]
         rows = self.conn.execute(
-            f"""SELECT l.*, i.name, i.quality, i.class_name, i.subclass_name, ic.url AS icon,
+            f"""SELECT l.*, i.name, i.quality, i.class_name, i.subclass_name, i.sell_price, ic.url AS icon,
                        (SELECT p.min_price FROM ah_prices p WHERE p.item_id = l.item_id AND p.ts <= l.ts - 86400
                         ORDER BY p.ts DESC LIMIT 1) AS min_price_24h
                 {joins} LEFT JOIN item_icons ic ON ic.item_id = l.item_id

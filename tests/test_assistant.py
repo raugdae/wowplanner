@@ -117,6 +117,70 @@ def test_assistant_tools(tmp_path):
     db.close()
 
 
+def test_assistant_market_tools(tmp_path):
+    """Outils des analyses croisées : commerce marchand (voies, commissions avec l'objet fabriqué par la guilde),
+    recettes de la guilde, écarts entre hôtels, objets par type, tendances, récolte, liens d'un objet."""
+    from zoneinfo import ZoneInfo
+
+    from wowplanner import assistant
+    from wowplanner.auctions import ItemRecord, PricePoint
+    from wowplanner.gather import Node
+
+    db, now = seeded(tmp_path)
+    writ = 264001
+    db.upsert_ah_items([ItemRecord(writ, "Commission d’artisan : rouleau d'étoffe de lin", "COMMON", 12, "Quête", 0,
+                                   "Quête", 20, 0, 0, False)])
+    for days in (3, 2):  # de quoi calculer une moyenne sur la période
+        db.store_ah_snapshot(now - days * 86400, {4306: PricePoint(1500, 1600, 50, 4)})
+    db.store_ah_snapshot(now, {2589: PricePoint(30, 35, 200, 5), 4306: PricePoint(1200, 1300, 80, 6),
+                               785: PricePoint(400, 450, 30, 2), 2996: PricePoint(300, 320, 40, 3),
+                               writ: PricePoint(500, 500, 3, 3)})
+    db.store_ah_snapshot(now, {4306: PricePoint(900, 950, 10, 2)}, neutral=True)
+    db.store_commerce_writs([{"item_id": writ, "quest_id": 1, "name": "Commission d’artisan : rouleau d'étoffe de lin",
+                              "rank": "compagnon", "rep": 75, "target_id": 2996}], now)
+    db.store_gather_nodes([Node(1429, 0.5, 0.5, "Mage royal", "herb", now)], now)
+    ctx = assistant.Context(db, UID, 1, 2034, ZoneInfo("Europe/Paris"), now=now + 300)
+
+    def run(name, **args):
+        return assistant.plain(assistant.call(ctx, name, args))
+
+    shop = run("commerce_marchand")
+    line = shop["commissions"][0]
+    assert line["objet_demande"] == "Rouleau d'étoffe de lin" and line["moins_cher"] == "fabrication"
+    assert line["fabricants_guilde"] == ["Elwyn Tétine"] and line["cout_total"] == "5 pa 60 pc"  # 500 + 2 × 30
+    assert shop["voies_les_moins_cheres"][0]["po_par_point"] == "7 pc" and "paliers" in shop["regles"]
+    assert shop["tes_persos"][0]["perso"] == "Elwyn Tétine"
+    with pytest.raises(assistant.ToolError, match="rang"):
+        run("commerce_marchand", rang="légendaire")
+    assert assistant._rep_left({"tier": 5, "value": 2000, "max": 12000}) == {
+        "rang": "Honoré", "progression": "2000/12000", "reste_palier_suivant": 10000, "palier_suivant": "Révéré",
+        "reste_jusqu_a_exalte": 31000}
+
+    recipes = run("recettes_guilde", recherche="lin")  # composant ou nom de recette
+    assert recipes["recettes"][0]["recette"] == "Rouleau d'étoffe de lin"
+    assert recipes["recettes"][0]["fabricants"] == ["Elwyn Tétine"] and recipes["recettes"][0]["benefice"] == "2 pa 25 pc"
+
+    gaps = run("ecarts_hdv", gain_min_pc=100)
+    assert gaps["objets"][0]["nom"] == "Étoffe de soie" and gaps["objets"][0]["gain_unitaire_net"] == "2 pa 40 pc"
+
+    assert "Tissu" in run("objets_par_type")["types"][0]["sous_types"]
+    cloth = run("objets_par_type", type="tissu", tri="prix")
+    assert cloth["type"] == "Artisanat · Tissu" and cloth["objets"][0]["nom"] == "Étoffe de soie"
+
+    movers = run("tendances_marche", sens="baisse", jours=7)
+    assert movers["objets"][0]["nom"] == "Étoffe de soie" and movers["objets"][0]["ecart_pct"] == -20
+
+    herbs = run("recolte", ressource="mage")
+    assert herbs["ressources"][0]["point"] == "Mage royal" and herbs["ressources"][0]["objet_recolte"][0]["id"] == 785
+
+    links = run("prix_objet", objet_id=2996)
+    assert links["fabrique_par_la_guilde"][0]["fabricants"] == ["Elwyn Tétine"]
+    assert "Commission" in links["commerce_marchand"]["demande_par_commissions"][0]
+    assert run("prix_objet", objet_id=2589)["composant_de"] == ["Rouleau d'étoffe de lin"]
+    assert run("prix_objet", objet_id=4306)["hdv_neutre"]["prix_le_plus_bas"] == "9 pa"
+    db.close()
+
+
 def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     """Protocole MCP sur POST /mcp : jeton obligatoire, initialize (consignes), liste et appel d'outils, erreurs,
     notifications, pas de flux GET, limite d'appels ; avec la connexion Discord activée comme en production : /mcp
@@ -185,7 +249,8 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     assert got["notif"] == 202
     tools = {t["name"]: t for t in got["list"]["result"]["tools"]}
     assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "historique_prix", "mes_persos",
-                          "inventaire", "metiers_rentables", "butin_donjon"}
+                          "inventaire", "metiers_rentables", "butin_donjon", "commerce_marchand", "recettes_guilde",
+                          "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
     price = got["call0"]["result"]
     assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"

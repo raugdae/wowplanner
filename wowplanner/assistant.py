@@ -36,6 +36,9 @@ Règles :
   une vente (déjà déduite dans les champs « net »).
 - Les ventes estimées viennent des annonces disparues entre deux relevés : c'est un ordre de grandeur, plutôt bas.
 - Réponds en français, avec des chiffres concrets et une recommandation claire.
+- Pour les analyses croisées : prix_objet dit aussi où l'objet sert (recettes de la guilde, commissions et caisses
+  du commerce, hôtel neutre) ; commerce_marchand, recettes_guilde, ecarts_hdv, objets_par_type, tendances_marche et
+  recolte couvrent le reste. N'hésite pas à enchaîner plusieurs outils.
 - Pour parler de l'évolution d'un cours, utilise historique_prix (jusqu'à 90 jours) : appuie-toi sur les chiffres
   (tendance, creux et pics, jours de la semaine, stock en vente, ventes) et présente toute projection comme une
   hypothèse, pas une certitude.
@@ -198,7 +201,45 @@ def item_price(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
         "prix_marchand": _money(row["sell_price"] or None),
         "meilleure_vente": best_channel(row),
     }
+    result.update(_item_links(ctx, item_id))
     return {k: v for k, v in result.items() if v is not None}
+
+
+def _item_links(ctx: Context, item_id: int) -> dict[str, Any]:
+    """Ce que le site sait d'autre sur un objet : hôtel neutre, relevé en jeu, recettes de la guilde, commerce."""
+    from . import commerce
+
+    db = ctx.db
+    out: dict[str, Any] = {}
+    neutral = db.ah_neutral(item_id)
+    if neutral is not None:
+        out["hdv_neutre"] = {"prix_le_plus_bas": _money(neutral["min_price"]), "quantite": neutral["quantity"],
+                             "releve": _when(ctx, neutral["ts"])}
+    ingame = db.ah_ingame(item_id)
+    if ingame:
+        out["vu_en_jeu_par_l_addon"] = {("neutre" if h == "neutral" else "principal"): {
+            "prix_le_plus_bas": _money(r["min_price"]), "quantite": r["quantity"], "releve": _when(ctx, r["ts"])}
+            for h, r in ingame.items()}
+    if ctx.guild_id is not None:
+        recipes = db.guild_recipes(ctx.guild_id)
+        makers = [r for r in recipes if r.crafted_item_id == item_id]
+        uses = [r for r in recipes if any(x[2] == item_id for x in r.reagents or [])]
+        if makers:
+            out["fabrique_par_la_guilde"] = [{"recette": r.name, "fabricants": r.crafters,
+                                              "composants": [f"{q}× {n}" for q, n, _ in r.reagents or []]}
+                                             for r in makers]
+        if uses:
+            out["composant_de"] = sorted({r.name for r in uses})[:20]
+    writs = [w for w in db.commerce_writs() if w.get("target_id") == item_id]
+    crates = [c for c in commerce.CRATES if any(i == item_id for _, i in c.options)]
+    if writs or crates or item_id in {c.id for c in commerce.CRATES} or item_id in commerce.SEALED_WRITS:
+        out["commerce_marchand"] = {k: v for k, v in {
+            "demande_par_commissions": [f"{w['name']} ({w.get('rank')}, {w.get('target_qty') or 1} demandé(s))"
+                                        for w in writs] or None,
+            "lot_de_caisses": [f"{c.name} : {next(q for q, i in c.options if i == item_id)} pour {c.favor} Faveurs"
+                               for c in crates] or None,
+        }.items() if v is not None} or "objet du commerce (voir commerce_marchand)"
+    return out
 
 
 WEEKDAYS = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
@@ -501,6 +542,318 @@ def dungeon_loot(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ============================================================ outils du marché et de la guilde (analyses croisées)
+
+# Taille de chaque palier de réputation (Détesté … Exalté), pour le reste à faire jusqu'à Exalté.
+TIER_SIZES = (36000, 3000, 3000, 3000, 6000, 12000, 21000, 999)
+
+
+def _rep_left(rep: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Palier actuel, progression et réputation restante jusqu'au palier suivant et jusqu'à Exalté."""
+    if not rep:
+        return None
+    tier = rep.get("tier")
+    if not isinstance(tier, int) or not 0 <= tier < 8:
+        return {"rang": rep.get("rank") or "?"}
+    value = rep.get("value") if isinstance(rep.get("value"), int) else 0
+    top = rep.get("max") if isinstance(rep.get("max"), int) else TIER_SIZES[tier]
+    if tier == 7:
+        return {"rang": REPUTATION_TIERS[7][0], "reste_jusqu_a_exalte": 0}
+    left = max(0, top - value)
+    return {"rang": REPUTATION_TIERS[tier][0], "progression": f"{value}/{top}",
+            "reste_palier_suivant": left, "palier_suivant": REPUTATION_TIERS[tier + 1][0],
+            "reste_jusqu_a_exalte": left + sum(TIER_SIZES[tier + 1:7])}
+
+
+def _guild_recipes_by_item(ctx: Context) -> dict[int, Any]:
+    """Objet fabriqué → recette connue d'au moins un perso de la guilde (avec ses fabricants)."""
+    out: dict[int, Any] = {}
+    if ctx.guild_id is None:
+        return out
+    for r in ctx.db.guild_recipes(ctx.guild_id):
+        if r.crafted_item_id and r.reagents and r.crafted_item_id not in out:
+            out[r.crafted_item_id] = r
+    return out
+
+
+def _per_point(value: float | None) -> str | None:
+    return None if value is None else _money(round(value))
+
+
+def commerce_reputation(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from . import commerce
+
+    rank = normalize(_text(args, "rang", required=False))
+    if rank and rank not in commerce.RANKS:
+        raise ToolError("Paramètre « rang » : compagnon, expert ou artisan.")
+    limit = _int(args, "limite", 15, 1, MAX_LIST)
+    db = ctx.db
+    writs = db.commerce_writs()
+    recipes = _guild_recipes_by_item(ctx)
+    items = db.ah_items_map(commerce.item_ids(writs, recipes))
+    c = commerce.compute(writs, items, recipes)
+    name = lambda i: (items[i]["name"] if i in items else f"objet {i}") if i else None  # noqa: E731
+
+    ways = []
+    for w in c.best_writs(5):
+        ways.append({"voie": f"Commission : {w.name.split(':', 1)[-1].strip()} ({w.rank})", "reputation": w.rep,
+                     "cout": _money(w.total), "po_par_point": _per_point(w.per_rep), "_k": w.per_rep,
+                     "limite": "une fois par jour par commission"})
+    if c.receipt_per_rep is not None and c.empty_crate is not None:
+        ways.append({"voie": f"Faux reçu + caisse vide ({c.empty_crate.crate.name})", "reputation": commerce.RECEIPT_REP,
+                     "cout": _money(c.receipt_total), "po_par_point": _per_point(c.receipt_per_rep),
+                     "_k": c.receipt_per_rep, "limite": "à partir d'Amical, sans limite"})
+    for r in ("compagnon", "expert", "artisan"):
+        per = c.sealed_per_rep(r)
+        if per is not None:
+            ways.append({"voie": f"Commission scellée ({r}), coût moyen", "reputation": commerce.RANKS[r][1],
+                         "cout": _money(round(c.sealed_total(r))), "po_par_point": _per_point(per), "_k": per,
+                         "limite": "commission au hasard du rang"})
+    ways.sort(key=lambda w: w.pop("_k"))
+
+    writ_lines = []
+    for w in c.writs:
+        if rank and w.rank != rank:
+            continue
+        writ_lines.append({k: v for k, v in {
+            "commission": w.name, "commission_id": w.item_id, "rang": w.rank, "reputation": w.rep,
+            "prix_commission": _money(w.writ_price), "objet_demande": name(w.target_id), "objet_id": w.target_id,
+            "quantite": w.target_qty, "quantite_relevee_en_jeu": w.qty_seen,
+            "objet_achete_hdv": _money(w.target.buy), "objet_fabrique": _money(w.target.craft),
+            "fabricants_guilde": w.target.crafters or None, "moins_cher": w.target.source,
+            "cout_total": _money(w.total), "cout_total_pc": w.total, "po_par_point": _per_point(w.per_rep),
+        }.items() if v is not None})
+    writ_lines.sort(key=lambda x: (x.get("cout_total_pc") is None, (x.get("cout_total_pc") or 0) / x["reputation"]))
+
+    crates = []
+    for o in sorted(c.crates, key=lambda o: (o.per_favor is None, o.per_favor or 0)):
+        if rank and o.crate.rank != rank:
+            continue
+        crates.append({k: v for k, v in {
+            "caisse": o.crate.name, "caisse_id": o.crate.id, "rang": o.crate.rank, "niveau": o.crate.level,
+            "faveurs": o.crate.favor, "caisse_vide": _money(o.price),
+            "lots_possibles": [f"{q} × {name(i)}" for q, i in o.crate.options],
+            "lot_le_moins_cher": f"{o.bundle[0]} × {name(o.bundle[1])} ({_money(o.bundle_cost)})" if o.bundle else None,
+            "total": _money(o.total), "prix_par_faveur": _per_point(o.per_favor),
+        }.items() if v is not None})
+
+    mine = []
+    for ch in db.get_characters(ctx.user_id):
+        rep = commerce.standing(ch.reputations)
+        mine.append({"perso": ch.name, "faction": commerce.FACTIONS.get(rep.get("id")) if rep else None,
+                     "reputation": _rep_left(rep) or "pas encore (apparaît après la première remise)"})
+    return {
+        "releve_hdv": _when(ctx, db.ah_snapshot_time()),
+        "tes_persos": mine,
+        "voies_les_moins_cheres": ways[:limit],
+        "faveur_marchande": {"prix": _per_point(c.favor),
+                             "caisse_la_plus_rentable": c.favor_crate.crate.name if c.favor_crate else None},
+        "commissions": writ_lines[:limit], "commissions_non_montrees": max(0, len(writ_lines) - limit),
+        "caisses": crates[:limit],
+        "regles": {
+            "factions": "Administration commerciale d'Azeroth (Alliance), Transports logistiques Durotar (Horde)",
+            "commissions": "Une quête par commission et par jour : compagnon 75, expert 125, artisan 200 de "
+                           "réputation. Pas besoin du métier, l'objet demandé s'achète aussi. Les scellées donnent une "
+                           "commission au hasard de leur rang.",
+            "caisses": "Remplies d'un des lots, rendues contre des Faveurs marchandes (pas de réputation). Faveurs "
+                       "par caisse : d'après les guides, à confirmer en jeu.",
+            "faux_recu": f"{commerce.RECEIPT_FAVOR} Faveurs, à partir d'Amical : posé sur une caisse vide, "
+                         f"{commerce.RECEIPT_REP} de réputation.",
+            "plume_de_faussaire": "15 Faveurs (Honoré) : change une commission pour une autre du même rang.",
+            "etiquette_d_envoi": f"Une seule fois : {commerce.LABEL_QUEST_REP} de réputation et "
+                                 f"{commerce.LABEL_QUEST_FAVOR} Faveurs.",
+            "paliers": "Neutre 3000, Amical 6000, Honoré 12000, Révéré 21000 points, puis Exalté.",
+        },
+        "note": "Coûts aux prix actuels de l'HdV (objet acheté, ou fabriqué par la guilde si moins cher). Pour "
+                "l'évolution d'un prix (commission, objet, caisse), utilise historique_prix avec son identifiant.",
+    }
+
+
+def guild_recipes(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    if ctx.guild_id is None:
+        raise ToolError("Serveur Discord de la guilde inconnu : recettes indisponibles.")
+    wanted = normalize(_text(args, "recherche", required=False))
+    only = _text(args, "metier", required=False)
+    key_only = _profession_key(only) if only else None
+    if only and key_only is None:
+        raise ToolError(f"Métier « {only} » inconnu ({', '.join(label for label, _ in PROFESSIONS.values())}).")
+    limit = _int(args, "limite", 15, 1, MAX_LIST)
+    db = ctx.db
+    found = []
+    for key in PROFESSIONS:
+        if key_only and key != key_only:
+            continue
+        for r in db.guild_recipes(ctx.guild_id, key):
+            if wanted and wanted not in normalize(r.name) and not any(wanted in normalize(x[1]) for x in r.reagents or []):
+                continue
+            found.append((key, r))
+    ids = {r.crafted_item_id for _, r in found if r.crafted_item_id}
+    ids |= {x[2] for _, r in found for x in r.reagents or [] if x[2]}
+    items = db.ah_items_map(ids)
+    by_id = {r.id: (key, r) for key, r in found}
+    results, _ = recipe_profits([r for _, r in found], items)
+    sold = db.ah_sold_since([p.product_id for p in results], ctx.now - 86400)
+    lines = []
+    for p in results:
+        key, r = by_id[p.recipe_id]
+        lines.append({k: v for k, v in {
+            "recette": p.name, "metier": profession_label(key), "objet_id": p.product_id,
+            "fabricants": r.crafters, "vente_hdv_nette": _money(p.revenue), "cout_composants": _money(p.cost),
+            "benefice": _money(p.profit), "benefice_pc": p.profit,
+            "marge_pct": round(p.margin) if p.margin is not None else None,
+            "composants_sans_prix": p.missing or None, "en_vente": p.available, "ventes_24h": sold.get(p.product_id, 0),
+            "composants": [f"{x.quantity}× {x.name}" + (f" ({_money(x.total)}, {x.source})" if x.total else "")
+                           for x in p.reagents],
+        }.items() if v is not None})
+    no_item = [r.name for _, r in found if not r.crafted_item_id]
+    return {"releve_hdv": _when(ctx, db.ah_snapshot_time()), "recettes": lines[:limit],
+            "recettes_non_montrees": max(0, len(lines) - limit),
+            "sans_objet": no_item[:limit] or None,
+            "note": "Recettes connues d'au moins un perso de la guilde, la plus rentable d'abord. « recherche » cherche "
+                    "dans le nom de la recette et dans ses composants. sans_objet : enchantements et autres recettes "
+                    "qui ne fabriquent rien à vendre."}
+
+
+def house_gaps(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from .auctions import FACTION_CUT, NEUTRAL_CUT
+
+    direction = normalize(_text(args, "sens", required=False) or "acheter au neutre")
+    if direction not in ("acheter au neutre", "acheter au principal"):
+        raise ToolError("Paramètre « sens » : « acheter au neutre » ou « acheter au principal ».")
+    buy_neutral = direction == "acheter au neutre"
+    min_gain = _int(args, "gain_min_pc", 1000, 1, 10_000_000)
+    limit = _int(args, "limite", 15, 1, MAX_LIST)
+    rows = [r for r in ctx.db.ah_gaps(buy_neutral, (FACTION_CUT, NEUTRAL_CUT), min_gain, 500) if r["sell_quantity"] >= 3]
+    return {
+        "releve_principal": _when(ctx, ctx.db.ah_snapshot_time()),
+        "releve_neutre": _when(ctx, ctx.db.ah_neutral_snapshot_time()),
+        "sens": "acheter au neutre, revendre au principal" if buy_neutral else "acheter au principal, revendre au neutre",
+        "objets": [{k: v for k, v in {
+            "id": r["item_id"], "nom": r["name"], "type": r["subclass_name"] or r["class_name"],
+            "achat": _money(r["buy_price"]), "en_vente_achat": r["buy_quantity"],
+            "revente": _money(r["sell_price"]), "en_vente_revente": r["sell_quantity"],
+            "gain_unitaire_net": _money(r["gain"]), "ventes_24h_principal": r["sold"],
+        }.items() if v is not None} for r in rows[:limit]],
+        "note": f"Au prix le plus bas de chaque côté, commission de l'hôtel où l'on revend déduite (principal "
+                f"{FACTION_CUT:.0%}, neutre {NEUTRAL_CUT:.0%}). Seulement les objets avec au moins 3 en vente côté "
+                "revente (sinon le prix est souvent une annonce isolée).",
+    }
+
+
+def item_types(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    wanted = normalize(_text(args, "type", required=False))
+    sort = _text(args, "tri", required=False) or "prix"
+    sorts = {"prix": "-prix", "prix_croissant": "prix", "quantite": "quantite", "annonces": "annonces", "nom": "nom"}
+    if sort not in sorts:
+        raise ToolError("Paramètre « tri » : " + ", ".join(sorts) + ".")
+    limit = _int(args, "limite", 25, 1, MAX_LIST)
+    classes = ctx.db.ah_classes()
+    if not wanted:
+        return {"types": [{"type": name, "sous_types": {s[1]: s[2] for s in subs}} for _, name, subs in classes],
+                "note": "Nombre d'objets en vente par type et sous-type. Rappelle l'outil avec « type » (un type ou "
+                        "un sous-type, ex. « Tissu », « Herbe », « Potion »)."}
+    class_id = subclass_id = None
+    label = None
+    for cid, name, subs in classes:
+        for sid, sname, _ in subs:
+            if normalize(sname) == wanted:
+                class_id, subclass_id, label = cid, sid, f"{name} · {sname}"
+    if label is None:
+        for cid, name, _ in classes:
+            if normalize(name) == wanted:
+                class_id, label = cid, name
+    if label is None:
+        raise ToolError(f"Type « {wanted} » inconnu : appelle objets_par_type sans paramètre pour la liste.")
+    rows, total = ctx.db.ah_listing(class_id=class_id, subclass_id=subclass_id, sort=sorts[sort], limit=limit)
+    sold = ctx.db.ah_sold_since([r["item_id"] for r in rows], ctx.now - 86400)
+    lines = []
+    for r in rows:
+        line = _item_line(ctx, r, sold.get(r["item_id"], 0))
+        line["tendance_24h_pct"] = (round((r["min_price"] - r["min_price_24h"]) / r["min_price_24h"] * 100)
+                                    if r["min_price"] and r["min_price_24h"] else None)
+        lines.append({k: v for k, v in line.items() if v is not None})
+    return {"releve": _when(ctx, ctx.db.ah_snapshot_time()), "type": label, "objets_en_vente": total,
+            "objets": lines, "objets_non_montres": max(0, total - len(lines))}
+
+
+def market_movers(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    days = _int(args, "jours", 7, 1, 30)
+    direction = normalize(_text(args, "sens", required=False) or "hausse")
+    if direction not in ("hausse", "baisse"):
+        raise ToolError("Paramètre « sens » : hausse ou baisse.")
+    min_sales = _int(args, "ventes_min", 5, 0, 100_000)
+    limit = _int(args, "limite", 20, 1, MAX_LIST)
+    wanted = normalize(_text(args, "type", required=False))
+    since = ctx.now - days * 86400
+    rows = ctx.db.conn.execute(
+        """SELECT l.item_id, i.name, i.quality, i.class_name, i.subclass_name, i.sell_price, l.min_price,
+                  l.median_price, l.quantity, l.listings, h.ref, h.n, COALESCE(s.sold, 0) AS sold
+           FROM ah_latest l JOIN ah_items i ON i.id = l.item_id
+           JOIN (SELECT item_id, AVG(min_price) AS ref, COUNT(*) AS n FROM ah_prices WHERE ts >= ? AND ts < ?
+                 GROUP BY item_id) h ON h.item_id = l.item_id
+           LEFT JOIN (SELECT item_id, SUM(sold) AS sold FROM ah_sales WHERE ts >= ? GROUP BY item_id) s
+             ON s.item_id = l.item_id
+           WHERE h.n >= 3 AND COALESCE(s.sold, 0) >= ?""",
+        (since, ctx.now - 3 * 3600, since, min_sales),
+    ).fetchall()
+    out = []
+    for r in rows:
+        if wanted and wanted not in (normalize(r["subclass_name"] or ""), normalize(r["class_name"] or "")):
+            continue
+        pct = (r["min_price"] - r["ref"]) / r["ref"] * 100 if r["ref"] else None
+        if pct is None or (pct <= 0 if direction == "hausse" else pct >= 0):
+            continue
+        out.append((pct, r))
+    out.sort(key=lambda x: -abs(x[0]))
+    return {
+        "releve": _when(ctx, ctx.db.ah_snapshot_time()), "periode_jours": days, "sens": direction,
+        "objets": [{k: v for k, v in {
+            "id": r["item_id"], "nom": r["name"], "type": r["subclass_name"] or r["class_name"],
+            "prix_actuel": _money(r["min_price"]), "moyenne_periode": _money(round(r["ref"])),
+            "ecart_pct": round(pct), "en_vente": r["quantity"], "ventes_estimees_periode": r["sold"],
+        }.items() if v is not None} for pct, r in out[:limit]],
+        "note": "Prix le plus bas actuel comparé à sa moyenne sur la période (hors 3 dernières heures), objets "
+                "vendus au moins « ventes_min » fois sur la période. Détail d'un objet : historique_prix.",
+    }
+
+
+def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from .gather import KINDS, item_names, map_name
+
+    wanted = normalize(_text(args, "ressource", required=False))
+    zone = normalize(_text(args, "zone", required=False))
+    limit = _int(args, "limite", 25, 1, MAX_LIST)
+    rows = ctx.db.gather_summary()
+    by_res: dict[tuple[str, str], list[Any]] = defaultdict(list)
+    for r in rows:
+        if wanted and wanted not in normalize(r["name"]):
+            continue
+        if zone and zone not in normalize(map_name(r["map"])):
+            continue
+        by_res[(r["name"], r["kind"])].append(r)
+    names = {n for (name, kind) in by_res for n in item_names(name, kind)}
+    items = ctx.db.ah_items_by_name(names)
+    ids = {row["id"] for row in items.values()}
+    prices = ctx.db.ah_items_map(ids)
+    sold = ctx.db.ah_sold_since(list(ids), ctx.now - 86400)
+    out = []
+    for (name, kind), zone_rows in by_res.items():
+        loot = []
+        for n in item_names(name, kind):
+            row = items.get(n.lower())
+            if row is not None and row["id"] in prices:
+                loot.append(_item_line(ctx, prices[row["id"]], sold.get(row["id"], 0)))
+        zone_rows.sort(key=lambda r: -r["nodes"])
+        out.append({"point": name, "genre": KINDS.get(kind, kind), "points_releves": sum(r["nodes"] for r in zone_rows),
+                    "zones": [{"zone": map_name(r["map"]), "points": r["nodes"], "recoltes": r["hits"],
+                               "dernier_releve": _when(ctx, r["last_ts"])} for r in zone_rows[:10]],
+                    "objet_recolte": loot or None})
+    out.sort(key=lambda x: -x["points_releves"])
+    return {"ressources": out[:limit], "ressources_non_montrees": max(0, len(out) - limit),
+            "note": "Points de récolte relevés en jeu par l'addon des membres (herbes, filons, coffres), mis en commun ; "
+                    "le nombre de points dit surtout où la guilde est passée. Prix : objet récolté à l'HdV."}
+
+
 def _schema(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
     return {"type": "object", "properties": properties or {}, "required": required or [], "additionalProperties": False}
 
@@ -517,7 +870,9 @@ TOOLS: list[Tool] = [
                   "limite": {"type": "integer", "minimum": 1, "maximum": 25}}, ["nom"]), search_item),
     Tool("prix_objet", "Prix et tendance d'un objet",
          "Prix d'un objet à l'HdV (le plus bas, médian, net de commission), il y a 24 h, plus bas / plus haut / "
-         "moyenne sur 7 jours, ventes estimées sur 24 h et 7 jours, prix marchand et meilleure façon de le vendre.",
+         "moyenne sur 7 jours, ventes estimées sur 24 h et 7 jours, prix marchand et meilleure façon de le vendre ; "
+         "aussi son prix à l'hôtel neutre et vu en jeu, qui le fabrique dans la guilde, dans quelles recettes il sert, "
+         "et s'il est demandé par le commerce marchand (commissions, caisses).",
          _schema({"objet_id": {"type": "integer", "description": "Identifiant (voir chercher_objet)."}}, ["objet_id"]),
          item_price),
     Tool("historique_prix", "Historique des prix",
@@ -555,6 +910,46 @@ TOOLS: list[Tool] = [
          "avec le prix HdV des objets qui se vendent : pour choisir quoi farmer.",
          _schema({"donjon": {"type": "string", "description": "Nom du donjon, ex. « Profondeurs de Rochenoire »."}},
                  ["donjon"]), dungeon_loot),
+    Tool("commerce_marchand", "Réputation Commerce (marchands)",
+         "Réputation Administration commerciale d'Azeroth / Transports logistiques Durotar : réputation de tes persos "
+         "et reste jusqu'à Exalté, voies les moins chères en or par point (commissions d'artisan, faux reçu + caisse "
+         "vide, commissions scellées), chaque commission (objet demandé, quantité, acheté ou fabriqué par la guilde, "
+         "coût), les caisses détournées (lots, Faveurs, prix d'une Faveur) et les règles.",
+         _schema({"rang": {"type": "string", "enum": ["compagnon", "expert", "artisan"],
+                           "description": "Optionnel : un seul rang de commissions et de caisses."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), commerce_reputation),
+    Tool("recettes_guilde", "Recettes de la guilde",
+         "Recettes connues des persos de la guilde (tous les membres) : qui sait les faire, composants et leur prix, "
+         "vente nette, bénéfice, ventes 24 h. Recherche dans le nom de la recette ou de ses composants.",
+         _schema({"recherche": {"type": "string", "description": "Nom (ou bout) d'une recette ou d'un composant."},
+                  "metier": {"type": "string", "description": "Optionnel : un seul métier."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), guild_recipes),
+    Tool("ecarts_hdv", "Écarts entre hôtels des ventes",
+         "Objets à acheter sur un hôtel des ventes et revendre sur l'autre (principal ↔ neutre), le gain net à "
+         "l'unité le plus fort d'abord, commission déduite.",
+         _schema({"sens": {"type": "string", "enum": ["acheter au neutre", "acheter au principal"]},
+                  "gain_min_pc": {"type": "integer", "minimum": 1, "description": "Gain net minimum en pc (1000 = 10 pa)."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), house_gaps),
+    Tool("objets_par_type", "Objets par type",
+         "Sans paramètre : les types et sous-types d'objets en vente. Avec « type » (ex. Tissu, Herbe, Métal et pierre, "
+         "Potion) : tous les objets de ce type, prix, tendance 24 h, quantité et ventes 24 h.",
+         _schema({"type": {"type": "string"},
+                  "tri": {"type": "string", "enum": ["prix", "prix_croissant", "quantite", "annonces", "nom"]},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), item_types),
+    Tool("tendances_marche", "Plus fortes hausses et baisses",
+         "Objets dont le prix le plus bas actuel s'écarte le plus de sa moyenne sur 1 à 30 jours (hausse ou baisse), "
+         "parmi ceux qui se vendent, optionnellement d'un seul type.",
+         _schema({"jours": {"type": "integer", "minimum": 1, "maximum": 30},
+                  "sens": {"type": "string", "enum": ["hausse", "baisse"]},
+                  "ventes_min": {"type": "integer", "minimum": 0, "description": "Ventes estimées minimum (défaut 5)."},
+                  "type": {"type": "string", "description": "Optionnel : type ou sous-type (ex. Herbe)."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), market_movers),
+    Tool("recolte", "Points de récolte",
+         "Herbes, filons et coffres relevés par la guilde : zones où les trouver (nombre de points), et le prix HdV de "
+         "ce qu'ils donnent.",
+         _schema({"ressource": {"type": "string", "description": "Nom (ou bout) : ex. « Fleur de feu », « mithril »."},
+                  "zone": {"type": "string", "description": "Nom (ou bout) d'une zone, ex. « Gangrebois »."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), gathering),
 ]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 

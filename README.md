@@ -634,11 +634,15 @@ tête de `NEWS` (un test vérifie qu'elle annonce les versions du dépôt). Le s
 propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
 jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,
 table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
-`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Huit outils
-en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet`, `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
+`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Quatorze
+outils en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet` (avec l'hôtel neutre, le relevé en jeu, qui le
+fabrique dans la guilde, où il sert : recettes, commissions et caisses du commerce), `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
 hôtel principal ou neutre : série par heure (7 jours au plus) ou par jour, tendance, volatilité, stock, jour de la
 semaine, et heure par heure de la journée sur 7 jours : prix, ventes et stock moyens),
-`mes_persos`, `inventaire`, `metiers_rentables`, `butin_donjon` ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+`mes_persos`, `inventaire`, `metiers_rentables`, `butin_donjon`, `commerce_marchand` (réputation des persos et reste
+jusqu'à Exalté, voies les moins chères par point, commissions, caisses, Faveurs, règles), `recettes_guilde` (toutes les
+recettes connues de la guilde, fabricants, bénéfice), `ecarts_hdv` (principal ↔ neutre), `objets_par_type`,
+`tendances_marche` (plus fortes hausses et baisses sur 1 à 30 jours) et `recolte` (zones des points de récolte, prix) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.
 
