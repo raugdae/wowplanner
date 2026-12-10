@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 10), None, "1.10.0", (
+        "Butin des récoltes sur le site : le client envoie ce que tes herbes et filons ont donné, le site l'additionne "
+        "pour toute la guilde. Page <a href=\"/recolte\">Récolte</a> : butin moyen par récolte (récolte principale, "
+        "composants rares et leur taux, valeur d'une récolte) ; aussi dans le conseiller IA (outil recolte).",
+    )),
     News(date(2026, 12, 9), "1.11.0", None, (
         "Composants rares : l'addon note le butin de chaque herbe et filon récolté, et calcule tout seul le taux des "
         "composants rares (Chardonnerette, lichen, gemmes…) et le nombre moyen de plantes par point. Au survol d'un "

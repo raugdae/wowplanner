@@ -172,6 +172,15 @@ def test_assistant_market_tools(tmp_path):
 
     herbs = run("recolte", ressource="mage")
     assert herbs["ressources"][0]["point"] == "Mage royal" and herbs["ressources"][0]["objet_recolte"][0]["id"] == 785
+    assert "butin_par_recolte" not in herbs["ressources"][0]  # pas encore de butin noté
+    # Butin noté par deux membres : 40 récoltes, 90 Mage royal, Chardonnerette sur 4 récoltes (10 %).
+    from wowplanner.gather import GatherLoot
+    db.store_gather_loot(UID, [GatherLoot("Mage royal", "herb", 30, {785: (70, 30), 2452: (4, 4)})], now)
+    db.store_gather_loot(UID + 1, [GatherLoot("Mage royal", "herb", 10, {785: (20, 10)})], now)
+    loot = run("recolte", ressource="mage")["ressources"][0]["butin_par_recolte"]
+    assert loot["recoltes_suivies"] == 40 and loot["principal"] == {"objet": "Mage royal", "par_recolte": 2.25}
+    assert loot["composants_rares"][0]["taux_pct"] == 10 and loot["composants_rares"][0]["id"] == 2452
+    assert loot["valeur_par_recolte"] == "8 pa 55 pc"  # 2,25 × 380 (400 moins 5 %) ; Chardonnerette sans prix
 
     links = run("prix_objet", objet_id=2996)
     assert links["fabrique_par_la_guilde"][0]["fabricants"] == ["Elwyn Tétine"]

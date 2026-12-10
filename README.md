@@ -604,7 +604,10 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   par objet, quantité totale et nombre de récoltes où il est tombé ; l'objet le plus fréquent est la récolte
   principale, les autres sont les composants rares (taux = récoltes où il tombe ÷ récoltes). Session de cueillette
   (`WowPlannerDB.gatherSession`) : points, objets, durée ; valeur au plus bas de l'HdV moins 5 % (sinon prix du
-  marchand), gain par point et par heure (onglet Récolte).
+  marchand), gain par point et par heure (onglet Récolte). Le client envoie le butin (`gather_loot` de l'envoi de
+  l'inventaire, totaux du compte) ; le site garde le dernier envoi de chaque membre (table `gather_loot`) et
+  additionne ceux de la guilde (`gather.loot_rates`) : section « Butin par récolte » de la page Récolte et champ
+  `butin_par_recolte` de l'outil `recolte` du conseiller IA.
   `Hub.lua` : fenêtre principale (`/wp`, clic sur le bouton de la minimap ; aide : `/wp aide`). Les fenêtres Quêtes,
   Métiers et Commerce, et deux nouvelles (Hôtel des ventes : le panneau de l'HdV avec ses listes, même HdV fermé ;
   Récolte : points notés, options, ressources de la zone) deviennent des onglets : une rangée d'onglets se colle sous

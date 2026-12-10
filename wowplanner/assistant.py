@@ -818,7 +818,7 @@ def market_movers(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
-    from .gather import KINDS, item_names, map_name
+    from .gather import KINDS, item_names, loot_rates, map_name
 
     wanted = normalize(_text(args, "ressource", required=False))
     zone = normalize(_text(args, "zone", required=False))
@@ -836,6 +836,8 @@ def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     ids = {row["id"] for row in items.values()}
     prices = ctx.db.ah_items_map(ids)
     sold = ctx.db.ah_sold_since(list(ids), ctx.now - 86400)
+    rates = loot_rates(ctx.db.gather_loot())
+    loot_items = ctx.db.ah_items_map({i for r in rates.values() for i, _, _ in r.items})
     out = []
     for (name, kind), zone_rows in by_res.items():
         loot = []
@@ -848,10 +850,28 @@ def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
                     "zones": [{"zone": map_name(r["map"]), "points": r["nodes"], "recoltes": r["hits"],
                                "dernier_releve": _when(ctx, r["last_ts"])} for r in zone_rows[:10]],
                     "objet_recolte": loot or None})
+        r = rates.get(name)
+        if r is not None:
+            def item_name(item_id: int) -> str:
+                row = loot_items.get(item_id)
+                return row["name"] if row is not None else f"objet {item_id}"
+            value = sum(raw_unit(loot_items.get(i)) * per for i, per, _ in r.items)
+            out[-1]["butin_par_recolte"] = {
+                "recoltes_suivies": r.n,
+                "principal": {"objet": item_name(r.main),
+                              "par_recolte": round(next(per for i, per, _ in r.items if i == r.main), 2)},
+                "composants_rares": [{"objet": item_name(i), "id": i, "taux_pct": round(rate * 100, 1),
+                                      "par_recolte": round(per, 2), "prix_unitaire_net": _money(raw_unit(loot_items.get(i)))}
+                                     for i, per, rate in r.items if i != r.main],
+                "valeur_par_recolte": _money(int(value)), "valeur_par_recolte_pc": int(value),
+            }
     out.sort(key=lambda x: -x["points_releves"])
     return {"ressources": out[:limit], "ressources_non_montrees": max(0, len(out) - limit),
             "note": "Points de récolte relevés en jeu par l'addon des membres (herbes, filons, coffres), mis en commun ; "
-                    "le nombre de points dit surtout où la guilde est passée. Prix : objet récolté à l'HdV."}
+                    "le nombre de points dit surtout où la guilde est passée. Prix : objet récolté à l'HdV. "
+                    "butin_par_recolte : moyenne sur les récoltes suivies par l'addon de toute la guilde (récolte "
+                    "principale par récolte, composants rares avec leur taux en % des récoltes, valeur de tout le "
+                    "butin d'une récolte au meilleur prix de vente) ; peu fiable sous ~30 récoltes."}
 
 
 def _schema(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
@@ -945,8 +965,9 @@ TOOLS: list[Tool] = [
                   "type": {"type": "string", "description": "Optionnel : type ou sous-type (ex. Herbe)."},
                   "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), market_movers),
     Tool("recolte", "Points de récolte",
-         "Herbes, filons et coffres relevés par la guilde : zones où les trouver (nombre de points), et le prix HdV de "
-         "ce qu'ils donnent.",
+         "Herbes, filons et coffres relevés par la guilde : zones où les trouver (nombre de points), prix HdV de ce "
+         "qu'ils donnent, et butin moyen par récolte (récolte principale, taux des composants rares, valeur d'une "
+         "récolte) d'après le butin noté en jeu.",
          _schema({"ressource": {"type": "string", "description": "Nom (ou bout) : ex. « Fleur de feu », « mithril »."},
                   "zone": {"type": "string", "description": "Nom (ou bout) d'une zone, ex. « Gangrebois »."},
                   "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), gathering),

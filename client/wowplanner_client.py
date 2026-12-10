@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -456,7 +456,7 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
-            "nodes": nodes_payload(db)}
+            "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db)}
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:
@@ -481,6 +481,21 @@ def nodes_payload(db: Any) -> list[dict[str, Any]]:
             if isinstance(n, dict) and str(ui).isdigit() and n.get("name"):
                 out.append({"map": int(ui), "x": n.get("x"), "y": n.get("y"), "name": n.get("name"),
                             "kind": n.get("kind"), "t": int(n.get("t") or 0)})
+    return out
+
+
+def gather_loot_payload(db: Any) -> list[dict[str, Any]]:
+    """Butin des récoltes (WowPlannerDB.gatherLoot : nom du point → {n, kind, items = {objet → {q, h}}}) : totaux du
+    compte, envoyés tels quels (le site garde le dernier envoi)."""
+    loot = db.get("gatherLoot") if isinstance(db, dict) else None
+    out = []
+    for name, entry in (loot or {}).items() if isinstance(loot, dict) else ():
+        if not isinstance(entry, dict) or not isinstance(entry.get("items"), dict):
+            continue
+        items = [{"id": int(k), "q": int(v.get("q") or 0), "h": int(v.get("h") or 0)}
+                 for k, v in entry["items"].items() if str(k).isdigit() and isinstance(v, dict)]
+        if items and entry.get("n"):
+            out.append({"name": str(name), "kind": entry.get("kind") or "", "n": int(entry["n"]), "items": items})
     return out
 
 
@@ -1026,6 +1041,9 @@ class Sync:
             if (result.get("nodes") or {}).get("received"):
                 self.log(f"🌿 Points de récolte envoyés : {result['nodes']['received']}, dont "
                          f"{result['nodes']['new']} nouveau(x) pour la guilde.")
+            if (result.get("gather_loot") or {}).get("changed"):
+                self.log(f"🌿 Butin des récoltes envoyé : {result['gather_loot']['changed']} type(s) de point mis à jour "
+                         "(taux des composants rares).")
             if (result.get("loot") or {}).get("new"):
                 self.log(f"💎 Chasse au butin : {result['loot']['new']} objet(s) de boss relevé(s) pour la première fois !")
 

@@ -183,7 +183,9 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
     saved = {"WowPlannerDB": {"chars": {"Elwyn - Forever": {"name": "Elwyn", "bags": {}}}, "nodes": {
         1429: [{"x": 0.5, "y": 0.5, "name": "Feuillargent", "kind": "herb", "n": 2, "t": now - 100},
                {"x": 0.52, "y": 0.5, "name": "Filon de cuivre", "kind": "mine", "n": 1, "t": now - 50}],
-        1437: {1: {"x": 0.3, "y": 0.7, "name": "Feuillargent", "kind": "herb", "n": 1, "t": now - 10}}}}}
+        1437: {1: {"x": 0.3, "y": 0.7, "name": "Feuillargent", "kind": "herb", "n": 1, "t": now - 10}}},
+        "gatherLoot": {"Feuillargent": {"n": 20, "kind": "herb", "items": {
+            765: {"q": 50, "h": 20, "name": "Feuillargent"}, 2452: {"q": 3, "h": 3, "name": "Chardonnerette"}}}}}}
     payload = client.inventory_payload(saved)
     assert len(payload["nodes"]) == 3 and payload["nodes"][0]["map"] in (1429, 1437)
     other = [{"map": 1429, "x": 0.5005, "y": 0.5, "name": "Feuillargent", "kind": "herb", "t": now},  # même point
@@ -199,8 +201,9 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
         chars = [{"name": "Elwyn", "bags": {}}]
         async with aiohttp.ClientSession() as s:
             for key, nodes in (("first", payload["nodes"]), ("second", other)):
+                extra = {"gather_loot": payload["gather_loot"]} if key == "first" else {}
                 async with s.post(base + "/api/addon/inventaire", headers=auth,
-                                  json={"characters": chars, "nodes": nodes}) as r:
+                                  json={"characters": chars, "nodes": nodes, **extra}) as r:
                     got[key] = await r.json()
             async with s.get(base + "/api/addon/data", headers=auth) as r:
                 got["data"] = await r.text()
@@ -211,6 +214,10 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
 
     asyncio.run(scenario())
     assert got["first"]["nodes"] == {"received": 3, "new": 3}
+    assert got["first"]["gather_loot"] == {"received": 1, "changed": 1}
+    # Butin des récoltes sur la page : 2,5 Feuillargent par récolte, Chardonnerette sur 15 % des récoltes.
+    assert "Butin par récolte" in got["page"][1] and "Feuillargent × 2.5" in got["page"][1]
+    assert "objet n° 2452 <b>15 %</b>" in got["page"][1]
     assert got["second"]["nodes"] == {"received": 2, "new": 1}
     rows = {(r["map"], r["name"]): r for r in db.gather_nodes()}
     assert rows[(1429, "Feuillargent")]["hits"] == 2 and len(rows) == 4

@@ -32,7 +32,7 @@ from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inv
 from .db import Character
 from .auctions import FACTION_CUT, NEUTRAL_CUT, parse_ingame_scans
 from .profit import VENDOR_REAGENTS
-from .gather import lua_nodes, parse_nodes
+from .gather import lua_nodes, parse_gather_loot, parse_nodes
 from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
@@ -451,6 +451,10 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             new_nodes = db.store_gather_nodes(nodes, now)
             result["nodes"] = {"received": len(nodes), "new": new_nodes}
             log.info("Récolte : %d point(s) reçu(s) de %s, dont %d nouveau(x)", len(nodes), owner, new_nodes)
+        gathered_loot = parse_gather_loot(payload.get("gather_loot"))
+        if gathered_loot:
+            changed = db.store_gather_loot(owner, gathered_loot, now)
+            result["gather_loot"] = {"received": len(gathered_loot), "changed": changed}
         drops = parse_loot(payload.get("hunt"))
         new_loot = 0
         for group, boss, item, who in drops:

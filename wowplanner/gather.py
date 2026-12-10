@@ -132,3 +132,72 @@ def lua_nodes(rows: list[Any]) -> str:
             f'{{{r["x"]:.4f},{r["y"]:.4f},{_lua_string(r["name"])},"{LUA_KINDS[r["kind"]]}"}}')
     parts = [f"[{ui}]={{{','.join(items)}}}" for ui, items in sorted(by_map.items())]
     return "nodes = {" + ",".join(parts) + "},"
+
+
+# ---------------------------------------------------------------- butin des récoltes (taux des composants rares)
+#
+# L'addon note le butin de chaque récolte par nom de point (WowPlannerDB.gatherLoot : récoltes, et par objet la quantité
+# totale et le nombre de récoltes où il est tombé). Le client envoie ces totaux (cumulés depuis le début, pour le
+# compte) ; le site garde le dernier envoi de chaque membre et additionne ceux de toute la guilde.
+
+MAX_LOOT_ENTRIES = 300
+MAX_LOOT_ITEMS = 20
+
+
+@dataclass(frozen=True)
+class GatherLoot:
+    name: str
+    kind: str
+    n: int                                  # récoltes suivies
+    items: dict[int, tuple[int, int]]       # objet -> (quantité totale, récoltes où il est tombé)
+
+
+def parse_gather_loot(raw: Any) -> list[GatherLoot]:
+    """Butin envoyé par le client : [{"name", "kind", "n", "items": [{"id", "q", "h"}, …]}, …] ; le reste est ignoré."""
+    if not isinstance(raw, list):
+        return []
+    out: list[GatherLoot] = []
+    for entry in raw[:MAX_LOOT_ENTRIES]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            name, kind, n = str(entry["name"]).strip(), str(entry.get("kind") or ""), int(entry["n"])
+            items = {}
+            for item in (entry.get("items") or [])[:MAX_LOOT_ITEMS]:
+                item_id, q, h = int(item["id"]), int(item["q"]), int(item["h"])
+                if item_id > 0 and q > 0 and 0 < h <= n:
+                    items[item_id] = (q, h)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not name or len(name) > MAX_NAME or n <= 0 or not items:
+            continue
+        out.append(GatherLoot(name, kind if kind in KINDS else "", n, items))
+    return out
+
+
+@dataclass
+class LootRates:
+    name: str
+    kind: str
+    n: int
+    main: int                                     # récolte principale (objet tombé le plus souvent)
+    items: list[tuple[int, float, float]]         # (objet, quantité par récolte, taux), principale d'abord
+
+
+def loot_rates(entries: list[GatherLoot]) -> dict[str, LootRates]:
+    """Additionne le butin de tous les membres, par nom de point, et calcule le taux de chaque objet."""
+    total: dict[str, dict[str, Any]] = {}
+    for e in entries:
+        t = total.setdefault(e.name, {"kind": e.kind, "n": 0, "items": {}})
+        t["n"] += e.n
+        t["kind"] = t["kind"] or e.kind
+        for item_id, (q, h) in e.items.items():
+            q0, h0 = t["items"].get(item_id, (0, 0))
+            t["items"][item_id] = (q0 + q, h0 + h)
+    out = {}
+    for name, t in total.items():
+        main = max(t["items"], key=lambda i: (t["items"][i][1], t["items"][i][0]))
+        items = [(i, q / t["n"], min(h / t["n"], 1.0)) for i, (q, h) in t["items"].items()]
+        items.sort(key=lambda x: (x[0] != main, -x[2]))
+        out[name] = LootRates(name, t["kind"], t["n"], main, items)
+    return out

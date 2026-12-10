@@ -10,7 +10,9 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from .armory import icon_url
-from .gather import KIND_ICONS, KINDS, ZONES_DIR, item_names, map_name, zones
+from .gather import KIND_ICONS, KINDS, ZONES_DIR, item_names, loot_rates, map_name, zones
+from .profit import raw_unit
+from .auctions import money_text
 from .webui import esc
 
 if TYPE_CHECKING:
@@ -105,6 +107,36 @@ class GatherPages:
 {"".join(groups)}</select><noscript><button class="act primary">Voir</button></noscript>
 <span class="kinds">{everything} {kinds}</span></form>"""
 
+    def _loot(self, resource: str, kind: str) -> str:
+        """Butin moyen par récolte (toute la guilde) : récolte principale, composants rares et leur taux, valeur."""
+        rates = [r for r in loot_rates(self.site.db.gather_loot()).values()
+                 if (r.name == resource if resource else (not kind or r.kind == kind))]
+        if not rates:
+            return ""
+        rates.sort(key=lambda r: -r.n)
+        items = self.site.db.ah_items_map({i for r in rates for i, _, _ in r.items})
+        icons = self._icons({(r.kind, r.name) for r in rates if r.kind})
+        lines = []
+        for r in rates:
+            value = sum(raw_unit(items.get(i)) * per for i, per, _ in r.items)
+            def label(item_id: int) -> str:
+                row = items.get(item_id)
+                return esc(row["name"]) if row is not None else f"objet n° {item_id}"
+            main = next(x for x in r.items if x[0] == r.main)
+            rare = ", ".join(f'{label(i)} <b>{rate * 100:.0f} %</b>' + (f" ({per:.1f})" if per > rate + 0.01 else "")
+                             for i, per, rate in r.items if i != r.main) or "<span class='muted'>aucun pour l’instant</span>"
+            lines.append(
+                f'<tr><td>{self._small(icons, r.kind, r.name) if r.kind else ""}{esc(r.name)}</td>'
+                f'<td class="num">{r.n}</td><td>{label(main[0])} × {main[1]:.1f}</td><td>{rare}</td>'
+                f'<td class="num">{esc(money_text(int(value))) if value else "—"}</td></tr>')
+        return f"""<h2>Butin par récolte</h2>
+<p class="muted">Ce que donne une récolte en moyenne, d'après le butin noté en jeu par l'addon (1.11 ou plus) de toute la
+guilde : la récolte principale, puis les composants rares avec la part des récoltes où ils tombent. Valeur : meilleure
+vente (HdV commission déduite, ou marchand) de tout ce que donne une récolte.</p>
+<div class="table-wrap"><table class="ah-table"><thead><tr><th>Point</th><th class="num">Récoltes suivies</th>
+<th>Récolte principale</th><th>Composants rares</th><th class="num">Valeur / récolte</th></tr></thead>
+<tbody>{"".join(lines)}</tbody></table></div>"""
+
     @staticmethod
     def _matches(r: Any, resource: str, kind: str) -> bool:
         if resource:
@@ -157,7 +189,8 @@ class GatherPages:
 une ressource pour voir les zones où la trouver, puis une zone pour sa carte. En jeu, les points de la guilde
 s'affichent aussi sur ta carte et ta minimap (<code>/wp recolte</code>).</p>
 {self._filters(rows, resource, kind, "/recolte")}
-{table}</div>"""
+{table}
+{self._loot(resource, kind)}</div>"""
         return self.pages._render(request, "Points de récolte", "recolte", body)
 
     async def zone(self, request: web.Request) -> web.Response:

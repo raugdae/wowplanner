@@ -54,7 +54,7 @@ def test_news_toast(tmp_path, monkeypatch):
     page = pages["fresh"]
     assert 'id="news-toast"' in page and f'data-news="{item.key}"' in page and "hidden" in page
     assert 'href="/addon#nouveautes"' in page and "Ne plus afficher" in page and "wp-news-never" in page
-    assert f"addon {item.addon}" in page and item.items[0] in page
+    assert item.title in page and item.items[0] in page  # « addon x », « client y » ou les deux
     assert 'id="news-toast"' not in pages["old"]
     db.close()
 

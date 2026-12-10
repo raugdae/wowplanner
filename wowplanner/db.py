@@ -209,6 +209,17 @@ CREATE TABLE IF NOT EXISTS gather_nodes (
     last_ts   INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS gather_nodes_map ON gather_nodes (map, name);
+-- Butin des récoltes par membre et par nom de point (dernier envoi : totaux cumulés du compte) ; items = JSON
+-- {objet: [quantité totale, récoltes où il est tombé]}. Additionné pour la guilde (gather.loot_rates).
+CREATE TABLE IF NOT EXISTS gather_loot (
+    user_id     INTEGER NOT NULL,
+    name        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL DEFAULT '',
+    n           INTEGER NOT NULL,
+    items       TEXT    NOT NULL,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (user_id, name)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ah_favorites (
     user_id INTEGER NOT NULL,
     item_id INTEGER NOT NULL,
@@ -1269,6 +1280,38 @@ class Database:
                                                     (cur.lastrowid,)).fetchone())
                 new += 1
         return new
+
+    def store_gather_loot(self, user_id: int, entries: list[Any], now: int) -> int:
+        """Butin des récoltes d'un membre (gather.GatherLoot, totaux de son compte) : remplace son envoi précédent
+        pour chaque point. Renvoie le nombre de points dont les chiffres ont changé."""
+        changed = 0
+        with self.conn:
+            for e in entries:
+                items = json.dumps({str(k): list(v) for k, v in sorted(e.items.items())}, separators=(",", ":"))
+                row = self.conn.execute("SELECT n, items FROM gather_loot WHERE user_id = ? AND name = ?",
+                                        (user_id, e.name)).fetchone()
+                if row is not None and row["n"] == e.n and row["items"] == items:
+                    continue
+                self.conn.execute(
+                    """INSERT INTO gather_loot (user_id, name, kind, n, items, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (user_id, name) DO UPDATE SET kind = excluded.kind, n = excluded.n,
+                       items = excluded.items, updated_at = excluded.updated_at""",
+                    (user_id, e.name, e.kind, e.n, items, now))
+                changed += 1
+        return changed
+
+    def gather_loot(self) -> list[Any]:
+        """Butin de tous les membres (gather.GatherLoot), à additionner avec gather.loot_rates."""
+        from .gather import GatherLoot
+
+        out = []
+        for r in self.conn.execute("SELECT name, kind, n, items FROM gather_loot"):
+            try:
+                items = {int(k): (int(v[0]), int(v[1])) for k, v in json.loads(r["items"]).items()}
+            except (ValueError, TypeError, IndexError):
+                continue
+            out.append(GatherLoot(r["name"], r["kind"], r["n"], items))
+        return out
 
     def gather_version(self) -> str:
         row = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(hits), 0) FROM gather_nodes").fetchone()
