@@ -994,7 +994,7 @@ def spell_table(spells: dict[int, list[Any]], total: float, open_: bool = False,
                 f'{spell_icon_html(r[0], r[1], icons, school)}{esc(r[1])}</span>')
 
     rows = "".join(
-        f'<tr><td>{label(r)}</td><td class="num">{_n(r[2])}</td><td class="num">{r[2] / total:.1%}</td>'
+        f'<tr><td>{label(r)}</td><td class="num">{_n(r[2])}</td><td class="num">{(r[2] / total if total else 0):.1%}</td>'
         f'<td class="num">{_n(r[3])}</td><td class="num">{_n(r[2] / r[3] if r[3] else 0)}</td>'
         f'<td class="num">{_n(r[5]) if r[5] else "—"}</td>'
         f'<td class="num">{(r[4] / r[3] if r[3] else 0):.0%}</td></tr>'

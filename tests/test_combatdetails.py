@@ -336,3 +336,10 @@ def test_infer_role_and_class_icon():
     assert infer_role({"class": "druide", "spec": "Combat farouche"}, "E", details) == "tank"  # surtout en ours
     assert infer_role({}, "Z", {}) is None
     assert "classicon_priest" in class_icon("pretre") and class_icon(None) == ""
+
+
+def test_spell_table_with_zero_total():
+    """Un joueur à 0 dans la sélection (soins à 0) : la page ne plante pas sur la part de chaque sort."""
+    from wowplanner.webcombat import spell_table
+    html = spell_table({48: [48, "Soins", 0, 0, 0, 0]}, 0)
+    assert "0.0%" in html
