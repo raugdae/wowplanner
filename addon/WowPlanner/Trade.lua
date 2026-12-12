@@ -13,7 +13,11 @@
 --   couleur), le moins cher d'abord ;
 -- - « Rentable » : prix de l'objet à l'HdV (commission déduite) moins le coût des composants.
 -- Détail d'une recette : composants, stock, à acheter, prix ; « Ajouter aux courses » remplit l'onglet Courses du
--- panneau de l'HdV (Auction.lua).
+-- panneau de l'HdV (Auction.lua) ; pour une recette à temps de recharge (Cooldowns.lua), quand elle sera prête et une
+-- case pour son rappel.
+--
+-- Option (Réglages, activée par défaut) : la fenêtre s'ouvre toute seule collée à droite de la fenêtre de métier du
+-- jeu, sur ce métier, et se ferme avec elle.
 
 local _, ns = ...
 ns = ns or {}
@@ -326,6 +330,16 @@ local function renderDetail(entry)
   local recipe = selected and entry and entry.r[selected]
   for _, l in ipairs(detail.lines) do l.text:SetText(""); l.right:SetText(""); l.item = nil end
   detail.totals:SetText("")
+  local cd = selected and ns.cooldownEntry and ns.cooldownEntry(selected)
+  if cd then  -- recette à temps de recharge : prête ou pas, rappel ou pas
+    local wait = (cd.ready or 0) - time()
+    detail.cooldown:SetChecked(not cd.mute)
+    detail.cooldown.caption:SetText("Rappel quand elle est prête " .. GREY .. "("
+      .. (wait <= 0 and (GREEN .. "prête|r" .. GREY) or ("prête dans " .. ns.cooldownLeft(wait))) .. ")|r")
+    detail.cooldown:Show(); detail.cooldown.caption:Show()
+  else
+    detail.cooldown:Hide(); detail.cooldown.caption:Hide()
+  end
   if not recipe then
     detail.title:SetText(GREY .. "Choisis une recette dans la liste.|r")
     detail.sub:SetText("")
@@ -555,6 +569,15 @@ local function createWindow()
       or "tu as déjà tout ce qu'il faut.")
   end)
   detail.shop:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 0, 0)
+  detail.cooldown = CreateFrame("CheckButton", nil, detail, "UICheckButtonTemplate")
+  detail.cooldown:SetSize(22, 22)
+  detail.cooldown:SetPoint("BOTTOMLEFT", detail, "BOTTOMLEFT", 0, 28)
+  detail.cooldown.caption = detail:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  detail.cooldown.caption:SetPoint("LEFT", detail.cooldown, "RIGHT", 2, 0)
+  detail.cooldown:SetScript("OnClick", function(self)
+    if selected and ns.setCooldownMuted then ns.setCooldownMuted(nil, selected, not self:GetChecked()) end
+    ns.refreshTrade()
+  end)
 
   footer = window:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   footer:SetPoint("BOTTOMLEFT", window, "BOTTOMLEFT", 18, 14)
@@ -580,6 +603,52 @@ function ns.toggleTrade(name)
   if not window then createWindow() end
   if name then profession, selected = name, nil end
   if window:IsShown() and not name then window:Hide() else window:Show(); ns.refreshTrade() end
+end
+
+-- ------------------------------------------------------------------ à côté de la fenêtre de métier
+
+local function besideOption()
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
+  local s = WowPlannerDB.settings
+  if s.tradeBeside == nil then s.tradeBeside = true end
+  return s.tradeBeside
+end
+ns.tradeBesideOption = besideOption
+
+function ns.setTradeBeside(on)
+  besideOption()
+  WowPlannerDB.settings.tradeBeside = on and true or false
+end
+
+-- Ouvre le suivi collé à droite de la fenêtre de métier `parent`, sur le métier ouvert ; il se fermera avec elle.
+-- Une fois par ouverture de la fenêtre du jeu : fermé à la main, il ne revient pas à la mise à jour suivante.
+local function openBeside(parent, name)
+  if parent.wowPlannerBeside or not besideOption() or not name or name == "" then return end
+  parent.wowPlannerBeside = true
+  if not parent.wowPlannerHooked and parent.HookScript then
+    parent.wowPlannerHooked = true
+    parent:HookScript("OnHide", function(self)
+      self.wowPlannerBeside = nil
+      if window and window.besideOf == self then
+        window.besideOf = nil
+        window:Hide()
+      end
+    end)
+  end
+  if window and window:IsShown() then
+    profession, selected = name, nil
+    ns.refreshTrade()
+  else
+    ns.toggleTrade(name)
+  end
+  window.besideOf = parent
+  if not window.besideHooked and window.HookScript then  -- fermé à la main : plus lié à la fenêtre du jeu
+    window.besideHooked = true
+    window:HookScript("OnHide", function(self) self.besideOf = nil end)
+  end
+  window:ClearAllPoints()
+  window:SetPoint("TOPLEFT", parent, "TOPRIGHT", 4, 0)
 end
 
 -- Bouton « WoW Planner » sur la fenêtre de métier du jeu : ouvre le suivi sur ce métier.
@@ -613,7 +682,14 @@ events:SetScript("OnEvent", function(_, event)
     local ok, err = pcall(readWindow, kind)
     if not ok then ns.tradeError = tostring(err) end
     for _, name in ipairs(kind == "craft" and { "CraftFrame" } or { "ProfessionsFrame", "TradeSkillFrame" }) do
-      if _G[name] then pcall(attachButton, name, kind); break end
+      local parent = _G[name]
+      if parent then
+        pcall(attachButton, name, kind)
+        if parent.IsShown and parent:IsShown() then
+          pcall(openBeside, parent, (kind == "modern" and modernLine or API[kind].line)())
+        end
+        break
+      end
     end
   end
   if (event:match("_SHOW$") and kind ~= "modern") or not (C_Timer and C_Timer.After) then

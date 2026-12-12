@@ -1,7 +1,8 @@
 -- WoW Planner : recettes à temps de recharge (transmutations d'alchimie, étoffe lunaire…). Pour chaque perso, l'addon
 -- note quand chaque recette sera de nouveau prête (WowPlannerDB.chars[…].cooldowns[recette] = { spell, ready } ; ready :
 -- date, horloge du jeu) ; une fois prête, rappel dans le chat et à l'écran, puis toutes les 15 minutes tant qu'elle
--- n'est pas refaite. Les recettes des autres persos du compte sont rappelées aussi (option). /wp cd : la liste.
+-- n'est pas refaite. Les recettes des autres persos du compte sont rappelées aussi (option). Chaque recette peut être
+-- tue (mute = true : Réglages, ou détail de la recette dans la fenêtre Métiers). /wp cd : la liste.
 --
 -- Relevé : à l'ouverture de la fenêtre de métier (C_TradeSkillUI.GetRecipeCooldown sur le jeu actuel,
 -- GetTradeSkillCooldown sur les anciens clients), après chaque fabrication (temps de recharge du sort lancé), et à la
@@ -84,7 +85,7 @@ local function note(name, spell, seconds)
     old.spell = old.spell or spell
     return
   end
-  list[name] = { spell = spell or (old and old.spell), ready = ready }
+  list[name] = { spell = spell or (old and old.spell), ready = ready, mute = old and old.mute or nil }
 end
 ns.noteCooldown = note
 
@@ -146,7 +147,8 @@ local function all()
   for key, c in pairs((WowPlannerDB and WowPlannerDB.chars) or {}) do
     if type(c) == "table" and type(c.cooldowns) == "table" then
       for name, entry in pairs(c.cooldowns) do
-        out[#out + 1] = { who = charName(key, c), name = name, ready = entry.ready or 0, mine = c == me, entry = entry }
+        out[#out + 1] = { key = key, who = charName(key, c), name = name, ready = entry.ready or 0, mine = c == me,
+          entry = entry }
       end
     end
   end
@@ -172,7 +174,7 @@ local function check()
   if not s.cooldownAlerts then return end
   local now, due = time(), {}
   for _, cd in ipairs(all()) do
-    if cd.ready <= now and (cd.mine or s.cooldownAlts) and (cd.entry.remind or 0) <= now then
+    if cd.ready <= now and not cd.entry.mute and (cd.mine or s.cooldownAlts) and (cd.entry.remind or 0) <= now then
       cd.entry.remind = now + REMIND_EVERY
       due[#due + 1] = cd.mine and cd.name or (cd.name .. " (" .. cd.who .. ")")
     end
@@ -230,6 +232,21 @@ function ns.setCooldownOption(name, on)
   if name == "alts" then s.cooldownAlts = on and true or false else s.cooldownAlerts = on and true or false end
 end
 
+-- Rappel d'une recette (perso `key`, le perso joué si nil) : activé ou tu.
+function ns.setCooldownMuted(key, name, mute)
+  local c = key and WowPlannerDB and WowPlannerDB.chars and WowPlannerDB.chars[key] or ns.me
+  local entry = c and c.cooldowns and c.cooldowns[name]
+  if entry then entry.mute = mute and true or nil end
+end
+
+-- Recette suivie du perso joué : { ready, mute, … } ou nil (fenêtre Métiers).
+function ns.cooldownEntry(name)
+  local list = mine()
+  return list and list[name]
+end
+
+ns.cooldownLeft = left
+
 -- /wp cd [on | off] : recettes suivies de tous les persos, ou rappels activés / coupés.
 function ns.cooldownCommand(arg)
   if arg == "on" or arg == "off" then
@@ -245,7 +262,7 @@ function ns.cooldownCommand(arg)
   for _, cd in ipairs(list) do
     say(cd.who .. " — " .. cd.name .. " : "
       .. (cd.ready <= now and "|cff7fff7fprête|r" or ("prête dans " .. left(cd.ready - now)
-        .. date(" (le %d/%m à %H:%M)", cd.ready))))
+        .. date(" (le %d/%m à %H:%M)", cd.ready))) .. (cd.entry.mute and " (sans rappel)" or ""))
   end
   say("rappels " .. (settings().cooldownAlerts and "activés" or "coupés") .. " (/wp cd on | off, ou les Réglages).")
 end

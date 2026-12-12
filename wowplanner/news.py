@@ -34,6 +34,13 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 12), "1.14.0", None, (
+        "Rappels recette par recette : chaque recette à temps de recharge a sa case, dans les Réglages (tous tes persos) "
+        "ou dans le détail de la recette, fenêtre Métiers.",
+        "Le suivi des métiers s'ouvre de nouveau tout seul à droite de la fenêtre de métier du jeu, et se ferme avec "
+        "elle (option dans les Réglages).",
+        "Réglages : la page défile, plus rien ne dépasse du cadre.",
+    )),
     News(date(2026, 12, 12), "1.13.0", None, (
         "Recettes à temps de recharge (transmutations d'alchimie, étoffe lunaire…) : l'addon note quand chacune sera "
         "de nouveau prête, pour tous tes persos. Rappel dans le chat et à l'écran dès qu'elle l'est, puis toutes les "

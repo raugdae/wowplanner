@@ -10,7 +10,9 @@ local ADDON, ns = ...
 ns = ns or {}
 
 local MODES = { off = true, instances = true, always = true }
-local panel, category, widgets = nil, nil, {}
+local panel, page, category, widgets = nil, nil, nil, {}
+local PAGE_HEIGHT = 800
+local COOLDOWN_TOP, COOLDOWN_ROW = -768, 26
 
 local function say(text)
   if ns.say then ns.say(text) else DEFAULT_CHAT_FRAME:AddMessage("WoW Planner : " .. text) end
@@ -142,8 +144,40 @@ local function checkbox(parent, text, help, x, y, onClick)
   return box
 end
 
+-- Une case par recette à temps de recharge (tous les persos) ; la page s'allonge d'autant.
+local function refreshCooldowns()
+  if not (page and widgets.cooldownRows and ns.cooldownList) then return end
+  local list, now, rows = ns.cooldownList(), time(), widgets.cooldownRows
+  for i, cd in ipairs(list) do
+    local row = rows[i]
+    if not row then
+      row = checkbox(page, "", nil, 16, COOLDOWN_TOP - (i - 1) * COOLDOWN_ROW, function(on)
+        local r = rows[i]
+        if r.cd and ns.setCooldownMuted then ns.setCooldownMuted(r.cd.key, r.cd.name, not on) end
+      end)
+      rows[i] = row
+    end
+    row.cd = cd
+    local when = cd.ready <= now and "|cff7fff7fprête|r"
+      or ("prête dans " .. (ns.cooldownLeft and ns.cooldownLeft(cd.ready - now) or "?"))
+    row.caption:SetText(cd.who .. " — " .. cd.name .. "  |cff9d9d9d(" .. when .. "|cff9d9d9d)|r")
+    row:SetChecked(not cd.entry.mute)
+    row:Show()
+  end
+  for i = #list + 1, #rows do rows[i]:Hide() end
+  widgets.cooldownHelp:SetText(#list == 0
+    and "Aucune recette notée : ouvre une fois la fenêtre du métier (alchimie, couture…) de chaque perso."
+    or "Recette par recette (décoche pour ne plus avoir de rappel) :")
+  local bottom = COOLDOWN_TOP - #list * COOLDOWN_ROW - 12
+  widgets.commands:ClearAllPoints()
+  widgets.commands:SetPoint("TOPLEFT", 16, bottom)
+  page:SetHeight(math.max(PAGE_HEIGHT, 60 - bottom))
+end
+
 local function refresh()
   local s = settings()
+  pcall(refreshCooldowns)
+  if widgets.tradeBeside and ns.tradeBesideOption then widgets.tradeBeside:SetChecked(ns.tradeBesideOption()) end
   if widgets.log then widgets.log:SetChecked(s.combatLog ~= "off") end
   if widgets.instances then
     widgets.instances:SetChecked(s.combatLog == "instances")
@@ -174,45 +208,55 @@ local function refresh()
   end
 end
 
+ns.refreshSettings = function() pcall(refresh) end
+
 local function build()
   panel = CreateFrame("Frame")
   panel.name = "WoW Planner"
-  label(panel, "|cffac7fd9WoW|r |cff7fc0e3Planner|r", "GameFontNormalLarge", 16, -16)
-  label(panel, "Réglages de l'addon de la guilde. Ils sont gardés pour tous tes persos de ce compte.",
+  -- La page dépasse la hauteur du cadre des options : elle défile (molette ou barre à droite).
+  local scrollFrame = CreateFrame("ScrollFrame", "WowPlannerSettingsScroll", panel, "UIPanelScrollFrameTemplate")
+  scrollFrame:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -4)
+  scrollFrame:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -28, 4)
+  page = CreateFrame("Frame", nil, scrollFrame)
+  page:SetSize(600, PAGE_HEIGHT)
+  scrollFrame:SetScrollChild(page)
+  widgets.scroll = scrollFrame
+  label(page, "|cffac7fd9WoW|r |cff7fc0e3Planner|r", "GameFontNormalLarge", 16, -16)
+  label(page, "Réglages de l'addon de la guilde. Ils sont gardés pour tous tes persos de ce compte.",
     "GameFontHighlightSmall", 16, -40)
 
-  label(panel, "Journal de combat", "GameFontNormal", 16, -72)
-  widgets.log = checkbox(panel, "Enregistrer le journal de combat",
+  label(page, "Journal de combat", "GameFontNormal", 16, -72)
+  widgets.log = checkbox(page, "Enregistrer le journal de combat",
     "Le jeu écrit tes combats dans Logs/WoWCombatLog. Le client WoW Planner les envoie au site (Journaux de combat).",
     16, -90, function(on)
       ns.setCombatLogMode(on and (widgets.instances:GetChecked() and "instances" or "always") or "off")
       refresh()
     end)
-  widgets.instances = checkbox(panel, "Seulement en donjon et en raid",
+  widgets.instances = checkbox(page, "Seulement en donjon et en raid",
     "Activé en entrant dans un donjon ou un raid, arrêté en sortant : pas de journal inutile en extérieur.",
     46, -140, function(on)
       if settings().combatLog ~= "off" then ns.setCombatLogMode(on and "instances" or "always") end
       refresh()
     end)
-  widgets.advanced = checkbox(panel, "Journal de combat avancé (recommandé)",
+  widgets.advanced = checkbox(page, "Journal de combat avancé (recommandé)",
     "Ajoute équipement, talents et points de vie : niveaux d'objet et talents visibles sur le site.",
     16, -190, function(on)
       ns.setAdvancedLog(on)
       refresh()
     end)
-  widgets.state = label(panel, "", "GameFontHighlightSmall", 16, -240)
+  widgets.state = label(page, "", "GameFontHighlightSmall", 16, -240)
 
-  label(panel, "Infobulles", "GameFontNormal", 16, -276)
-  widgets.tooltip = checkbox(panel, "Prix de l'hôtel des ventes dans les infobulles", nil, 16, -294, function(on)
+  label(page, "Infobulles", "GameFontNormal", 16, -276)
+  widgets.tooltip = checkbox(page, "Prix de l'hôtel des ventes dans les infobulles", nil, 16, -294, function(on)
     settings().tooltip = on
   end)
 
-  label(panel, "Sorts des journaux de combat", "GameFontNormal", 16, -334)
-  label(panel, "Le site affiche le texte des sorts au survol. Blizzard ne publie pas ceux de Forever : l'addon note "
+  label(page, "Sorts des journaux de combat", "GameFontNormal", 16, -334)
+  label(page, "Le site affiche le texte des sorts au survol. Blizzard ne publie pas ceux de Forever : l'addon note "
     .. "tout seul les sorts vus en combat et lit leur texte hors combat ; le bouton lit tout de suite ceux que le site "
     .. "demande. Le client les envoie après /reload ou à la déconnexion.",
     "GameFontDisableSmall", 16, -352)
-  widgets.spells = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+  widgets.spells = CreateFrame("Button", nil, page, "UIPanelButtonTemplate")
   widgets.spells:SetPoint("TOPLEFT", 16, -398)
   widgets.spells:SetSize(240, 24)
   widgets.spells:SetText("Lire les descriptions des sorts")
@@ -220,38 +264,44 @@ local function build()
     if ns.readSpells then ns.readSpells(refresh) end
     refresh()
   end)
-  widgets.spellsState = label(panel, "", "GameFontHighlightSmall", 270, -404)
+  widgets.spellsState = label(page, "", "GameFontHighlightSmall", 270, -404)
   if widgets.spellsState.SetWidth then widgets.spellsState:SetWidth(320) end
 
-  label(panel, "Points de récolte", "GameFontNormal", 16, -440)
-  label(panel, "Chaque herbe cueillie, filon miné ou coffre ouvert est noté ; Maj + clic droit sur un point de la "
+  label(page, "Points de récolte", "GameFontNormal", 16, -440)
+  label(page, "Chaque herbe cueillie, filon miné ou coffre ouvert est noté ; Maj + clic droit sur un point de la "
     .. "carte du monde pour l'oublier.", "GameFontDisableSmall", 16, -458)
-  widgets.gatherMap = checkbox(panel, "Sur la carte du monde", nil, 16, -476, function(on)
+  widgets.gatherMap = checkbox(page, "Sur la carte du monde", nil, 16, -476, function(on)
     ns.setGatherOption("map", on)
   end)
-  widgets.gatherMinimap = checkbox(panel, "Sur la minimap", nil, 220, -476, function(on)
+  widgets.gatherMinimap = checkbox(page, "Sur la minimap", nil, 220, -476, function(on)
     ns.setGatherOption("minimap", on)
   end)
   widgets.gatherKinds = {}
   for i, kind in ipairs(ns.gatherKinds and ns.gatherKinds.order or {}) do
-    widgets.gatherKinds[kind] = checkbox(panel, ns.gatherKinds.kinds[kind].label, nil, 16 + (i - 1) * 140, -504,
+    widgets.gatherKinds[kind] = checkbox(page, ns.gatherKinds.kinds[kind].label, nil, 16 + (i - 1) * 140, -504,
       function(on) ns.setGatherOption(kind, on) end)
   end
 
-  label(panel, "Vols", "GameFontNormal", 16, -544)
-  label(panel, "Chaque vol est chronométré ; la durée s'affiche au survol des destinations chez le maître de vol.",
+  label(page, "Vols", "GameFontNormal", 16, -544)
+  label(page, "Chaque vol est chronométré ; la durée s'affiche au survol des destinations chez le maître de vol.",
     "GameFontDisableSmall", 16, -562)
-  widgets.flightTimer = checkbox(panel, "Compteur pendant les vols (temps écoulé et restant)", nil, 16, -580,
+  widgets.flightTimer = checkbox(page, "Compteur pendant les vols (temps écoulé et restant)", nil, 16, -580,
     function(on) if ns.setFlightOption then ns.setFlightOption(on) end end)
 
-  label(panel, "Recettes à temps de recharge", "GameFontNormal", 16, -616)
-  widgets.cooldownAlerts = checkbox(panel, "Rappel quand une recette est prête (puis toutes les 15 min)", nil, 16, -634,
-    function(on) if ns.setCooldownOption then ns.setCooldownOption("alerts", on) end end)
-  widgets.cooldownAlts = checkbox(panel, "Aussi pour mes autres persos", nil, 400, -634,
-    function(on) if ns.setCooldownOption then ns.setCooldownOption("alts", on) end end)
+  label(page, "Métiers", "GameFontNormal", 16, -616)
+  widgets.tradeBeside = checkbox(page, "Ouvrir le suivi des métiers à côté de la fenêtre de métier du jeu", nil, 16,
+    -634, function(on) if ns.setTradeBeside then ns.setTradeBeside(on) end end)
 
-  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp cd, /wp vol, /wp reglages, /wp sorts, /wp maj "
-    .. "(prendre les derniers prix).", "GameFontDisableSmall", 16, -672)
+  label(page, "Recettes à temps de recharge (transmutations, étoffe lunaire…)", "GameFontNormal", 16, -672)
+  widgets.cooldownAlerts = checkbox(page, "Rappel quand une recette est prête (puis toutes les 15 min)", nil, 16, -690,
+    function(on) if ns.setCooldownOption then ns.setCooldownOption("alerts", on) end end)
+  widgets.cooldownAlts = checkbox(page, "Aussi pour mes autres persos", nil, 16, -716,
+    function(on) if ns.setCooldownOption then ns.setCooldownOption("alts", on) end end)
+  widgets.cooldownHelp = label(page, "Recette par recette (décoche pour ne plus avoir de rappel) :",
+    "GameFontDisableSmall", 16, -750)
+  widgets.cooldownRows = {}
+  widgets.commands = label(page, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp cd, /wp vol, /wp reglages, "
+    .. "/wp sorts, /wp maj (prendre les derniers prix).", "GameFontDisableSmall", 16, -760)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then

@@ -79,6 +79,21 @@ def test_cooldown_recipes_are_tracked_and_reminded():
     # Un sort qui n'est pas une recette (pierre de foyer) n'est pas suivi.
     g.fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-2", 8690)
 
+    # Réglages : une case par recette (tous les persos) ; décocher l'étoffe lunaire de Bob coupe son rappel.
+    g.NS.refreshSettings()
+    boxes = {f.caption.label: f for f in g.frames.values() if f.kind == "CheckButton" and lua.eval("rawget")(f, "caption")
+             and "—" in (f.caption.label or "")}
+    assert any(k.startswith("Elwyn — Transmutation : arcanite") and "prête dans 44 min" in k for k in boxes)
+    bob = next(f for k, f in boxes.items() if k.startswith("Bob — Étoffe lunaire"))
+    bob.Click(bob)  # décochée
+    assert g.WowPlannerDB.chars["Bob - Forever"].cooldowns["Étoffe lunaire"].mute is True
+    g.wait(16 * 60)
+    assert len(g.alerts()) == 0
+    g.NS.setCooldownMuted("Bob - Forever", "Étoffe lunaire", False)
+    g.wait(60)
+    (line,) = g.alerts().values()
+    assert "Étoffe lunaire (Bob)" in line
+
     # Sans les autres persos : plus de rappel pour Bob.
     g.SlashCmdList.WOWPLANNER("reglages")
     g.NS.setCooldownOption("alts", False)
@@ -86,7 +101,7 @@ def test_cooldown_recipes_are_tracked_and_reminded():
     assert len(g.alerts()) == 0
 
     # L'arcanite (1 h) arrive ; /wp cd off coupe tout.
-    g.wait(30 * 60)
+    g.wait(14 * 60)
     (line,) = g.alerts().values()
     assert "Transmutation : arcanite" in line
     g.SlashCmdList.WOWPLANNER("cd off")

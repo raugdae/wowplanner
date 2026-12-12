@@ -136,3 +136,41 @@ def test_trade_on_the_modern_client():
     g.SlashCmdList.WOWPLANNER("metiers")
     rows = [t for t, r, f in texts(g, "recipe")]
     assert any("Chemise rouge" in t for t in rows)
+
+
+def test_trade_window_opens_beside_the_game_profession_window():
+    # Fenêtre de métier du jeu (ProfessionsFrame) ouverte : le suivi s'ouvre collé à sa droite, se ferme avec elle.
+    extra = MODERN_API + r"""
+ProfessionsFrame = setmetatable(CreateFrame("Frame", "ProfessionsFrame"), nil)  -- champs absents : nil, comme en jeu
+function ProfessionsFrame:HookScript(event, fn) self.hooks = self.hooks or {}; self.hooks[event] = fn end
+function ProfessionsFrame:Hide() self.shown = false; if self.hooks and self.hooks.OnHide then self.hooks.OnHide(self) end end
+local base = mock
+function mock(kind, name)
+  local o = base(kind, name)
+  function o:SetPoint(...) self.point = { ... } end
+  return o
+end
+"""
+    lua = run_addon(None, extra, DATA)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.fire("TRADE_SKILL_LIST_UPDATE")
+    w = g.WowPlannerTrade
+    assert w.shown and w.point[1] == "TOPLEFT" and w.point[2].name == "ProfessionsFrame" and w.point[3] == "TOPRIGHT"
+    # Fermé à la main : il ne revient pas à la mise à jour suivante de la même fenêtre de métier.
+    w.Hide(w)
+    g.fire("TRADE_SKILL_LIST_UPDATE")
+    assert not w.shown
+    # Fenêtre de métier fermée puis rouverte : il revient, et se ferme avec elle.
+    g.ProfessionsFrame.Hide(g.ProfessionsFrame)
+    g.ProfessionsFrame.shown = True
+    g.fire("TRADE_SKILL_LIST_UPDATE")
+    assert w.shown
+    g.ProfessionsFrame.Hide(g.ProfessionsFrame)
+    assert not w.shown
+    # Option coupée : plus d'ouverture automatique.
+    g.NS.setTradeBeside(False)
+    g.ProfessionsFrame.shown = True
+    g.fire("TRADE_SKILL_LIST_UPDATE")
+    assert not w.shown
