@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 12), None, "1.11.0", (
+        "Durée des vols partagée : le client envoie les vols chronométrés par l'addon, le site les met en commun pour "
+        "la guilde. En jeu, un trajet pris par n'importe quel membre affiche sa durée (« guilde »). Page "
+        "<a href=\"/vols\">Vols</a> : tous les trajets connus, par continent.",
+    )),
     News(date(2026, 12, 12), "1.12.0", None, (
         "Durée des vols : l'addon chronomètre chaque vol pris chez un maître de vol. Au survol d'une destination sur "
         "la carte des vols, la durée notée, ou une estimation (≈) d'après la longueur du trajet tant que tu ne l'as "

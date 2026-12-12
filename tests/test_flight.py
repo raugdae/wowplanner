@@ -1,8 +1,15 @@
 """Durée des vols (Flight.lua) : vol chronométré du décollage à l'atterrissage, durée au survol des destinations de la
-carte des vols (notée, sinon estimée d'après la longueur du trajet), compteur pendant le vol."""
+carte des vols (notée, sinon estimée d'après la longueur du trajet), compteur pendant le vol ; partage par le site."""
 from __future__ import annotations
 
-from test_addon import run_addon
+import asyncio
+import time
+
+import pytest
+
+from test_addon import client, run_addon
+from wowplanner.addon import hash_token
+from wowplanner.db import Database
 
 # Carte des vols à Hurlevent : trois destinations ; Lac Placide en deux étapes. Le joueur est en Elwynn (continent 1415).
 TAXI_API = r"""
@@ -95,3 +102,77 @@ def test_flights_are_timed_and_shown_on_the_flight_map():
     g.ON_TAXI = True
     g.wait(10)
     assert not bar.shown
+
+
+def test_guild_flight_times_from_the_site():
+    # Sentinelles connu de la guilde (100 s, trajet 0,2) : durée exacte, et vitesse pour estimer Lac Placide.
+    data = ('WowPlannerData = { ts = 1, generated = 1, items = {}, flights = {'
+            '["Hurlevent, Elwynn>Sentinelles, Marche de l\'Ouest"]={100,0.2000,1415}} }')
+    lua = run_addon(None, TAXI_API, data)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    g.fire("TAXIMAP_OPENED")
+    assert list(g.enter(2).values()) == ["Durée du vol : 1 min 40 (guilde)"]
+    assert list(g.enter(3).values()) == ["Durée du vol : ≈ 1 min 40 (estimation)"]
+
+
+def test_site_shares_flight_times(tmp_path):
+    aiohttp = pytest.importorskip("aiohttp")
+    from wowplanner.web import WebSite
+
+    db = Database(tmp_path / "t.db")
+    site = WebSite(db, lambda: 1)
+    uid, now = 77, int(time.time())
+    db.conn.execute(
+        "INSERT INTO characters (user_id, name, wow_class, race, created_at) VALUES (?, 'Elwyn', 'mage', 'humain', 0)",
+        (uid,))
+    db.conn.commit()
+    token = "wp_test"
+    db.set_addon_token(uid, hash_token(token), now)
+    # Ce que le jeu enregistre (WowPlannerDB.flights), relu par le client.
+    saved = {"WowPlannerDB": {"chars": {"Elwyn - Forever": {"name": "Elwyn", "bags": {}}}, "flights": {
+        "Hurlevent, Elwynn>Sentinelles, Marche de l'Ouest": {"s": 100, "d": 0.2, "c": 1415, "n": 2, "t": now - 100},
+        "Hurlevent, Elwynn>Forgefer, Dun Morogh": {"s": 190, "d": 0.31, "c": 1415, "n": 1, "t": now - 50}}}}
+    payload = client.inventory_payload(saved)
+    assert {(f["from"], f["to"], f["s"]) for f in payload["flights"]} == {
+        ("Hurlevent, Elwynn", "Sentinelles, Marche de l'Ouest", 100), ("Hurlevent, Elwynn", "Forgefer, Dun Morogh", 190)}
+    later = [{"from": "Hurlevent, Elwynn", "to": "Forgefer, Dun Morogh", "s": 188, "d": 0.31, "c": 1415, "n": 3,
+              "t": now},                                                                    # plus récent : remplace
+             {"from": "Hurlevent, Elwynn", "to": "Sentinelles, Marche de l'Ouest", "s": 130, "c": 1415,
+              "t": now - 500},                                                              # plus ancien : ignoré
+             {"from": "Theramore", "to": "Ratchet", "s": 2, "c": 1414, "t": now},           # trop court : ignoré
+             {"from": "Theramore", "to": "Ratchet", "s": 75, "d": 0.12, "c": 1414, "t": now}]
+    got = {}
+
+    async def scenario():
+        await site.start("127.0.0.1", 0)
+        port = next(iter(site._runner.sites))._server.sockets[0].getsockname()[1]
+        base, auth = f"http://127.0.0.1:{port}", {"Authorization": f"Bearer {token}"}
+        chars = [{"name": "Elwyn", "bags": {}}]
+        async with aiohttp.ClientSession() as s:
+            for key, flights in (("first", payload["flights"]), ("second", later)):
+                async with s.post(base + "/api/addon/inventaire", headers=auth,
+                                  json={"characters": chars, "flights": flights}) as r:
+                    got[key] = await r.json()
+            async with s.get(base + "/api/addon/data", headers=auth) as r:
+                got["data"] = await r.text()
+            for key, path in (("page", "/vols"), ("search", "/vols?q=ratchet")):
+                async with s.get(base + path) as r:
+                    got[key] = (r.status, await r.text())
+        await site.stop()
+
+    asyncio.run(scenario())
+    assert got["first"]["flights"] == {"received": 2, "changed": 2}
+    assert got["second"]["flights"] == {"received": 3, "changed": 2}
+    rows = {(r["origin"], r["dest"]): r for r in db.flights()}
+    assert rows[("Hurlevent, Elwynn", "Forgefer, Dun Morogh")]["seconds"] == 188
+    assert rows[("Hurlevent, Elwynn", "Forgefer, Dun Morogh")]["samples"] == 3
+    assert rows[("Hurlevent, Elwynn", "Sentinelles, Marche de l'Ouest")]["seconds"] == 100
+    assert '["Theramore>Ratchet"]={75,0.1200,1414}' in got["data"]
+    assert '["Hurlevent, Elwynn>Forgefer, Dun Morogh"]={188,0.3100,1415}' in got["data"]
+    status, page = got["page"]
+    assert status == 200 and "Kalimdor" in page and "Royaumes de l&#x27;Est" in page and "3 min 08" in page
+    status, page = got["search"]
+    assert "Ratchet" in page and "Forgefer, Dun Morogh" not in page
+    db.close()

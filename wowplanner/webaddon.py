@@ -32,6 +32,7 @@ from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inv
 from .db import Character
 from .auctions import FACTION_CUT, NEUTRAL_CUT, parse_ingame_scans
 from .profit import VENDOR_REAGENTS
+from .flights import lua_flights, parse_flights
 from .gather import lua_nodes, parse_gather_loot, parse_nodes
 from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
@@ -320,7 +321,7 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
         etag = (f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}-'
                 f'{db.commerce_version()}-{db.ah_neutral_snapshot_time() or 0}-{db.ah_ingame_time("alliance") or 0}-'
-                f'{db.ah_ingame_time("neutral") or 0}-{db.gather_version()}"')
+                f'{db.ah_ingame_time("neutral") or 0}-{db.gather_version()}-{db.flights_version()}"')
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
@@ -337,9 +338,10 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
                 for buy_neutral in (False, True)))
         vendor = {i: -(-r["purchase_price"] // max(r["purchase_quantity"] or 1, 1))
                   for i, r in db.ah_items_map(VENDOR_REAGENTS).items() if r["purchase_price"]}
-        gathered = db.gather_nodes()
+        gathered, flights = db.gather_nodes(), db.flights()
         text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read(),
-                        trade, gaps, vendor, lua_nodes(gathered) if gathered else None)
+                        trade, gaps, vendor, lua_nodes(gathered) if gathered else None,
+                        lua_flights(flights) if flights else None)
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response
@@ -455,6 +457,12 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         if gathered_loot:
             changed = db.store_gather_loot(owner, gathered_loot, now)
             result["gather_loot"] = {"received": len(gathered_loot), "changed": changed}
+        flights = parse_flights(payload.get("flights"))
+        if flights:
+            changed = db.store_flights(flights, now)
+            result["flights"] = {"received": len(flights), "changed": changed}
+            if changed:
+                log.info("Vols : %d durée(s) nouvelle(s) ou changée(s) reçue(s) de %s", changed, owner)
         drops = parse_loot(payload.get("hunt"))
         new_loot = 0
         for group, boss, item, who in drops:

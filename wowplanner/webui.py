@@ -478,7 +478,7 @@ NEWS_SCRIPT = """
 def page(title: str, active: str, body: str, scripts: str = "") -> web.Response:
     links = [("sorties", "/sorties", "Sorties"), ("persos", "/", "Guilde"), ("metiers", "/metiers", "Métiers"),
              ("atelier", "/atelier", "Atelier"), ("hdv", "/hdv", "Hôtel des ventes"),
-             ("commerce", "/commerce", "Commerce"), ("recolte", "/recolte", "Récolte"), ("donjons", "/donjons", "Donjons"), ("journaux", "/journaux", "Journaux"),
+             ("commerce", "/commerce", "Commerce"), ("recolte", "/recolte", "Récolte"), ("vols", "/vols", "Vols"), ("donjons", "/donjons", "Donjons"), ("journaux", "/journaux", "Journaux"),
              ("aide", "/aide", "Aide")]
     nav = "".join(
         f'<a href="{href}" class="{"active" if key == active else ""}">{label}</a>' for key, href, label in links

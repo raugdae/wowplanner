@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -456,7 +456,7 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
-            "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db)}
+            "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "flights": flights_payload(db)}
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:
@@ -496,6 +496,19 @@ def gather_loot_payload(db: Any) -> list[dict[str, Any]]:
                  for k, v in entry["items"].items() if str(k).isdigit() and isinstance(v, dict)]
         if items and entry.get("n"):
             out.append({"name": str(name), "kind": entry.get("kind") or "", "n": int(entry["n"]), "items": items})
+    return out
+
+
+def flights_payload(db: Any) -> list[dict[str, Any]]:
+    """Durée des vols chronométrés en jeu (WowPlannerDB.flights : "départ>arrivée" → {s, d, c, n, t}), tous (peu de
+    données) ; le site garde la plus récente de chaque trajet."""
+    flights = db.get("flights") if isinstance(db, dict) else None
+    out = []
+    for name, f in (flights or {}).items() if isinstance(flights, dict) else ():
+        origin, sep, dest = str(name).partition(">")
+        if sep and isinstance(f, dict) and f.get("s"):
+            out.append({"from": origin, "to": dest, "s": f["s"], "d": f.get("d"), "c": f.get("c"),
+                        "n": f.get("n") or 1, "t": int(f.get("t") or 0)})
     return out
 
 
@@ -1044,6 +1057,8 @@ class Sync:
             if (result.get("gather_loot") or {}).get("changed"):
                 self.log(f"🌿 Butin des récoltes envoyé : {result['gather_loot']['changed']} type(s) de point mis à jour "
                          "(taux des composants rares).")
+            if (result.get("flights") or {}).get("changed"):
+                self.log(f"🦅 Durée des vols envoyée : {result['flights']['changed']} trajet(s) nouveau(x) ou mis à jour pour la guilde.")
             if (result.get("loot") or {}).get("new"):
                 self.log(f"💎 Chasse au butin : {result['loot']['new']} objet(s) de boss relevé(s) pour la première fois !")
 

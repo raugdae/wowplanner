@@ -220,6 +220,19 @@ CREATE TABLE IF NOT EXISTS gather_loot (
     updated_at  INTEGER NOT NULL,
     PRIMARY KEY (user_id, name)
 ) WITHOUT ROWID;
+-- Durée des vols de la guilde (flights.py) : une ligne par trajet, sans garder qui a volé. noted_at : date du vol
+-- chronométré (horloge du jeu) ; un envoi plus récent remplace la durée.
+CREATE TABLE IF NOT EXISTS flight_times (
+    origin      TEXT    NOT NULL,
+    dest        TEXT    NOT NULL,
+    seconds     INTEGER NOT NULL,
+    length      REAL,
+    continent   INTEGER NOT NULL DEFAULT 0,
+    samples     INTEGER NOT NULL DEFAULT 1,
+    noted_at    INTEGER NOT NULL DEFAULT 0,
+    updated_at  INTEGER NOT NULL,
+    PRIMARY KEY (origin, dest)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS ah_favorites (
     user_id INTEGER NOT NULL,
     item_id INTEGER NOT NULL,
@@ -1312,6 +1325,38 @@ class Database:
                 continue
             out.append(GatherLoot(r["name"], r["kind"], r["n"], items))
         return out
+
+    def store_flights(self, entries: list[Any], now: int) -> int:
+        """Durées de vol envoyées par un membre (flights.Flight) : nouveau trajet, ou durée notée plus récemment que
+        celle du site. Renvoie le nombre de trajets ajoutés ou changés."""
+        changed = 0
+        with self.conn:
+            for e in entries:
+                row = self.conn.execute("SELECT seconds, length, samples, noted_at FROM flight_times "
+                                        "WHERE origin = ? AND dest = ?", (e.origin, e.dest)).fetchone()
+                if row is None:
+                    self.conn.execute(
+                        """INSERT INTO flight_times (origin, dest, seconds, length, continent, samples, noted_at,
+                           updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (e.origin, e.dest, e.seconds, e.length, e.continent, e.samples, e.noted_at, now))
+                    changed += 1
+                elif e.noted_at > row["noted_at"] and (e.seconds != row["seconds"] or e.samples > row["samples"]
+                                                       or (row["length"] is None and e.length is not None)):
+                    self.conn.execute(
+                        """UPDATE flight_times SET seconds = ?, length = COALESCE(?, length), continent = ?,
+                           samples = MAX(samples, ?), noted_at = ?, updated_at = ? WHERE origin = ? AND dest = ?""",
+                        (e.seconds, e.length, e.continent, e.samples, e.noted_at, now, e.origin, e.dest))
+                    changed += 1
+        return changed
+
+    def flights(self) -> list[sqlite3.Row]:
+        return list(self.conn.execute(
+            "SELECT origin, dest, seconds, length, continent, samples, noted_at FROM flight_times "
+            "ORDER BY continent, origin, dest"))
+
+    def flights_version(self) -> str:
+        row = self.conn.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM flight_times").fetchone()
+        return f"{row[0]}.{row[1]}"
 
     def gather_version(self) -> str:
         row = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(hits), 0) FROM gather_nodes").fetchone()

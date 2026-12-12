@@ -2,7 +2,9 @@
 -- et noté pour tout le compte (WowPlannerDB.flights["départ>arrivée"] = { s = secondes, d = longueur du trajet sur la
 -- carte des vols, c = continent, n = vols notés }). Sur la carte des vols, le survol d'une destination donne la durée
 -- notée, ou une estimation (≈) d'après la longueur du trajet et la vitesse des vols déjà notés sur le même continent.
--- Au décollage, une barre affiche le temps écoulé et ce qu'il reste.
+-- Au décollage, une barre affiche le temps écoulé et ce qu'il reste. Le client envoie les vols au site, qui les met en
+-- commun : ceux de la guilde reviennent dans Data.lua (WowPlannerData.flights["départ>arrivée"] = {s, d, c}) et
+-- servent quand le compte n'a pas encore pris le trajet.
 --
 -- Le jeu : TakeTaxiNode(i) part vers la destination i (crochet posé dessus) ; UnitOnTaxi("player") est vrai pendant le
 -- vol ; GetNumRoutes(i) et TaxiGetSrcX/Y, TaxiGetDestX/Y(i, étape) donnent les étapes du trajet sur la carte des vols.
@@ -69,19 +71,30 @@ local function routeLength(i)
   return total > 0 and total or nil
 end
 
--- Secondes par unité de trajet, d'après les vols notés sur ce continent.
+local function guildFlights()
+  return WowPlannerData and type(WowPlannerData.flights) == "table" and WowPlannerData.flights or {}
+end
+
+-- Secondes par unité de trajet, d'après les vols notés sur ce continent (ceux du compte, puis ceux de la guilde).
 local function pace(c)
   local s, d = 0, 0
-  for _, f in pairs(db().flights) do
+  local own = db().flights
+  for _, f in pairs(own) do
     if f.c == c and f.d and f.d > 0 and f.s then s, d = s + f.s, d + f.d end
+  end
+  for k, f in pairs(guildFlights()) do
+    if not own[k] and f[3] == c and (f[2] or 0) > 0 and f[1] then s, d = s + f[1], d + f[2] end
   end
   return d > 0 and s / d or nil
 end
 
--- Durée d'un vol : notée (exacte), sinon estimée. Renvoie secondes, estimée (vrai/faux).
+-- Durée d'un vol : notée par le compte ou par la guilde (exacte), sinon estimée. Renvoie secondes, estimée
+-- (vrai/faux), venue de la guilde (vrai/faux).
 local function expected(from, to, length, c)
   local known = from and to and db().flights[key(from, to)]
   if known and known.s then return known.s, false end
+  local guild = from and to and guildFlights()[key(from, to)]
+  if guild and guild[1] then return guild[1], false, true end
   local p = length and pace(c)
   if p then return length * p, true end
   return nil
@@ -194,10 +207,10 @@ end
 -- Lignes ajoutées à l'infobulle d'une destination de la carte des vols.
 local function tooltipLine(i)
   if not origin or TaxiNodeGetType(i) ~= "REACHABLE" then return nil end
-  local seconds, estimated = expected(origin, TaxiNodeName(i), routeLength(i), continent())
+  local seconds, estimated, guild = expected(origin, TaxiNodeName(i), routeLength(i), continent())
   if not seconds then return "Durée du vol : pas encore connue", 0.6, 0.6, 0.6 end
   if estimated then return "Durée du vol : ≈ " .. duration(seconds) .. " (estimation)", 0.8, 0.8, 0.5 end
-  return "Durée du vol : " .. duration(seconds), 0.5, 0.85, 1
+  return "Durée du vol : " .. duration(seconds) .. (guild and " (guilde)" or ""), 0.5, 0.85, 1
 end
 ns.flightTooltipLine = tooltipLine
 
