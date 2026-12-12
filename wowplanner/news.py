@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 12), "1.13.0", None, (
+        "Recettes à temps de recharge (transmutations d'alchimie, étoffe lunaire…) : l'addon note quand chacune sera "
+        "de nouveau prête, pour tous tes persos. Rappel dans le chat et à l'écran dès qu'elle l'est, puis toutes les "
+        "15 minutes tant qu'elle n'est pas refaite. <code>/wp cd</code> : la liste ; rappels à couper dans les "
+        "Réglages (ou <code>/wp cd off</code>).",
+    )),
     News(date(2026, 12, 12), None, "1.11.0", (
         "Durée des vols partagée : le client envoie les vols chronométrés par l'addon, le site les met en commun pour "
         "la guilde. En jeu, un trajet pris par n'importe quel membre affiche sa durée (« guilde »). Page "

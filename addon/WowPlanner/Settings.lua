@@ -157,6 +157,10 @@ local function refresh()
     for kind, box in pairs(widgets.gatherKinds or {}) do box:SetChecked(ns.gatherOption(kind)) end
   end
   if widgets.flightTimer and ns.flightOption then widgets.flightTimer:SetChecked(ns.flightOption()) end
+  if widgets.cooldownAlerts and ns.cooldownOption then
+    widgets.cooldownAlerts:SetChecked(ns.cooldownOption("alerts"))
+    widgets.cooldownAlts:SetChecked(ns.cooldownOption("alts"))
+  end
   if widgets.spells and ns.spellsToRead then
     local n = #ns.spellsToRead()
     widgets.spellsState:SetText(ns.spellsReading() and "Lecture en cours…"
@@ -240,8 +244,14 @@ local function build()
   widgets.flightTimer = checkbox(panel, "Compteur pendant les vols (temps écoulé et restant)", nil, 16, -580,
     function(on) if ns.setFlightOption then ns.setFlightOption(on) end end)
 
-  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp vol, /wp reglages, /wp sorts, /wp maj (prendre "
-    .. "les derniers prix).", "GameFontDisableSmall", 16, -620)
+  label(panel, "Recettes à temps de recharge", "GameFontNormal", 16, -616)
+  widgets.cooldownAlerts = checkbox(panel, "Rappel quand une recette est prête (puis toutes les 15 min)", nil, 16, -634,
+    function(on) if ns.setCooldownOption then ns.setCooldownOption("alerts", on) end end)
+  widgets.cooldownAlts = checkbox(panel, "Aussi pour mes autres persos", nil, 400, -634,
+    function(on) if ns.setCooldownOption then ns.setCooldownOption("alts", on) end end)
+
+  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp cd, /wp vol, /wp reglages, /wp sorts, /wp maj "
+    .. "(prendre les derniers prix).", "GameFontDisableSmall", 16, -672)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then
