@@ -156,6 +156,7 @@ local function refresh()
     if widgets.gatherMinimap then widgets.gatherMinimap:SetChecked(ns.gatherOption("minimap")) end
     for kind, box in pairs(widgets.gatherKinds or {}) do box:SetChecked(ns.gatherOption(kind)) end
   end
+  if widgets.flightTimer and ns.flightOption then widgets.flightTimer:SetChecked(ns.flightOption()) end
   if widgets.spells and ns.spellsToRead then
     local n = #ns.spellsToRead()
     widgets.spellsState:SetText(ns.spellsReading() and "Lecture en cours…"
@@ -233,8 +234,14 @@ local function build()
       function(on) ns.setGatherOption(kind, on) end)
   end
 
-  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp reglages, /wp sorts, /wp maj (prendre les "
-    .. "derniers prix).", "GameFontDisableSmall", 16, -544)
+  label(panel, "Vols", "GameFontNormal", 16, -544)
+  label(panel, "Chaque vol est chronométré ; la durée s'affiche au survol des destinations chez le maître de vol.",
+    "GameFontDisableSmall", 16, -562)
+  widgets.flightTimer = checkbox(panel, "Compteur pendant les vols (temps écoulé et restant)", nil, 16, -580,
+    function(on) if ns.setFlightOption then ns.setFlightOption(on) end end)
+
+  label(panel, "Commandes : /wp (aide), /wp quetes, /wp recolte, /wp vol, /wp reglages, /wp sorts, /wp maj (prendre "
+    .. "les derniers prix).", "GameFontDisableSmall", 16, -620)
 
   panel:SetScript("OnShow", refresh)
   if Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory then

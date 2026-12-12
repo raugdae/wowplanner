@@ -34,6 +34,13 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 12), "1.12.0", None, (
+        "Durée des vols : l'addon chronomètre chaque vol pris chez un maître de vol. Au survol d'une destination sur "
+        "la carte des vols, la durée notée, ou une estimation (≈) d'après la longueur du trajet tant que tu ne l'as "
+        "pas encore pris.",
+        "Compteur en vol : une barre (déplaçable) affiche le temps écoulé et ce qu'il reste jusqu'à l'arrivée. "
+        "<code>/wp vol</code> ou les Réglages pour la masquer.",
+    )),
     News(date(2026, 12, 10), None, "1.10.0", (
         "Butin des récoltes sur le site : le client envoie ce que tes herbes et filons ont donné, le site l'additionne "
         "pour toute la guilde. Page <a href=\"/recolte\">Récolte</a> : butin moyen par récolte (récolte principale, "

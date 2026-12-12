@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: |cffac7fd9WoW|r |cff7fc0e3Planner|r
-## Notes: Prix de l'hôtel des ventes dans les infobulles et à l'HdV (relevé complet, prix conseillé), fenêtre principale à onglets (/wp ou bouton de la minimap) : quêtes de donjon, suivi des métiers, points de récolte de la guilde sur la carte et la minimap, réputation Commerce, journal de combat, inventaire et recettes pour le site WoW Planner. Développé avec l'aide de l'IA Claude (Anthropic).
+## Notes: Prix de l'hôtel des ventes dans les infobulles et à l'HdV (relevé complet, prix conseillé), fenêtre principale à onglets (/wp ou bouton de la minimap) : quêtes de donjon, suivi des métiers, points de récolte de la guilde sur la carte et la minimap, durée des vols et compteur en vol, réputation Commerce, journal de combat, inventaire et recettes pour le site WoW Planner. Développé avec l'aide de l'IA Claude (Anthropic).
 ## Author: Raugdae
-## Version: 1.11.0
+## Version: 1.12.0
 ## IconTexture: Interface\AddOns\WowPlanner\logo
 ## SavedVariables: WowPlannerDB
 ## X-Website: https://wow.raug-info.ch
@@ -17,6 +17,7 @@ Commerce.lua
 Auction.lua
 Trade.lua
 Gather.lua
+Flight.lua
 Loot.lua
 Journal.lua
 Spells.lua
