@@ -350,6 +350,7 @@ end
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:SetScript("OnEvent", function(_, event, arg)
+  if event ~= "ADDON_LOADED" and event ~= "PLAYER_LOGIN" and not ns.on("quetes") then return end
   if event == "ADDON_LOADED" then
     if arg ~= ADDON then return end
     WowPlannerDB = WowPlannerDB or {}

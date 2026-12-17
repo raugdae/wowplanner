@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.14.0"
+local VERSION = "1.15.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -22,6 +22,47 @@ local function say(text)
   DEFAULT_CHAT_FRAME:AddMessage(LOGO .. " " .. COLOR .. "WoW Planner|r : " .. text)
 end
 ns.say = say
+
+-- ------------------------------------------------------------------ modules
+
+-- Parties de l'addon qu'on peut couper (Réglages → Modules, ou /wp module <nom> on | off) : un module coupé ne
+-- réagit plus à rien (événements, crochets, fenêtres, onglet de la fenêtre principale). Ce qui est déjà affiché
+-- (points sur la carte, panneau…) disparaît au /reload. Les prix dans les infobulles, l'inventaire, les recettes
+-- envoyées au site et le journal de combat ne sont pas des modules : ils ont leurs propres réglages.
+ns.MODULES = {
+  { key = "quetes", label = "Quêtes de donjon", help = "fenêtre Quêtes, donneurs de quêtes repérés" },
+  { key = "commerce", label = "Réputation Commerce", help = "fenêtre Commerce, commissions notées" },
+  { key = "metiers", label = "Suivi des métiers", help = "fenêtre Métiers (les recettes partent toujours au site)" },
+  { key = "hdv", label = "Panneau de l'hôtel des ventes", help = "relevé complet, prix conseillé, listes d'achat" },
+  { key = "recolte", label = "Points de récolte", help = "carte, minimap, butin, session de cueillette" },
+  { key = "vols", label = "Durée des vols", help = "durées chez le maître de vol, compteur en vol" },
+  { key = "recharges", label = "Recettes à temps de recharge", help = "suivi et rappels (transmutations…)" },
+}
+
+-- Le module `key` est-il actif ? (oui tant que les réglages ne sont pas chargés)
+function ns.on(key)
+  local s = WowPlannerDB and WowPlannerDB.settings
+  local m = s and s.modules
+  return not (type(m) == "table" and m[key] == false)
+end
+
+function ns.setModule(key, on)
+  WowPlannerDB = WowPlannerDB or {}
+  WowPlannerDB.settings = WowPlannerDB.settings or { tooltip = true }
+  local s = WowPlannerDB.settings
+  s.modules = s.modules or {}
+  if on then s.modules[key] = nil else s.modules[key] = false end
+end
+
+-- Message quand on demande un module coupé.
+function ns.moduleOff(key)
+  for _, m in ipairs(ns.MODULES) do
+    if m.key == key then
+      say("module « " .. m.label .. " » désactivé : Réglages → Modules (ou /wp module " .. key .. " on, puis /reload).")
+      return
+    end
+  end
+end
 
 local function itemId(link)
   return link and tonumber(link:match("item:(%d+)"))
@@ -264,6 +305,21 @@ SlashCmdList.WOWPLANNER = function(text)
   elseif command == "cd" or command:match("^cd%s") or command:match("^recharge") then
     -- /wp cd [on | off] : recettes à temps de recharge (transmutations…) de tous les persos, ou rappels.
     if ns.cooldownCommand then ns.cooldownCommand(command:match("^%S+%s+(%S+)")) end
+  elseif command:match("^module") then
+    -- /wp module : liste ; /wp module <nom> on | off : activer ou couper (pris en compte au /reload).
+    local key, arg = command:match("^%S+%s+(%S+)%s*(%S*)")
+    local known = false
+    for _, m in ipairs(ns.MODULES) do known = known or m.key == key end
+    if known and (arg == "on" or arg == "off") then
+      ns.setModule(key, arg == "on")
+      say("module " .. key .. (arg == "on" and " activé" or " désactivé") .. " : /reload pour l'appliquer partout.")
+    else
+      local parts = {}
+      for _, m in ipairs(ns.MODULES) do
+        parts[#parts + 1] = m.key .. (ns.on(m.key) and " (|cff7fff7factif|r)" or " (|cffff7f7fcoupé|r)")
+      end
+      say("modules : " .. table.concat(parts, ", ") .. ". /wp module <nom> on | off.")
+    end
   elseif command == "vol" or command == "vols" then
     if ns.flightCommand then ns.flightCommand() end
   elseif command == "hdv" or command == "ah" then
@@ -335,7 +391,7 @@ SlashCmdList.WOWPLANNER = function(text)
     else
       say("pas de quêtes de donjon dans les données : client WoW Planner 1.3 ou plus, puis /wp maj.")
     end
-    say("/wp : fenêtre principale (onglets Quêtes, Métiers, Commerce, Hôtel des ventes, Récolte, Réglages) · /wp aide : cette aide · /wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp metiers : suivi des métiers (meilleures recettes pour monter ou pour gagner de l'or, composants, stock, prix) · /wp recolte : points de récolte (herbes, minerais, coffres) sur la carte et la minimap (/wp recolte test : diagnostic de la carte) · /wp cd : recettes à temps de recharge (transmutations…) de tous tes persos, prêtes ou pas (/wp cd off : plus de rappels) · /wp vol : afficher ou masquer le compteur pendant les vols (durée des vols au survol des destinations chez le maître de vol) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
+    say("/wp : fenêtre principale (onglets Quêtes, Métiers, Commerce, Hôtel des ventes, Récolte, Réglages) · /wp aide : cette aide · /wp quetes : quêtes de donjon (ou le bouton de la minimap) · /wp commerce : réputation Commerce au meilleur prix (clic droit sur le bouton) · /wp metiers : suivi des métiers (meilleures recettes pour monter ou pour gagner de l'or, composants, stock, prix) · /wp recolte : points de récolte (herbes, minerais, coffres) sur la carte et la minimap (/wp recolte test : diagnostic de la carte) · /wp module : modules de l'addon, à couper (/wp module recolte off) · /wp cd : recettes à temps de recharge (transmutations…) de tous tes persos, prêtes ou pas (/wp cd off : plus de rappels) · /wp vol : afficher ou masquer le compteur pendant les vols (durée des vols au survol des destinations chez le maître de vol) · /wp hdv : afficher ou masquer le panneau de l'hôtel des ventes (relevé complet, prix conseillé, listes d'achat) · /wp reglages : réglages (journal de combat…) · /wp sorts : lire le texte des sorts pour le site · /wp bouton : afficher ou masquer ce bouton · /wp maj : recharger l'interface pour prendre les derniers prix · /wp off, /wp on : prix dans les infobulles · /wp journal on | donjons | off : journal de combat · /wp sacs : ce que l'addon voit dans tes sacs · /wp info : à propos.")
     say("Banque " .. (me.bankAt and ("vue le " .. date("%d/%m à %H:%M", me.bankAt)) or "jamais ouverte : ouvre-la une fois") .. ".")
     if lastError then say("dernière erreur (à signaler) : " .. lastError) end
     if ns.tradeError then say("dernière erreur de la fenêtre de métier (à signaler) : " .. ns.tradeError) end

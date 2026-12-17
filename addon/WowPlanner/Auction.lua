@@ -565,6 +565,7 @@ function ns.dockAuctionPanel(host)
 end
 
 function ns.toggleAuctionPanel()
+  if not ns.on("hdv") then return ns.moduleOff("hdv") end
   local settings = WowPlannerDB and WowPlannerDB.settings
   if not settings then return end
   settings.auctionPanel = settings.auctionPanel == false
@@ -599,6 +600,7 @@ for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "REPLICATE_IT
 end
 local pending
 events:SetScript("OnEvent", function(_, event, arg)
+  if not ns.on("hdv") then return end
   if event == "AUCTION_HOUSE_SHOW" then
     current = nil
     local settings = WowPlannerDB and WowPlannerDB.settings

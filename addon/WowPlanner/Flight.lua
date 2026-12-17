@@ -187,6 +187,7 @@ watcher:SetScript("OnUpdate", function(_, dt)
 end)
 
 local function takeTaxi(i)
+  if not ns.on("vols") then return end
   if not (origin and TaxiNodeName) then return end
   local to = TaxiNodeName(i)
   if not to or to == origin then return end
@@ -215,6 +216,7 @@ end
 ns.flightTooltipLine = tooltipLine
 
 local function onButtonEnter(button)
+  if not ns.on("vols") then return end
   local i = button and button.GetID and button:GetID()
   if not i or not GameTooltip then return end
   local text, r, g, b = tooltipLine(i)
@@ -240,6 +242,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("TAXIMAP_OPENED")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event)
+  if not ns.on("vols") then return end
   if event == "TAXIMAP_OPENED" then
     origin = currentNode()
     if not TaxiNodeOnButtonEnter then hookButtons() end
@@ -264,6 +267,7 @@ end
 
 -- /wp vol : barre pendant les vols ou pas ; nombre de vols notés.
 function ns.flightCommand()
+  if not ns.on("vols") then return ns.moduleOff("vols") end
   local n = 0
   for _ in pairs(db().flights) do n = n + 1 end
   ns.setFlightOption(not ns.flightOption())

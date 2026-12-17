@@ -237,15 +237,27 @@ end
 -- ------------------------------------------------------------------ onglets
 
 local TABS = {
-  { key = "quetes", label = "Quêtes", frame = "WowPlannerJournal", toggle = "toggleQuests" },
-  { key = "metiers", label = "Métiers", frame = "WowPlannerTrade", toggle = "toggleTrade" },
-  { key = "commerce", label = "Commerce", frame = "WowPlannerCommerce", toggle = "toggleCommerce" },
-  { key = "hdv", label = "Hôtel des ventes", frame = "WowPlannerAuctionWindow", create = auctionWindow },
-  { key = "recolte", label = "Récolte", frame = "WowPlannerGatherWindow", create = gatherWindow },
+  { key = "quetes", label = "Quêtes", frame = "WowPlannerJournal", toggle = "toggleQuests", module = "quetes" },
+  { key = "metiers", label = "Métiers", frame = "WowPlannerTrade", toggle = "toggleTrade", module = "metiers" },
+  { key = "commerce", label = "Commerce", frame = "WowPlannerCommerce", toggle = "toggleCommerce", module = "commerce" },
+  { key = "hdv", label = "Hôtel des ventes", frame = "WowPlannerAuctionWindow", create = auctionWindow, module = "hdv" },
+  { key = "recolte", label = "Récolte", frame = "WowPlannerGatherWindow", create = gatherWindow, module = "recolte" },
   { key = "reglages", label = "Réglages", action = function() if ns.openSettings then ns.openSettings() end end },
 }
 local byKey = {}
 for _, t in ipairs(TABS) do byKey[t.key] = t end
+
+-- Onglet d'un module coupé (Réglages → Modules) : absent de la rangée.
+local function available(tab)
+  return not tab.module or not ns.on or ns.on(tab.module)
+end
+
+-- Premier onglet disponible (Réglages si tous les modules sont coupés).
+local function firstAvailable()
+  for _, t in ipairs(TABS) do
+    if available(t) then return t end
+  end
+end
 
 local function frameOf(tab)
   return tab.frame and _G[tab.frame]
@@ -267,14 +279,10 @@ local function createBar()
   bar:SetSize(10, 26)
   bar:SetFrameStrata("HIGH")
   bar.buttons = {}
-  local x = 0
   for _, t in ipairs(TABS) do
     local b = CreateFrame("Button", nil, bar, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    local width = 18 + 7 * #t.label
-    if t.key == "hdv" then width = 130 end
-    b:SetSize(width, 24)
-    b:SetPoint("TOPLEFT", bar, "TOPLEFT", x, 0)
-    x = x + width + 2
+    b.width = t.key == "hdv" and 130 or (18 + 7 * #t.label)
+    b:SetSize(b.width, 24)
     b.bg = b:CreateTexture(nil, "BACKGROUND")
     b.bg:SetAllPoints(b)
     if b.SetBackdrop then
@@ -289,8 +297,23 @@ local function createBar()
     b:SetScript("OnClick", function() ns.openHub(t.key) end)
     bar.buttons[#bar.buttons + 1] = b
   end
-  bar:SetWidth(x)
   bar:Hide()
+end
+
+-- Place les onglets des modules actifs, côte à côte ; ceux des modules coupés sont masqués.
+local function layoutBar()
+  local x = 0
+  for _, b in ipairs(bar.buttons) do
+    if available(b.tab) then
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", bar, "TOPLEFT", x, 0)
+      b:Show()
+      x = x + b.width + 2
+    else
+      b:Hide()
+    end
+  end
+  bar:SetWidth(math.max(x, 10))
 end
 
 -- Colle les onglets sous la fenêtre de l'onglet `key` (déjà ouverte) et ferme les autres fenêtres de l'addon.
@@ -299,6 +322,7 @@ local function attach(key)
   local f = tab and frameOf(tab)
   if not (f and f:IsShown()) then return end
   if not bar then createBar() end
+  layoutBar()
   for _, other in ipairs(TABS) do
     local o = frameOf(other)
     if other ~= tab and o and o:IsShown() then o:Hide() end
@@ -315,8 +339,10 @@ end
 
 -- Ouvre l'onglet `key` (ou le dernier utilisé) à la place de la fenêtre déjà ouverte, au même endroit.
 function ns.openHub(key)
+  if key and byKey[key] and not available(byKey[key]) then return ns.moduleOff(byKey[key].module) end
   key = key or settings().hubTab or "quetes"
   local tab = byKey[key] or byKey.quetes
+  if not available(tab) then tab = firstAvailable() end
   if tab.action then
     tab.action()
     return

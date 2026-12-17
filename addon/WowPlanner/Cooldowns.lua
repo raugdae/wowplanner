@@ -171,7 +171,7 @@ end
 -- Recettes prêtes dont le rappel est dû : un seul message pour toutes ; prochain rappel dans 15 minutes.
 local function check()
   local s = settings()
-  if not s.cooldownAlerts then return end
+  if not s.cooldownAlerts or not ns.on("recharges") then return end
   local now, due = time(), {}
   for _, cd in ipairs(all()) do
     if cd.ready <= now and not cd.entry.mute and (cd.mine or s.cooldownAlts) and (cd.entry.remind or 0) <= now then
@@ -204,6 +204,7 @@ local function later(seconds, fn)
   if C_Timer and C_Timer.After then C_Timer.After(seconds, fn) else fn() end
 end
 events:SetScript("OnEvent", function(_, event, unit, _, spell)
+  if not ns.on("recharges") then return end
   if event == "PLAYER_LOGIN" then
     settings()
     started = GetTime() + LOGIN_DELAY
@@ -241,6 +242,7 @@ end
 
 -- Recette suivie du perso joué : { ready, mute, … } ou nil (fenêtre Métiers).
 function ns.cooldownEntry(name)
+  if not ns.on("recharges") then return nil end
   local list = mine()
   return list and list[name]
 end
@@ -249,6 +251,7 @@ ns.cooldownLeft = left
 
 -- /wp cd [on | off] : recettes suivies de tous les persos, ou rappels activés / coupés.
 function ns.cooldownCommand(arg)
+  if not ns.on("recharges") then return ns.moduleOff("recharges") end
   if arg == "on" or arg == "off" then
     ns.setCooldownOption("alerts", arg == "on")
     say("rappels des recettes à temps de recharge " .. (arg == "on" and "activés." or "coupés."))

@@ -673,6 +673,7 @@ local function diagnose()
 end
 
 function ns.gatherCommand(arg)
+  if not ns.on("recolte") then return ns.moduleOff("recolte") end
   if arg == "test" then
     diagnose()
     return
@@ -705,6 +706,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "ADDON_LOADED", "UNIT_SPELLCAST_SENT", "UNI
   events:RegisterEvent(e)
 end
 events:SetScript("OnEvent", function(_, event, unit, a, b, c)
+  if not ns.on("recolte") then return end
   if event == "UNIT_SPELLCAST_SENT" then
     if unit ~= "player" then return end
     -- Interface actuelle : (unité, cible, cast, sort) ; ancienne : (unité, nom du sort, rang, cible).

@@ -600,6 +600,7 @@ local function createWindow()
 end
 
 function ns.toggleTrade(name)
+  if not ns.on("metiers") then return ns.moduleOff("metiers") end
   if not window then createWindow() end
   if name then profession, selected = name, nil end
   if window:IsShown() and not name then window:Hide() else window:Show(); ns.refreshTrade() end
@@ -681,6 +682,7 @@ events:SetScript("OnEvent", function(_, event)
     waiting[kind] = nil
     local ok, err = pcall(readWindow, kind)
     if not ok then ns.tradeError = tostring(err) end
+    if not ns.on("metiers") then return end  -- recettes lues pour le site, mais ni bouton ni fenêtre
     for _, name in ipairs(kind == "craft" and { "CraftFrame" } or { "ProfessionsFrame", "TradeSkillFrame" }) do
       local parent = _G[name]
       if parent then

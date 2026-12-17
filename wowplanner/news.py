@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 17), "1.15.0", None, (
+        "Modules : chaque partie de l'addon peut être coupée (quêtes de donjon, Commerce, suivi des métiers, panneau "
+        "de l'HdV, points de récolte, durée des vols, recettes à temps de recharge). Réglages → Modules, ou "
+        "<code>/wp module recolte off</code> ; un module coupé disparaît aussi des onglets. Pris en compte partout "
+        "au <code>/reload</code>.",
+    )),
     News(date(2026, 12, 12), "1.14.0", None, (
         "Rappels recette par recette : chaque recette à temps de recharge a sa case, dans les Réglages (tous tes persos) "
         "ou dans le détail de la recette, fenêtre Métiers.",

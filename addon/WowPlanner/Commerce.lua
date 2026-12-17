@@ -424,6 +424,7 @@ local function createWindow()
 end
 
 function ns.toggleCommerce()
+  if not ns.on("commerce") then return ns.moduleOff("commerce") end
   if not window then createWindow() end
   if window:IsShown() then window:Hide() else window:Show(); render() end
 end
@@ -434,6 +435,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("QUEST_PROGRESS")
 events:RegisterEvent("QUEST_ACCEPTED")
 events:SetScript("OnEvent", function(_, event)
+  if not ns.on("commerce") then return end
   if event == "QUEST_PROGRESS" then
     pcall(onProgress)
   elseif C_Timer and C_Timer.After then  -- objectifs de la quête remplis un instant après l'acceptation

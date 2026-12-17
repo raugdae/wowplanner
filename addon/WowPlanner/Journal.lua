@@ -1113,6 +1113,7 @@ local function createWindow()
 end
 
 function ns.toggleQuests()
+  if not ns.on("quetes") then return ns.moduleOff("quetes") end
   if not window then createWindow() end
   if window:IsShown() then
     window:Hide()
