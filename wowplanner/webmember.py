@@ -32,8 +32,8 @@ from .recipes import normalize
 from .roles import LABELS, ROLES
 from .webrecipes import recipe_card
 from .webui import (
-    _VIEWER, CLASS_COLORS, FILTER_SCRIPT, PAGE_TABS_SCRIPT, QUALITY_COLORS, avatar_html, class_span, esc, login_url, page,
-    page_tabs,
+    _VIEWER, CLASS_COLORS, FILTER_SCRIPT, PAGE_TABS_SCRIPT, QUALITY_COLORS, SORT_SCRIPT, avatar_html, class_span, esc, login_url,
+    page, page_tabs,
 )
 from .webauth import unsign
 
@@ -907,7 +907,7 @@ nettoyage des persos Discord introuvables et toutes les recettes. Elle tourne au
             )
             search = normalize(" ".join([c.name, owner, class_label(c.wow_class)]))
             rows.append(
-                f'<tr data-search="{esc(search)}"><td><a class="who-cell" href="/perso/{c.id}">{avatar_html(c)}'
+                f'<tr data-search="{esc(search)}"><td data-v="{esc(c.name)}"><a class="who-cell" href="/perso/{c.id}">{avatar_html(c)}'
                 f'<b>{esc(c.name)}</b></a></td><td>{esc(owner)}</td><td class="num">{c.level or ""}</td>'
                 f"<td>{class_span(c)}</td>"
                 f'<td><form method="post" action="/admin/persos/{c.id}/role" class="inline">{csrf}'
@@ -920,8 +920,10 @@ nettoyage des persos Discord introuvables et toutes les recettes. Elle tourne au
             )
         table = (
             '<div class="filters"><input id="q" type="search" placeholder="Chercher un perso, un joueur, une classe…" '
-            'autocomplete="off"></div><div class="table-wrap"><table><thead><tr><th>Perso</th><th>Joueur</th>'
-            '<th class="num">Niv.</th><th>Classe</th><th>Rôle préféré</th><th>Origine</th><th></th></tr></thead>'
+            'autocomplete="off"></div><div class="table-wrap"><table class="sortable"><thead><tr>'
+            '<th data-sort="text">Perso</th><th data-sort="text">Joueur</th><th class="num" data-sort="num">Niv.</th>'
+            '<th data-sort="text">Classe</th><th data-sort="text">Rôle préféré</th><th data-sort="text">Origine</th>'
+            '<th></th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>'
             if rows else '<p class="empty">Aucun perso déclaré.</p>'
         )
@@ -998,7 +1000,7 @@ prévenus sur Discord) et retirer un inscrit, {discord_too}.</p>
 <h1 class="title">Administration</h1>
 <p class="sub">{intro}</p>
 {page_tabs(shown, "Administration")}"""
-        return self._render(request, "Administration", "", body, LOOKUP_SCRIPT + FILTER_SCRIPT + PAGE_TABS_SCRIPT)
+        return self._render(request, "Administration", "", body, LOOKUP_SCRIPT + FILTER_SCRIPT + SORT_SCRIPT + PAGE_TABS_SCRIPT)
 
     def _delegations_html(self, delegations: list, member_ids: list[int], names: dict[int, str], me: int) -> str:
         """Section « Droits confiés » (admins du serveur seulement) : qui a quels droits, en confier, en retirer."""

@@ -1775,6 +1775,7 @@ def test_member_pages_events_and_characters(tmp_path):
     # Administration.
     status, text = got["admin"]
     assert status == 200 and "Persos des membres" in text and "Membre123" in text and "Hollie Tétine" in text
+    assert '<table class="sortable">' in text and 'data-sort="num">Niv.</th>' in text and "table.sortable" in text  # tri par colonne
     # Un membre du serveur Discord jamais vu par le bot est proposé (ajout de perso et droits confiés).
     assert text.count('<option value="789">JamaisVu</option>') == 2 and "tous les membres du serveur Discord" in text
     assert ("sync", me) in calls and "Synchro complète lancée" in got["admin_after_sync"][1]

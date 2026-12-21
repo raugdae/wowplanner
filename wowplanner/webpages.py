@@ -44,6 +44,7 @@ from .webui import (
     COPY_SCRIPT,
     DUNGEON_SCRIPT,
     FILTER_SCRIPT,
+    SORT_SCRIPT,
     FOLD_BUTTONS,
     GEAR_SCRIPT,
     PAGE_TABS_SCRIPT,
@@ -82,29 +83,30 @@ class GuildPages:
             rows.append(
                 f'<tr data-search="{esc(search)}" data-classe="{esc(c.wow_class)}" '
                 f'data-role="{" ".join(roles_for(c.wow_class))}" data-metier="{" ".join(c.professions)}">'
-                f'<td><a class="who-cell" href="/perso/{c.id}">{avatar_html(c)}<b>{esc(c.name)}</b></a></td>'
+                f'<td data-v="{esc(c.name)}"><a class="who-cell" href="/perso/{c.id}">{avatar_html(c)}<b>{esc(c.name)}</b></a></td>'
                 f'<td class="num">{c.level or ""}</td>'
                 f"<td>{class_span(c)}</td><td>{esc(race_label(c.race))}</td>"
-                f"<td>{roles_html(c)}</td>{professions_cells(c)}</tr>"
+                f'<td data-v="{esc(LABELS.get(c.preferred_role or "", ""))}">{roles_html(c)}</td>{professions_cells(c)}</tr>'
             )
         options = lambda items: "".join(f'<option value="{esc(k)}">{esc(v)}</option>' for k, v in items)  # noqa: E731
         body = f"""
 <h1 class="title">Guilde</h1>
-<p class="sub"><span id="count">{len(characters)}</span> perso(s) du serveur, par ordre alphabétique · ⭐ rôle préféré</p>
+<p class="sub"><span id="count">{len(characters)}</span> perso(s) du serveur · clique sur un titre de colonne pour trier · ⭐ rôle préféré</p>
 <div class="filters">
   <input id="q" type="search" placeholder="Chercher un perso, une classe, une race…" autocomplete="off">
   <select data-filter="classe"><option value="">Toutes les classes</option>{options(sorted(((k, v[0]) for k, v in CLASSES.items()), key=lambda kv: normalize(kv[1])))}</select>
   <select data-filter="role"><option value="">Tous les rôles</option>{options((r, LABELS[r]) for r in ROLES)}</select>
   <select data-filter="metier"><option value="">Tous les métiers</option>{options(sorted(((k, v[0]) for k, v in PROFESSIONS.items()), key=lambda kv: normalize(kv[1])))}</select>
 </div>
-<div class="table-wrap"><table>
-<thead><tr><th>Perso</th><th class="num">Niv.</th><th>Classe</th><th>Race</th><th>Rôles</th>
+<div class="table-wrap"><table class="sortable">
+<thead><tr><th data-sort="text">Perso</th><th class="num" data-sort="num">Niv.</th><th data-sort="text">Classe</th>
+<th data-sort="text">Race</th><th data-sort="text">Rôles</th>
 <th colspan="2">Métiers principaux</th>{"".join(
-    f'<th class="sec{" split" if i == 0 else ""}">{esc(profession_label(p))}</th>' for i, p in enumerate(SECONDARY_PROFESSIONS)
+    f'<th class="sec{" split" if i == 0 else ""}" data-sort="num">{esc(profession_label(p))}</th>' for i, p in enumerate(SECONDARY_PROFESSIONS)
 )}</tr></thead>
 <tbody>{"".join(rows) or f'<tr><td colspan="{7 + len(SECONDARY_PROFESSIONS)}" class="empty">Aucun perso déclaré.</td></tr>'}</tbody>
 </table></div>"""
-        return page("Guilde", "persos", body, FILTER_SCRIPT)
+        return page("Guilde", "persos", body, FILTER_SCRIPT + SORT_SCRIPT)
 
     async def character(self, request: web.Request) -> web.Response:
         gid = self.site._scope()

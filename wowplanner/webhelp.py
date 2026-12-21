@@ -354,7 +354,9 @@ confirmation avant.</li>
     ("metiers", "Ses métiers et leur niveau (sur 300)."),
 ])}
 <p>Les filtres se combinent : par exemple « Prêtre » + « Heal » montre les prêtres soigneurs. Le nombre de persos
-affichés est rappelé sous le titre. Le ⭐ dans la colonne Rôles indique le rôle préféré du joueur.</p>"""),
+affichés est rappelé sous le titre. Le ⭐ dans la colonne Rôles indique le rôle préféré du joueur.</p>
+<p><b>Trier</b> : clique sur un titre de colonne (niveau, classe, cuisine…), et une deuxième fois pour inverser l'ordre.
+Pratique pour trouver des persos proches de ton niveau.</p>"""),
         Section("fiche", "La fiche d'un perso", f"""
 <p>La fiche reprend ce que montre le jeu : l'équipement porté autour du personnage, et ses caractéristiques à côté.
 Les infos viennent de l'<b>armurerie Blizzard</b> et sont relues chaque nuit.</p>

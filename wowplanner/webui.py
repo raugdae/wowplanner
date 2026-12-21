@@ -209,6 +209,62 @@ FILTER_SCRIPT = """
 </script>
 """
 
+# Tri par colonne : <table class="sortable"> et <th data-sort="text"> ou "num". La valeur triée est le data-v de la
+# case, sinon le choix de son menu, sinon son texte. Les cases sans valeur restent en bas dans les deux sens, et à
+# égalité les lignes gardent l'ordre de départ. Le tri est retenu le temps de l'onglet (une action recharge la page).
+SORT_SCRIPT = """
+<script>
+(() => {
+  document.querySelectorAll("table.sortable").forEach((table, index) => {
+    const body = table.tBodies[0];
+    const rows = [...body.rows];
+    const heads = [...table.tHead.rows[0].cells];
+    const key = `sort:${location.pathname}:${index}`;
+    const value = (row, col, num) => {
+      const cell = row.cells[col];
+      if (!cell) return null;
+      const select = cell.querySelector("select");
+      const text = (cell.dataset.v ?? (select ? (select.value && select.selectedOptions[0].text) : cell.textContent)).trim();
+      if (!num) return text || null;
+      return text === "" || isNaN(text) ? null : Number(text);
+    };
+    function sort(th, dir) {
+      const num = th.dataset.sort === "num";
+      const col = heads.slice(0, heads.indexOf(th)).reduce((n, h) => n + h.colSpan, 0);
+      const keyed = rows.map(row => [value(row, col, num), row]);
+      keyed.sort(([a], [b]) => {
+        if (a === null || b === null) return (a === null) - (b === null);
+        return dir * (num ? a - b : a.localeCompare(b, "fr", {sensitivity: "base"}));
+      });
+      body.append(...keyed.map(k => k[1]));
+      heads.forEach(h => h.removeAttribute("aria-sort"));
+      th.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending");
+    }
+    heads.filter(th => th.dataset.sort).forEach(th => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "sort";
+      button.title = "Trier par cette colonne";
+      button.append(...th.childNodes);
+      th.append(button);
+      button.addEventListener("click", () => {
+        const now = th.getAttribute("aria-sort");
+        // Premier clic : A → Z pour un texte, du plus haut au plus bas pour un nombre.
+        const dir = now ? (now === "ascending" ? -1 : 1) : (th.dataset.sort === "num" ? -1 : 1);
+        sort(th, dir);
+        try { sessionStorage.setItem(key, JSON.stringify([heads.indexOf(th), dir])); } catch (e) {}
+      });
+    });
+    try {
+      const [i, dir] = JSON.parse(sessionStorage.getItem(key)) || [];
+      if (heads[i]?.dataset.sort) sort(heads[i], dir);
+    } catch (e) {}
+  });
+})();
+</script>
+"""
+
+
 def page_tabs(tabs: list[tuple[str, str, str]], label: str = "Sections de la page", default: str | None = None) -> str:
     """Onglets d'une page longue : [(clé, libellé HTML, contenu HTML)]. L'onglet ouvert suit l'adresse (#quetes),
     pour qu'un lien ouvre le bon ; sinon `default`, sinon le premier. Sans JavaScript, tout s'affiche à la suite avec

@@ -375,8 +375,8 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   puis la suivante, en achetant au marchand les composants qu'il vend (fioles…), le reste vendu brut. Elle montre le
   gain du plan, chaque étape (objets vendus, achats, valeur du stock utilisé) et chaque recette prise seule (une
   même plante sert parfois à plusieurs recettes). Par exemple : vendre ses Pacifiques, ou en faire des potions ?
-- **Guilde** : tableau de tous les persos du serveur par ordre alphabétique (classe, race, rôles, métiers et
-  niveaux), recherche et filtres par classe, rôle ou métier ;
+- **Guilde** : tableau de tous les persos du serveur (classe, race, rôles, métiers et niveaux), tri par colonne
+  (clic sur son titre, aussi dans le tableau des persos de la page Administration), recherche et filtres par classe, rôle ou métier ;
 - **fiche d'un perso** : façon fiche du jeu, son **équipement** autour de son rendu en pied (icônes, infobulles,
   enchantements) et ses **caractéristiques** (chacune expliquée au survol ou au toucher : à quoi elle sert, avec une
   remarque selon la classe du perso, ex. « Force : inutile pour un Mage »), avec les **stats à pousser en priorité** pour sa spé (devinée d'après
