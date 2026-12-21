@@ -613,6 +613,12 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   Métiers et Commerce, et deux nouvelles (Hôtel des ventes : le panneau de l'HdV avec ses listes, même HdV fermé ;
   Récolte : points notés, options, ressources de la zone) deviennent des onglets : une rangée d'onglets se colle sous
   la fenêtre ouverte, un clic ouvre l'autre au même endroit ; « Réglages » ouvre la page des options.
+- **Vols et transports** (`webflights.py`, `travel.py`) : carte d'Azeroth où l'on clique un départ et une arrivée (ou deux
+  listes de choix), par faction : durée du vol, sinon trajet le plus rapide avec bateaux, zeppelins, navires volants et
+  marche. Durée exacte si la guilde a chronométré le vol avec l'addon, sinon estimée (≈) d'après la longueur de son tracé.
+  Tableau des transports : traversée et fréquence, approximatives. Carte et données : `tools/travel_map.py` (fichiers de
+  Forever via wago.tools → `static/travel/`), à relancer si un patch ajoute des vols ; une nouvelle ligne de bateau ou de
+  zeppelin s'ajoute dans sa table `LINES`.
 - **Client** `client/wowplanner_client.py` (Python, sans dépendance, fenêtre tkinter, Windows et macOS) : installe
   l'addon dans le dossier du jeu choisi et le met à jour depuis le site (`/api/addon/version`, vérifié avec les prix :
   si la version du `.toc` du site est plus récente, il télécharge `/api/addon/zip`, contrôle son SHA-256 et son contenu

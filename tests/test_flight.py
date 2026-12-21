@@ -174,5 +174,40 @@ def test_site_shares_flight_times(tmp_path):
     status, page = got["page"]
     assert status == 200 and "Kalimdor" in page and "Royaumes de l&#x27;Est" in page and "3 min 08" in page
     status, page = got["search"]
-    assert "Ratchet" in page and "Forgefer, Dun Morogh" not in page
+    listed = page[page.index('id="chronos"'):]  # la carte, elle, garde tous les maîtres de vol
+    assert "Ratchet" in listed and "Forgefer, Dun Morogh" not in listed
+    assert "travel-data" in page and "≈ 6 min" in page  # carte et fréquence des transports
     db.close()
+
+
+def test_travel_map_uses_recorded_flights():
+    from wowplanner.travel import TAXI_SPEED, faction_of, map_data, travel
+
+    def row(origin, dest, seconds):
+        return {"origin": origin, "dest": dest, "seconds": seconds}
+
+    data = travel()
+    nodes = data["nodes"]
+    yards = {(f["from"], f["to"]): f["yards"] for f in data["flights"]}
+    for f in data["flights"]:
+        assert str(f["from"]) in nodes and str(f["to"]) in nodes and len(f["line"]) >= 2
+    for n in nodes.values():
+        assert 0 <= n["x"] <= data["w"] and 0 <= n["y"] <= data["h"], n
+    for line in data["lines"]:  # tous les arrêts existent ; cycle de quelques minutes
+        assert all(str(i) in nodes and nodes[str(i)]["faction"] & line["faction"] for s in line["stops"] for i in s["nodes"])
+        assert 240 <= line["period"] <= 600
+
+    plain = {(a, b): (s, known) for a, b, s, known, _ in map_data([])["flights"]}
+    assert plain[(2, 6)] == (round(yards[(2, 6)] / TAXI_SPEED), 0)
+    # Nom français (accents, casse et apostrophe libres) ou anglais ; une ville neutre a un maître de vol par faction.
+    got = map_data([row("Hurlevent, Elwynn", "forgefer, dun morogh", 200), row("Stormwind, Elwynn", "Darkshire, Duskwood", 90),
+                    row("Gadgetzan, Tanaris", "Nulle part", 50)])
+    times = {(a, b): (s, known) for a, b, s, known, _ in got["flights"]}
+    assert times[(2, 6)] == (200, 1) and times[(2, 12)] == (90, 1) and times[(6, 2)][1] == 0
+    assert got["recorded"] == {"2>6": 200, "2>12": 90}
+    # Assez de vols directs chronométrés : leur vitesse sert aux estimations.
+    direct = [k for k in yards if k[0] == 6 and nodes[str(k[1])]["faction"] == 1][:4]
+    rows = [row(nodes[str(a)]["name"], nodes[str(b)]["name"], round(yards[(a, b)] / 16)) for a, b in direct]
+    times = {(a, b): s for a, b, s, _, _ in map_data(rows)["flights"]}
+    assert times[(2, 6)] == pytest.approx(yards[(2, 6)] / 16, rel=0.02)
+    assert faction_of([]) == 1 and faction_of(["orc", "humain", "troll"]) == 2

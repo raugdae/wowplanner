@@ -41,7 +41,7 @@ addon/WowPlanner/      addon WoW (Lua)
 client/                client local Windows/macOS
 deploy/                wowplanner.service (systemd), backup-nas.sh (+ .conf.example)
 tools/                 scripts annexes : addon_dungeons.py, combat_demo.py (démo journaux, port 8767),
-                       aide/ (demo_build, demo_server, captures Playwright), cartes/icônes/loot wiki
+                       aide/ (demo_build, demo_server, captures Playwright), cartes/icônes/loot wiki, travel_map.py (page Vols)
 tests/                 pytest
 ```
 
@@ -50,7 +50,7 @@ tests/                 pytest
 ```powershell
 python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt pytest
+pip install -r requirements.txt pytest lupa   # lupa : tests de l'addon (sautés sans lui)
 python -m pytest
 python -m wowplanner          # nécessite un .env (DISCORD_TOKEN au minimum)
 python -m wowplanner.armory_probe "Nom Perso"   # test des clés Blizzard

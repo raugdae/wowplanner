@@ -758,7 +758,7 @@ class Sync:
         """Installe la dernière version du client si GitHub en a une plus récente. True si le client doit redémarrer."""
         self.last_client_check = time.time()
         try:
-            found = release_asset(json.loads(fetch(RELEASES_API, "application/vnd.github+json", 1_000_000)))
+            found = release_asset(json.loads(fetch(RELEASES_API, "application/vnd.github+json", 1_000_000)), sys.platform)
         except (ApiError, ValueError):
             return False  # GitHub injoignable : on réessaiera plus tard, sans encombrer le journal
         if found is None or parse_version(found[0]) <= parse_version(VERSION):
@@ -774,7 +774,7 @@ class Sync:
         try:
             archive = fetch(url)
             check_digest(archive, digest)
-            target = apply_client_update(target, archive)
+            target = apply_client_update(target, archive, sys.platform)
         except (ApiError, ValueError, OSError, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
             self.log(f"Client non mis à jour : {exc}")
             return False
