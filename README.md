@@ -160,7 +160,7 @@ Raccourci pour les habitués : `/commander objet:… [quantite] [note]`, avec au
 ### 1. Créer le bot sur Discord
 
 1. Ouvre <https://discord.com/developers/applications> et clique sur **New Application**.
-2. Dans l'onglet **Bot**, clique sur **Reset Token** et copie le token. Aucun *Privileged Gateway Intent* n'est nécessaire.
+2. Dans l'onglet **Bot**, clique sur **Reset Token** et copie le token. Coche aussi **Server Members Intent** (*Privileged Gateway Intents*) pour que la page Administration du site propose tous les membres du serveur ; sans cette option, le bot marche, mais la liste se limite aux joueurs qu'il a déjà vus.
 3. Dans l'onglet **OAuth2 → URL Generator**, coche les scopes `bot` et `applications.commands`, puis ces permissions :
    View Channel, **Manage Channels** (pour les salons vocaux des sorties), Send Messages, Embed Links, **Manage Messages** (pour garder le salon des sorties propre), Read Message History.
    Tu peux aussi utiliser directement le lien suivant, en remplaçant `CLIENT_ID` :
@@ -414,7 +414,8 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   changer leur rôle préféré, les **supprimer** ou en **ajouter** un à un membre (comme `/admin ajouter perso` et
   `/admin supprimer perso` : le membre est prévenu en MP). Sur la page Sorties, un admin peut annuler n'importe quelle
   sortie et retirer un inscrit. Le panneau de l'atelier reste à poster depuis Discord (`/admin atelier`), dans le
-  salon voulu.
+  salon voulu. Le choix du membre propose tout le serveur Discord (sans les bots) si **Server Members Intent** est
+  coché sur le portail développeur, sinon seulement les joueurs déjà vus par le bot.
   **Droits confiés** : un admin peut confier une partie de ces outils à un membre (raid lead, officier…) sans rien
   toucher sur Discord, en cochant *Persos des membres*, *Sorties* (annuler, retirer un inscrit, depuis le site
   seulement) et/ou *Synchro*. Le membre est prévenu en MP et ne voit que ses sections ; il ne peut pas confier de droits

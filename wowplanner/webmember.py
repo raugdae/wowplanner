@@ -862,7 +862,9 @@ l'artisan reçoit la commande en MP, et chacun peut répondre ici ou sur Discord
         tz = self.tz
         is_admin = RIGHT_DELEGATE in rights
         delegations = site.db.delegations(gid) if is_admin else []
-        member_ids = site.db.guild_member_ids(gid)
+        # Choix d'un membre : tout le serveur Discord, sinon seulement les joueurs déjà vus par le bot.
+        everyone = await backend.guild_members() if RIGHT_PERSOS in rights or is_admin else None
+        member_ids = site.db.guild_member_ids(gid) if everyone is None else list(everyone)
         characters = (
             sorted(site.db.guild_characters(gid), key=lambda c: c.name.lower()) if RIGHT_PERSOS in rights else []
         )
@@ -930,6 +932,11 @@ nettoyage des persos Discord introuvables et toutes les recettes. Elle tourne au
         )
 
         # --- Ajouter un perso à un membre
+        members_hint = (
+            "La liste montre tous les membres du serveur Discord." if everyone is not None else
+            "La liste ne montre que les joueurs déjà vus par le bot (commande du bot, sortie, perso déclaré) : pour avoir "
+            "tout le serveur, coche <b>Server Members Intent</b> sur le portail développeur de Discord (onglet Bot)."
+        )
         members = sorted(member_ids, key=lambda uid: normalize(names.get(uid, "")))
         member_options = "".join(f'<option value="{uid}">{esc(names.get(uid, str(uid)))}</option>' for uid in members)
         strict = backend.armory_enabled
@@ -950,8 +957,7 @@ placeholder="Prénom Nom (ex. Grommash Hurlenfer)" data-armory="{int(strict)}"><
 {manual}
 <label>Rôle préféré<select id="new-role" name="role">{roles}</select></label>
 <div><button id="new-submit" class="act primary"{" disabled" if strict else ""}>Ajouter pour ce membre</button></div>
-<p class="hint wide">Comme <code>/admin ajouter perso</code> : le membre est prévenu en MP. La liste montre les membres
-déjà vus par le bot (inscrits à une sortie, persos déclarés, connectés au site).</p>
+<p class="hint wide">Comme <code>/admin ajouter perso</code> : le membre est prévenu en MP. {members_hint}</p>
 </form>"""
 
         persos_html = f"""<section class="card admin-sec"><h2>👥 Persos des membres</h2>

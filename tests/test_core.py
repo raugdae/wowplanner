@@ -1627,8 +1627,11 @@ def test_member_pages_events_and_characters(tmp_path):
         def last_sync(self):
             return None
 
+        async def guild_members(self):
+            return {me: "Membre123", organizer: "Membre456", 789: "JamaisVu"}
+
         async def member_names(self, ids):
-            return {i: f"Membre{i}" for i in ids}
+            return {i: "JamaisVu" if i == 789 else f"Membre{i}" for i in ids}
 
         def match_instance(self, *names):
             return "Deadmines" if "The Deadmines" in names else None
@@ -1772,6 +1775,8 @@ def test_member_pages_events_and_characters(tmp_path):
     # Administration.
     status, text = got["admin"]
     assert status == 200 and "Persos des membres" in text and "Membre123" in text and "Hollie Tétine" in text
+    # Un membre du serveur Discord jamais vu par le bot est proposé (ajout de perso et droits confiés).
+    assert text.count('<option value="789">JamaisVu</option>') == 2 and "tous les membres du serveur Discord" in text
     assert ("sync", me) in calls and "Synchro complète lancée" in got["admin_after_sync"][1]
     assert got["admin_refused"][0] == 403 and "Gérer le serveur" in got["admin_refused"][1]
     # Droits confiés : section réservée aux admins, avec la délégation existante et ses cases cochées.
@@ -1962,6 +1967,63 @@ def test_web_bridge_rules(tmp_path):
         assert bridge.match_instance("The Deadmines", "Les Mortemines") == "Deadmines"
         assert bridge.match_instance("Sunken Temple", "Temple englouti") == "Temple of Atal'Hakkar (Sunken Temple)"
         assert bridge.match_instance("Nowhere") is None
+
+    asyncio.run(scenario())
+    db.close()
+
+
+def test_bridge_lists_all_discord_members(tmp_path):
+    """Liste des membres : tout le serveur (page par page, sans les bots) ; None si Discord refuse."""
+    import asyncio
+    from types import SimpleNamespace
+
+    import discord
+
+    from wowplanner.cogs.webbridge import GUILD_MEMBERS_PAGE, WebBridge
+    from wowplanner.db import Database
+    from wowplanner.webmember import WebUser
+
+    db = Database(tmp_path / "t.db")
+    everyone = [{"user": {"id": str(i), "username": f"u{i}"}} for i in range(1, GUILD_MEMBERS_PAGE + 3)]
+    everyone[0]["nick"] = "Raug"
+    everyone[1]["user"]["global_name"] = "Autre"
+    everyone[2]["user"]["bot"] = True
+    calls, allowed = [], [False]
+
+    class FakeHTTP:
+        async def get_members(self, guild_id, limit, after):
+            calls.append(after)
+            if not allowed[0]:
+                raise discord.Forbidden(SimpleNamespace(status=403, reason="Forbidden"), "Missing Access")
+            return [m for m in everyone if int(m["user"]["id"]) > (after or 0)][:limit]
+
+    class FakeGuild:
+        def get_member(self, user_id):
+            return SimpleNamespace(display_name=f"M{user_id}", guild_permissions=SimpleNamespace(manage_guild=user_id == 1))
+
+    async def send(text):
+        pass
+
+    bot = SimpleNamespace(
+        db=db, config=SimpleNamespace(timezone=PARIS), http=FakeHTTP(), website=SimpleNamespace(guild_id=lambda: 42),
+        get_guild=lambda gid: FakeGuild(), get_user=lambda uid: SimpleNamespace(id=uid, send=send),
+    )
+    bridge = WebBridge(bot)
+
+    async def scenario():
+        assert await bridge.guild_members() is None
+        allowed[0] = True  # option cochée sur le portail : pris en compte tout de suite
+        calls.clear()
+        members = await bridge.guild_members()
+        assert calls == [None, GUILD_MEMBERS_PAGE] and len(members) == GUILD_MEMBERS_PAGE + 1
+        assert (members[1], members[2], members[4]) == ("Raug", "Autre", "u4") and 3 not in members
+        await bridge.guild_members()
+        assert len(calls) == 2  # gardé en mémoire
+        assert await bridge.member_names([2]) == {2: "Autre"}
+        # Droits confiés à un membre que le bot n'a jamais vu.
+        assert db.guild_member_ids(42) == []
+        assert "**Autre**" in await bridge.set_delegation(WebUser(1, "Raug"), 2, {"sorties"})
+        assert db.delegation_rights(42, 2) == {"sorties"}
 
     asyncio.run(scenario())
     db.close()

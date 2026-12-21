@@ -49,6 +49,9 @@ MANAGE_CACHE_SECONDS = 300
 ADMIN_CACHE_SECONDS = 300
 # Pseudos des membres (page d'administration).
 NAME_CACHE_SECONDS = 3600
+# Liste complète des membres du serveur (choix du membre dans la page d'administration).
+GUILD_MEMBERS_CACHE_SECONDS = 300
+GUILD_MEMBERS_PAGE = 1000  # maximum de Discord par requête
 
 
 class WebBridge(commands.Cog):
@@ -60,6 +63,7 @@ class WebBridge(commands.Cog):
         self._managers: dict[tuple[int, int], tuple[float, bool]] = {}
         self._admins: dict[int, tuple[float, tuple[bool, bool]]] = {}
         self._names: dict[int, tuple[float, str]] = {}
+        self._guild_members: tuple[float, dict[int, str]] | None = None
         # Dernière synchro lancée depuis le site : {"by", "started", "finished", "lines", "running"}.
         self.sync_state: dict[str, Any] | None = None
         self._sync_task: asyncio.Task | None = None
@@ -465,8 +469,9 @@ class WebBridge(commands.Cog):
         gid = self._guild_id()
         if member_id == user.id:
             raise ActionError("Tu as déjà tous les droits.")
-        if member_id not in self.db.guild_member_ids(gid):
-            raise ActionError("Ce membre n'est pas encore connu du bot (il doit s'être connecté au site ou inscrit à une sortie).")
+        # Jamais vu par le bot : accepté s'il est bien sur le serveur Discord.
+        if member_id not in self.db.guild_member_ids(gid) and (await self._status(member_id))[0] is not True:
+            raise ActionError("Ce membre est introuvable sur le serveur Discord.")
         wanted = frozenset(r for r in rights if r in RIGHTS)
         name = (await self.member_names([member_id]))[member_id]
         present, admin = await self._status(member_id)
@@ -491,6 +496,40 @@ class WebBridge(commands.Cog):
             f"Tout est sur la page Administration{where}.",
         )
         return f"✅ **{name}** : {labels}."
+
+    async def guild_members(self) -> dict[int, str] | None:
+        """Tous les membres du serveur Discord, sans les bots : {id: pseudo}. None si Discord refuse ou ne répond pas.
+
+        Appel direct à l'API : l'option « Server Members Intent » doit être cochée sur le portail Discord, mais le bot
+        ne la demande pas à la connexion (il démarre donc aussi sans elle).
+        """
+        now = time.monotonic()
+        if self._guild_members and now - self._guild_members[0] < GUILD_MEMBERS_CACHE_SECONDS:
+            return self._guild_members[1]
+        gid = self.bot.website.guild_id()
+        if gid is None:
+            return None
+        members: dict[int, str] = {}
+        after = None
+        try:
+            while True:
+                page = await self.bot.http.get_members(gid, GUILD_MEMBERS_PAGE, after)
+                for m in page:
+                    u = m["user"]
+                    if not u.get("bot"):
+                        members[int(u["id"])] = m.get("nick") or u.get("global_name") or u["username"]
+                if len(page) < GUILD_MEMBERS_PAGE:
+                    break
+                after = max(int(m["user"]["id"]) for m in page)
+        except discord.Forbidden:  # pas mis en cache : pris en compte dès que l'option est cochée
+            log.warning("Liste des membres refusée par Discord : coche « Server Members Intent » sur le portail (onglet Bot)")
+            return None
+        except discord.HTTPException as exc:
+            log.warning("Liste des membres indisponible : %s", exc)
+            return None
+        self._guild_members = (now, members)
+        self._names.update((uid, (now, name)) for uid, name in members.items())
+        return members
 
     async def member_names(self, user_ids: list[int]) -> dict[int, str]:
         """Pseudo de chaque membre sur le serveur (« a quitté le serveur » s'il n'y est plus)."""

@@ -47,6 +47,9 @@ class Backend:
     def last_sync(self):
         return time.time() - 5 * 3600
 
+    async def guild_members(self):
+        return dict(NAMES)
+
     async def member_names(self, ids):
         return {i: NAMES.get(i, f"Membre{i}") for i in ids}
 
