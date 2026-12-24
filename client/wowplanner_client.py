@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -454,9 +454,35 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "money": entry.get("money"), "updated_at": entry.get("updated"), "bags": counts(entry.get("bags")),
             "bank": counts(entry["bank"]) if isinstance(entry.get("bank"), dict) else None,
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
+            "spellbook": spellbook_payload(entry.get("spellbook")),
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
             "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "flights": flights_payload(db)}
+
+
+def _lua_list(value: Any) -> list[Any]:
+    """Liste Lua relue (liste, ou dict {1: …, 2: …} selon le lecteur de SavedVariables), dans l'ordre."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value[k] for k in sorted(value, key=lambda k: int(k) if str(k).isdigit() else 0)]
+    return []
+
+
+def spellbook_payload(raw: Any) -> dict[str, Any] | None:
+    """Grimoire d'un perso (me.spellbook = {ts, tabs = {{name, spells = {{id, n, r, p}}}}}) : {"ts", "tabs":
+    [{"name", "spells": [{"id", "name", "rank", "passive"}]}]} ; None si l'addon ne l'a pas encore lu."""
+    if not isinstance(raw, dict):
+        return None
+    tabs = []
+    for tab in _lua_list(raw.get("tabs")):
+        if not isinstance(tab, dict) or not tab.get("name"):
+            continue
+        spells = [{"id": s.get("id"), "name": s.get("n"), "rank": s.get("r"), "passive": bool(s.get("p"))}
+                  for s in _lua_list(tab.get("spells")) if isinstance(s, dict) and s.get("id") and s.get("n")]
+        if spells:
+            tabs.append({"name": str(tab["name"]), "spells": spells})
+    return {"ts": int(raw.get("ts") or 0), "tabs": tabs} if tabs else None
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:

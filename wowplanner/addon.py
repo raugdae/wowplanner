@@ -25,6 +25,7 @@ MAX_CHARACTERS = 60
 MAX_ITEMS = 3000
 MAX_RECIPES = 1500
 MAX_COUNT = 10_000_000
+MAX_SPELL_TABS, MAX_SPELLS = 20, 600
 
 # Noms des métiers dans les clients anglais (les noms français sont ceux de PROFESSIONS).
 _ENGLISH = {
@@ -70,6 +71,8 @@ class GameCharacter:
     bank_at: int | None = None
     professions: dict[str, int | None] | None = None  # clé de PROFESSIONS -> niveau ; None : pas relevés
     recipes: dict[str, list[GameRecipe]] | None = None  # clé de PROFESSIONS -> recettes ; None : jamais vues
+    # Grimoire : {"ts", "tabs": [{"name", "spells": [[id, nom, rang, passif]]}]} ; None : pas encore lu.
+    spellbook: dict[str, Any] | None = None
 
 
 def _int(value: Any, low: int = 0, high: int = MAX_COUNT) -> int | None:
@@ -131,8 +134,33 @@ def parse_inventory(payload: Any) -> list[GameCharacter]:
                                str(r.get("name") or "")[:120])
                     for r in items if isinstance(r, dict)
                 ]
+        c.spellbook = parse_spellbook(raw.get("spellbook"))
         found.append(c)
     return found
+
+
+def parse_spellbook(raw: Any) -> dict[str, Any] | None:
+    """Grimoire envoyé par le client : {"ts", "tabs": [{"name", "spells": [{"id", "name", "rank", "passive"}]}]},
+    réduit à {"ts", "tabs": [{"name", "spells": [[id, nom, rang, passif]]}]}. None si absent ou vide."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("tabs"), list):
+        return None
+    tabs, total = [], 0
+    for tab in raw["tabs"][:MAX_SPELL_TABS]:
+        if not isinstance(tab, dict) or not isinstance(tab.get("name"), str) or not isinstance(tab.get("spells"), list):
+            continue
+        spells = []
+        for s in tab["spells"]:
+            if total >= MAX_SPELLS:
+                break
+            spell_id = _int(s.get("id"), 1, 10_000_000) if isinstance(s, dict) else None
+            if not spell_id or not isinstance(s.get("name"), str) or not s["name"].strip():
+                continue
+            rank = s.get("rank") if isinstance(s.get("rank"), str) else None
+            spells.append([spell_id, s["name"].strip()[:80], (rank or "").strip()[:40] or None, bool(s.get("passive"))])
+            total += 1
+        if spells:
+            tabs.append({"name": tab["name"].strip()[:60], "spells": spells})
+    return {"ts": _int(raw.get("ts"), 0, 2**40) or 0, "tabs": tabs} if tabs else None
 
 
 def match_recipes(seen: list[GameRecipe], known: list[Any]) -> tuple[set[int], int]:

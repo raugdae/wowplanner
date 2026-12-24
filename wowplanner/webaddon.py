@@ -417,6 +417,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
                 bags=game.bags, bank=game.bank, bank_at=game.bank_at, professions=game.professions,
                 recipe_ids=recipe_ids,
             )
+            if game.spellbook:
+                db.store_game_spellbook(character.id, game.spellbook)
             updated.append(character.name)
         if updated:
             log.info("Addon : inventaire reçu pour %s (%s)", owner, ", ".join(updated))

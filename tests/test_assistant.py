@@ -259,7 +259,7 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     tools = {t["name"]: t for t in got["list"]["result"]["tools"]}
     assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "historique_prix", "mes_persos",
                           "inventaire", "metiers_rentables", "butin_donjon", "commerce_marchand", "recettes_guilde",
-                          "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte"}
+                          "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte", "fiche_perso"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
     price = got["call0"]["result"]
     assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"
@@ -277,4 +277,98 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     assert any(m.startswith("MCP : initialize (membre 77") for m in logged)
     assert not any(TOKEN in m for m in logged)  # jamais le jeton dans les logs
     assert db.assistant_token(UID)["last_used_at"] is not None
+    db.close()
+
+
+# Grimoire du jeu actuel (C_SpellBook) : deux onglets, deux rangs de Boule de feu (seul le plus haut est gardé), un
+# sort pas encore appris (ignoré) et un passif.
+SPELLBOOK_API = r"""
+Enum = { SpellBookSpellBank = { Player = 0 }, SpellBookItemType = { Spell = 1, FutureSpell = 2, Flyout = 3 } }
+BOOK = {
+  { name = "Général", items = { { 6603, "Attaque" } } },
+  { name = "Feu", items = { { 133, "Boule de feu", "Rang 1" }, { 143, "Boule de feu", "Rang 2" },
+    { 2136, "Trait de feu", "Rang 1", 2 }, { 11083, "Tir incendiaire", nil, 1, true } } },
+}
+local slots = {}
+for _, tab in ipairs(BOOK) do
+  tab.offset = #slots
+  for _, it in ipairs(tab.items) do slots[#slots + 1] = it end
+end
+C_SpellBook = {
+  GetNumSpellBookSkillLines = function() return #BOOK end,
+  GetSpellBookSkillLineInfo = function(i)
+    return { name = BOOK[i].name, itemIndexOffset = BOOK[i].offset, numSpellBookItems = #BOOK[i].items }
+  end,
+  GetSpellBookItemInfo = function(slot)
+    local it = slots[slot]
+    return { spellID = it[1], name = it[2], subName = it[3] or "", itemType = it[4] or 1, isPassive = it[5] or false }
+  end,
+}
+"""
+
+
+def test_character_sheet(tmp_path):
+    """fiche_perso : caractéristiques, équipement et talents de l'armurerie, sorts du grimoire lu en jeu (addon →
+    client → site)."""
+    from zoneinfo import ZoneInfo
+
+    from test_addon import client, lua_to_python, run_addon, to_lua
+    from wowplanner import assistant
+    from wowplanner.addon import parse_inventory
+
+    db, now = seeded(tmp_path)
+    ctx = assistant.Context(db, UID, 1, 2034, ZoneInfo("Europe/Paris"), now=now + 300)
+    elwyn = db.get_characters(UID)[0]
+
+    def run(name, **args):
+        return assistant.plain(assistant.call(ctx, name, args))
+
+    sheet = run("fiche_perso", perso="Elwyn")
+    assert "pas encore lus" in sheet["sorts"]
+
+    talents = [{"active": True, "specs": [
+        {"spec_id": 8, "name": "Feu", "points": 31, "talents": [[1, "Impact", 5, "Vos sorts de feu étourdissent."],
+                                                                  [2, "Combustion", 1, "Critique garanti."]]},
+        {"spec_id": 237, "name": "Arcanes", "points": 20, "talents": [[3, "Concentration", 0, "…"]]}]}]
+    stats = {"health": 3200, "intellect": 210, "spell_power": 420, "spell_crit": 8.25, "spell_hit": 16.0,
+             "power": 5200, "power_name": "Mana"}
+    equipment = [{"slot": "HEAD", "id": 16914, "name": "Couronne de Netherwind", "quality": "EPIC", "ilvl": 76,
+                  "lines": [["type", "Tête · Tissu"], ["stat", "+16 Intelligence"], ["enchant", "+8 Puissance"],
+                            ["flavor", "…"]]}]
+    db.set_armory_look(elwyn.id, 60, None, None, talents, stats, equipment)
+    db.conn.execute("UPDATE characters SET armory_synced_at = ? WHERE id = ?", (now, elwyn.id))
+    db.conn.commit()
+
+    # Le grimoire lu par l'addon, relu par le client, reçu par le site.
+    lua = run_addon(None, SPELLBOOK_API)
+    g = lua.globals()
+    g.fire("ADDON_LOADED", "WowPlanner")
+    g.fire("PLAYER_LOGIN")
+    saved = "WowPlannerDB = " + to_lua(lua_to_python(g.WowPlannerDB)) + "\n"
+    (sent,) = client.inventory_payload(client.parse_lua_assignments(saved))["characters"]
+    assert [t["name"] for t in sent["spellbook"]["tabs"]] == ["Général", "Feu"]
+    (game,) = parse_inventory({"characters": [sent]})
+    db.store_game_spellbook(elwyn.id, game.spellbook)
+
+    sheet = run("fiche_perso", perso="Elwyn")
+    assert sheet["niveau"] == 60 and sheet["armurerie"]["il_y_a"] == "5 min"
+    assert sheet["specialisation"]["nom"] == "Feu" and sheet["specialisation"]["toucher_au_cap"] is True
+    assert sheet["specialisation"]["priorites_de_stats"][0] == "Toucher"
+    stats = sheet["caracteristiques"]
+    assert stats["Points de vie"] == 3200 and stats["Critique (sorts)"] == "8.25 %" and stats["Ressource (Mana)"] == 5200
+    (head,) = sheet["equipement"]
+    assert head["emplacement"] == "Tête" and head["niveau_objet"] == 76
+    assert head["effets"] == ["+16 Intelligence", "+8 Puissance"]
+    (group,) = sheet["talents"]
+    fire, arcane = group["arbres"]
+    assert fire["arbre"] == "Feu" and fire["points"] == 31 and [t["nom"] for t in fire["talents"]] == ["Impact", "Combustion"]
+    assert "talents" not in arcane  # aucun talent choisi
+    general, fire_tab = sheet["sorts"]
+    assert fire_tab["onglet"] == "Feu"
+    assert [(s["nom"], s.get("rang")) for s in fire_tab["sorts"]] == [("Boule de feu", "Rang 2"), ("Tir incendiaire", None)]
+    assert fire_tab["sorts"][1]["passif"] is True and fire_tab["sorts"][0]["id"] == 143
+    assert list(run("fiche_perso", perso="Elwyn", partie="talents")) == [
+        "perso", "classe", "race", "niveau", "armurerie", "specialisation", "talents", "note"]
+    with pytest.raises(assistant.ToolError, match="introuvable"):
+        run("fiche_perso", perso="Grom")
     db.close()

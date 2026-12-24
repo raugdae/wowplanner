@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 24), "1.16.0", "1.12.0", (
+        "Sorts de tes persos : l'addon lit le grimoire (sorts appris, par onglet, le plus haut rang de chacun) à la "
+        "connexion et à la déconnexion ; le client l'envoie au site.",
+        "Conseiller IA : outil fiche_perso, avec les caractéristiques, l'équipement porté, les talents (et leur "
+        "effet), la spé et ses priorités de stats, et les sorts appris : pour parler équipement, talents ou rotation.",
+    )),
     News(date(2026, 12, 17), "1.15.0", None, (
         "Modules : chaque partie de l'addon peut être coupée (quêtes de donjon, Commerce, suivi des métiers, panneau "
         "de l'HdV, points de récolte, durée des vols, recettes à temps de recharge). Réglages → Modules, ou "

@@ -286,6 +286,12 @@ CREATE TABLE IF NOT EXISTS game_items (
     bank         INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (character_id, item_id)
 ) WITHOUT ROWID;
+-- Addon WoW : grimoire d'un perso (addon.parse_spellbook, JSON), relu à chaque connexion et déconnexion.
+CREATE TABLE IF NOT EXISTS game_spellbook (
+    character_id INTEGER PRIMARY KEY REFERENCES characters (id) ON DELETE CASCADE,
+    read_at      INTEGER NOT NULL,
+    data         TEXT    NOT NULL
+);
 -- Addon WoW : recettes vues dans la fenêtre de métier en jeu (gardées quand l'armurerie remplace les siennes).
 CREATE TABLE IF NOT EXISTS game_recipes (
     character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -1831,6 +1837,24 @@ class Database:
                 self.conn.executemany(
                     "INSERT OR IGNORE INTO character_recipes (character_id, recipe_id) VALUES (?, ?)", rows
                 )
+
+    def store_game_spellbook(self, character_id: int, spellbook: dict[str, Any]) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT OR REPLACE INTO game_spellbook (character_id, read_at, data) VALUES (?, ?, ?)",
+                (character_id, int(spellbook.get("ts") or time.time()),
+                 json.dumps(spellbook["tabs"], ensure_ascii=False, separators=(",", ":"))))
+
+    def game_spellbook(self, character_id: int) -> tuple[int, list[dict[str, Any]]] | None:
+        """(date de lecture en jeu, onglets [{"name", "spells": [[id, nom, rang, passif]]}]) ou None."""
+        row = self.conn.execute("SELECT read_at, data FROM game_spellbook WHERE character_id = ?",
+                                (character_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            return int(row["read_at"]), json.loads(row["data"])
+        except ValueError:
+            return None
 
     def game_inventory(self, character_id: int) -> tuple[sqlite3.Row | None, dict[int, int]]:
         """(relevé : updated_at, bank_at, money ; objet -> quantité dans les sacs et la banque)."""

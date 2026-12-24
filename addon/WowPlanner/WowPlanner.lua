@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.15.0"
+local VERSION = "1.16.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -128,6 +128,58 @@ local function scanBank()
 end
 
 -- Métiers et niveaux : GetProfessions (jeu actuel, dont Forever), sinon la liste des compétences (anciens clients).
+-- Grimoire : sorts appris, par onglet (me.spellbook = { ts, tabs = { { name, spells = { { id, n, r, p } } } } } :
+-- sort, nom, rang, passif). Un seul rang par sort (le plus haut). Interface actuelle (C_SpellBook) ou ancienne.
+local function scanSpellbook()
+  local tabs = {}
+  local function addTab(name, list)
+    local seen, spells = {}, {}
+    for _, s in ipairs(list) do
+      local at = seen[s.n]
+      if at then spells[at] = s else seen[s.n] = #spells + 1; spells[#spells + 1] = s end  -- rang suivant : remplace
+    end
+    if name and #spells > 0 then tabs[#tabs + 1] = { name = name, spells = spells } end
+  end
+  local book = C_SpellBook
+  if book and book.GetNumSpellBookSkillLines and book.GetSpellBookSkillLineInfo and book.GetSpellBookItemInfo then
+    local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player or 0
+    local types = Enum and Enum.SpellBookItemType or {}
+    for line = 1, book.GetNumSpellBookSkillLines() or 0 do
+      local info = book.GetSpellBookSkillLineInfo(line)
+      if type(info) == "table" and not info.shouldHide then
+        local list, first = {}, info.itemIndexOffset or 0
+        for slot = first + 1, first + (info.numSpellBookItems or 0) do
+          local item = book.GetSpellBookItemInfo(slot, bank)
+          if type(item) == "table" and item.spellID and item.name and item.itemType ~= types.FutureSpell
+            and item.itemType ~= types.Flyout then
+            list[#list + 1] = { id = item.spellID, n = item.name, r = item.subName ~= "" and item.subName or nil,
+              p = item.isPassive or nil }
+          end
+        end
+        addTab(info.name, list)
+      end
+    end
+  elseif GetNumSpellTabs and GetSpellTabInfo and GetSpellBookItemName then
+    local kind = BOOKTYPE_SPELL or "spell"
+    for t = 1, GetNumSpellTabs() or 0 do
+      local name, _, offset, count = GetSpellTabInfo(t)
+      local list = {}
+      for slot = (offset or 0) + 1, (offset or 0) + (count or 0) do
+        local spell, rank = GetSpellBookItemName(slot, kind)
+        local what, id = GetSpellBookItemInfo and GetSpellBookItemInfo(slot, kind)
+        if spell and id and what ~= "FUTURESPELL" then
+          list[#list + 1] = { id = id, n = spell, r = rank ~= "" and rank or nil,
+            p = IsPassiveSpell and IsPassiveSpell(slot, kind) and true or nil }
+        end
+      end
+      addTab(name, list)
+    end
+  else
+    return
+  end
+  if #tabs > 0 then me.spellbook = { ts = time(), tabs = tabs } end
+end
+
 local function scanSkills()
   local skills = {}
   if GetProfessions and GetProfessionInfo then
@@ -426,8 +478,11 @@ frame:SetScript("OnEvent", function(_, event, arg)
     scanInventory()
     local ok, err = pcall(scanSkills)
     if not ok then lastError = tostring(err) end
+    ok, err = pcall(scanSpellbook)
+    if not ok then lastError = tostring(err) end
   elseif event == "PLAYER_LOGOUT" then
     scanInventory()  -- enregistré par le jeu juste après
+    pcall(scanSpellbook)  -- sorts appris pendant la session
   elseif event == "BAG_UPDATE" or event == "PLAYERBANKSLOTS_CHANGED" then
     if bankOpen then scanBank() end
   elseif event == "PLAYER_MONEY" then

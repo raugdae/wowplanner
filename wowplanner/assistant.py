@@ -19,6 +19,7 @@ from typing import Any, Callable
 from .auctions import money_text
 from .db import Character, Database
 from .gamedata import PROFESSIONS, REPUTATION_TIERS, profession_label
+from .gear import PRIORITIES, SLOT_LABELS, TOKENS, detect_spec, spec_view
 from .profit import AH_CUT, GATHERING, best_channel, gathering_rows, raw_unit, recipe_profits
 from .quests import GROUPS, merge_loot, wiki_loot
 from .recipes import normalize
@@ -42,6 +43,8 @@ Règles :
 - Pour parler de l'évolution d'un cours, utilise historique_prix (jusqu'à 90 jours) : appuie-toi sur les chiffres
   (tendance, creux et pics, jours de la semaine, stock en vente, ventes) et présente toute projection comme une
   hypothèse, pas une certitude.
+- fiche_perso donne les caractéristiques, l'équipement, les talents et les sorts d'un perso : utile pour conseiller
+  équipement, talents ou rotation.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -428,6 +431,82 @@ def my_characters(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
             "reputations": {r["name"]: _rep_text(r) for r in c.reputations or [] if r.get("name")} or None,
         }.items() if v is not None})
     return {"persos": out, "note": None if out else "Aucun perso déclaré sur le site (page Mes persos)."}
+
+
+# Caractéristiques de l'armurerie (gear.parse_stats) : libellé, et « % » pour les pourcentages.
+STAT_LABELS = {
+    "health": ("Points de vie", ""), "power": ("Ressource", ""), "strength": ("Force", ""),
+    "agility": ("Agilité", ""), "stamina": ("Endurance", ""), "intellect": ("Intelligence", ""),
+    "spirit": ("Esprit", ""), "armor": ("Armure", ""), "attack_power": ("Puissance d'attaque", ""),
+    "ranged_attack_power": ("Puissance d'attaque à distance", ""), "spell_power": ("Puissance des sorts", ""),
+    "spell_healing": ("Puissance des soins", ""), "melee_crit": ("Critique (mêlée)", "%"),
+    "spell_crit": ("Critique (sorts)", "%"), "ranged_crit": ("Critique (distance)", "%"),
+    "melee_hit": ("Toucher (mêlée)", "%"), "spell_hit": ("Toucher (sorts)", "%"),
+    "ranged_hit": ("Toucher (distance)", "%"), "melee_haste": ("Hâte (mêlée)", "%"),
+    "spell_haste": ("Hâte (sorts)", "%"), "ranged_haste": ("Hâte (distance)", "%"), "dodge": ("Esquive", "%"),
+    "parry": ("Parade", "%"), "block": ("Blocage", "%"), "defense": ("Défense", ""),
+    "mana_regen": ("Mana / 5 s (hors combat)", ""), "mana_regen_combat": ("Mana / 5 s (en combat)", ""),
+    "expertise": ("Expertise", ""), "main_hand_dps": ("DPS de l'arme (main droite)", ""),
+}
+SHEET_PARTS = ("stats", "equipement", "talents", "sorts")
+
+
+def character_sheet(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    character = _my_character(ctx, _text(args, "perso"))
+    wanted = args.get("partie") or "tout"
+    if wanted != "tout" and wanted not in SHEET_PARTS:
+        raise ToolError("partie : tout, " + ", ".join(SHEET_PARTS) + ".")
+    parts = SHEET_PARTS if wanted == "tout" else (wanted,)
+    c = character
+    out: dict[str, Any] = {"perso": c.name, "classe": c.wow_class, "race": c.race, "niveau": c.level,
+                           "armurerie": _when(ctx, c.armory_synced_at) or "jamais synchronisé avec l'armurerie"}
+    spec = detect_spec(c.talents, c.preferred_role, c.equipment)
+    if spec in PRIORITIES:
+        name, _, tokens = PRIORITIES[spec]
+        view = spec_view(spec, c.stats)
+        out["specialisation"] = {
+            "nom": name, "priorites_de_stats": [TOKENS[t][0] for t in tokens if t in TOKENS],
+            "toucher_au_cap": bool(view.get("capped")),
+        }
+    if "stats" in parts:
+        stats = c.stats or {}
+        out["caracteristiques"] = {
+            label + (f" ({stats['power_name']})" if key == "power" and stats.get("power_name") else ""):
+                (f"{stats[key]:.2f} %" if unit else (int(stats[key]) if float(stats[key]).is_integer() else stats[key]))
+            for key, (label, unit) in STAT_LABELS.items() if isinstance(stats.get(key), (int, float))
+        } or None
+    if "equipement" in parts:
+        out["equipement"] = [{
+            "emplacement": SLOT_LABELS.get(i.get("slot"), i.get("slot")), "objet": i.get("name"), "id": i.get("id"),
+            "niveau_objet": i.get("ilvl"), "qualite": i.get("quality"),
+            "effets": [text for kind, text in i.get("lines") or [] if kind in ("stat", "effect", "enchant", "set",
+                                                                              "weapon", "armor")] or None,
+        } for i in c.equipment or []] or None
+    if "talents" in parts:
+        groups = []
+        for g in c.talents or []:
+            specs = [{"arbre": s.get("name"), "points": s.get("points") or 0,
+                      "talents": [{"nom": t[1], "rang": t[2], "effet": t[3]} for t in s.get("talents") or []
+                                  if len(t) >= 4 and t[2]] or None}
+                     for s in g.get("specs") or []]
+            groups.append({"actif": bool(g.get("active")), "arbres": specs})
+        out["talents"] = groups or None
+    if "sorts" in parts:
+        book = ctx.db.game_spellbook(c.id)
+        if book is None:
+            out["sorts"] = "pas encore lus : addon 1.16 ou plus et client WoW Planner 1.12 ou plus, puis connexion."
+        else:
+            read_at, tabs = book
+            texts = ctx.db.spell_descriptions({s[0] for t in tabs for s in t.get("spells") or []})
+            out["sorts_lus_en_jeu"] = _when(ctx, read_at)
+            out["sorts"] = [{"onglet": t.get("name"), "sorts": [
+                {"nom": s[1], "rang": s[2], "passif": True if s[3] else None, "id": s[0],
+                 "effet": texts[s[0]][0] if s[0] in texts else None}
+                for s in t.get("spells") or []]} for t in tabs]
+    out["note"] = ("Caractéristiques, équipement et talents : armurerie Blizzard (date dans « armurerie ») ; "
+                   "sorts : grimoire lu en jeu par l'addon (un rang par sort, le plus haut). "
+                   "priorites_de_stats : ordre indicatif pour la spé détectée.")
+    return out
 
 
 def inventory(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
@@ -915,6 +994,15 @@ TOOLS: list[Tool] = [
          "Les persos du joueur : classe, race, niveau, métiers et leur niveau, réputations (rang et progression), argent "
          "et date des données de l'addon.",
          _schema(), my_characters),
+    Tool("fiche_perso", "Fiche d'un perso",
+         "Fiche d'un perso du joueur : caractéristiques (vie, force, toucher, critique, puissance des sorts…), "
+         "équipement porté (niveau d'objet, stats et enchantements), talents (arbres, points, talents choisis et "
+         "leur effet), spé détectée et priorités de stats, et sorts appris (grimoire lu en jeu, par onglet, avec "
+         "leur texte quand il est connu).",
+         _schema({"perso": PERSO,
+                  "partie": {"type": "string", "enum": ["tout", *SHEET_PARTS],
+                             "description": "Optionnel : une seule partie de la fiche (tout par défaut)."}},
+                 ["perso"]), character_sheet),
     Tool("inventaire", "Inventaire d'un perso",
          "Sacs et banque d'un perso du joueur (vus par l'addon), les objets les plus précieux d'abord : quantité, "
          "prix HdV, prix marchand, meilleure vente et valeur totale.",
