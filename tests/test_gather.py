@@ -302,11 +302,27 @@ def test_rare_components_and_session_value():
     # 8 Mage royal × 100 + 1 Chardonnerette × 500 = 1 300, moins 5 % = 1 235 ; 4 points ; 7 410 par heure.
     assert report.nodes == 4 and report.quantity == 9 and report.value == 1235
     assert report.perNode == 308 and report.perHour == 7410 and report.running
-    # La fenêtre Récolte s'ouvre avec la session et les taux (sans erreur).
+    # La fenêtre Récolte s'ouvre avec la session et les taux (sans erreur), montants en po/pa/pc.
+    lua.execute("""
+      TEXTS = {}
+      local create = CreateFrame
+      CreateFrame = function(...)
+        local f = create(...)
+        local make = f.CreateFontString
+        f.CreateFontString = function(self, ...)
+          local fs = make(self, ...)
+          TEXTS[#TEXTS + 1] = fs
+          return fs
+        end
+        return f
+      end
+    """)
     g.SlashCmdList.WOWPLANNER("")
     tabs = {b.tab.key: b for b in g.WowPlannerTabs.buttons.values()}
     tabs["recolte"].scripts.OnClick(tabs["recolte"])
     assert g.WowPlannerGatherWindow.shown
+    shown = "\n".join(str(t.label) for t in g.TEXTS.values() if t.label)
+    assert "12pa 35pc" in shown and "74pa 10pc" in shown and "1235c" not in shown
     g.NS.stopGatherSession()
     assert not g.NS.gatherSessionReport().running
     g.NS.resetGatherSession()

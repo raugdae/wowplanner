@@ -77,10 +77,11 @@ end
 local gather = {}
 local GATHER_W, GATHER_H = 380, 640
 
+-- Montant en po/pa/pc (texte, lisible dans toutes les polices).
 local function coins(copper)
   copper = math.floor(copper or 0)
-  if GetCoinTextureString then return GetCoinTextureString(copper) end
-  return copper .. "c"
+  local g, s, c = math.floor(copper / 10000), math.floor(copper / 100) % 100, copper % 100
+  return (g > 0 and g .. "po " or "") .. ((g > 0 or s > 0) and s .. "pa " or "") .. c .. "pc"
 end
 
 local function duration(seconds)
