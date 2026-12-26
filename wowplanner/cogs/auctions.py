@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -23,9 +24,10 @@ from discord.ext import commands, tasks
 
 from ..armory import ArmoryError
 from ..auctions import (
-    HOURLY_DAYS, KEEP_DAYS, SALES_MAX_GAP, ListingState, aggregate, estimate_sales, listing_state, load_listing,
-    neutral_house, parse_item_detail, parse_search_item, save_listing,
+    HOURLY_DAYS, KEEP_DAYS, SALES_MAX_GAP, ItemRecord, ListingState, aggregate, estimate_sales, listing_state,
+    load_listing, neutral_house, parse_item_detail, parse_search_item, placeholder_item, save_listing,
 )
+from ..gameicons import item_kind
 
 if TYPE_CHECKING:
     from ..bot import WowPlannerBot
@@ -37,10 +39,13 @@ POLL_MINUTES = 20
 # Catalogue complet des objets : relu chaque semaine (nouveaux objets des patchs).
 CATALOG_MAX_AGE = 7 * 24 * 3600
 CATALOG_MAX_PAGES = 200  # garde-fou : 200 000 objets
-# Contenu du catalogue ; un nouveau numéro fait tout relire au prochain relevé. 2 : prix d'achat marchand.
-CATALOG_VERSION = "2"
-# Par relevé : objets inconnus demandés un par un, et icônes.
-UNKNOWN_PER_RUN = 100
+# Contenu du catalogue ; un nouveau numéro fait tout relire au prochain relevé. 2 : prix d'achat marchand ; 3 : noms
+# anglais (recherche) et source des fiches.
+CATALOG_VERSION = "3"
+# Par relevé : objets inconnus demandés un par un (deux requêtes au plus : Forever puis Classic), et icônes.
+UNKNOWN_PER_RUN = 300
+# Fiches incertaines (nom du jeu, anglais ou provisoire) redemandées à Blizzard au bout d'une semaine.
+UNSURE_RECHECK = 7 * 24 * 3600
 ICONS_PER_RUN = 300
 COMPACT_EVERY = 24 * 3600
 
@@ -51,8 +56,6 @@ class AuctionCog(commands.Cog):
         self.db = bot.db
         self._lock = asyncio.Lock()
         self._listing: ListingState | None = None  # annonces du dernier relevé, pour estimer les ventes
-        # Objets en vente que Blizzard ne connaît pas (404) : plus redemandés jusqu'au prochain démarrage.
-        self._not_found: set[int] = set()
         # Hôtel des ventes neutre (Baie-du-Butin) comparé au premier : None = pas encore cherché, 0 = aucun.
         self._neutral: int | None = getattr(bot.config, "neutral_house_id", 0)
         data_dir = getattr(bot.config, "data_dir", None)
@@ -210,25 +213,59 @@ class AuctionCog(commands.Cog):
         self.db.set_setting("ah_catalog_version", CATALOG_VERSION)
         log.info("Catalogue des objets de Forever : %d objets", total)
 
-    async def _unknown_items(self, client) -> None:
-        """Objets en vente absents du catalogue (ajoutés depuis la dernière lecture), demandés un par un."""
-        candidates = self.db.ah_unknown_items(UNKNOWN_PER_RUN + len(self._not_found))
-        missing = [i for i in candidates if i not in self._not_found][:UNKNOWN_PER_RUN]
-        records = []
-        for item_id in missing:
+    async def _lookup_item(self, client, item_id: int) -> ItemRecord | None:
+        """Fiche de Blizzard d'un objet : données de Forever, sinon de Classic (objets que Forever n'a pas dans son API,
+        2244, 16685…), dans toutes les langues (nom français, et anglais pour la recherche). None : inconnu des deux ;
+        une autre erreur (API injoignable) remonte."""
+        for namespace, source in (("static-forever", "forever"), ("static-classic1x", "classic")):
             try:
-                record = parse_item_detail(await client.item(item_id))
-            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
-                if isinstance(exc, ArmoryError) and exc.status == 404:
-                    self._not_found.add(item_id)
-                # Niveau debug : ces objets inconnus noyaient les logs (à remettre en info au besoin).
-                log.debug("Objet %s : %s", item_id, exc)
+                data = await client.item(item_id, namespace, all_locales=True)
+            except ArmoryError as exc:
+                if exc.status != 404:
+                    raise
                 continue
+            record = parse_item_detail(data, source)
             if record:
-                records.append(record)
+                return record
+        return None
+
+    async def _unknown_items(self, client) -> str:
+        """Objets vus à l'HdV sans fiche (absents des données de Forever, ou nouveaux), et fiches incertaines à
+        revérifier : demandés un par un. Sans nom nulle part, l'objet a une fiche provisoire (« Objet 123 », type
+        d'après le client du jeu) jusqu'à ce que l'addon lise son nom en jeu. Renvoie un bilan pour les logs."""
+        now = int(time.time())
+        candidates = self.db.ah_unknown_items(UNKNOWN_PER_RUN, now - UNSURE_RECHECK)
+        if not candidates:
+            return ""
+        known = self.db.ah_items_map(candidates)
+        class_names = self.db.ah_class_names()
+        records, unchanged, sources = [], [], Counter()
+        for item_id in candidates:
+            try:
+                record = await self._lookup_item(client, item_id)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                log.warning("Catalogue : objet %s non vérifié (%s), repris au prochain relevé", item_id, exc)
+                break
+            if record is None:
+                if item_id in known:  # nom du jeu ou fiche provisoire déjà là
+                    unchanged.append(item_id)
+                    continue
+                record = placeholder_item(item_id, item_kind(item_id), class_names)
+            records.append(record)
+            sources[record.source] += 1
             await asyncio.sleep(0.05)
-        if records:
-            self.db.upsert_ah_items(records)
+        self.db.upsert_ah_items(records, now)
+        self.db.touch_ah_items(unchanged, now)
+        unnamed, examples = self.db.ah_unnamed_on_sale()
+        if not records and not unnamed:
+            return ""
+        names = {"forever": "Forever", "classic": "Classic", "anglais": "nom anglais", "aucun": "sans nom"}
+        text = ", ".join(f"{n} {names[s]}" for s, n in sources.most_common())
+        log.info("Catalogue : %d fiche(s) complétée(s)%s ; %d objet(s) en vente sans nom%s",
+                 len(records), f" ({text})" if text else "", unnamed,
+                 f" (ex. {', '.join(map(str, examples))} : noms lus en jeu au prochain relevé de l'addon)" if unnamed
+                 else "")
+        return f", {len(records)} fiches complétées" if records else ""
 
     def _compact(self) -> None:
         last = float(self.db.get_setting("ah_compact_at") or 0)

@@ -30,7 +30,8 @@ from aiohttp import web
 from . import commerce, news
 from .addon import PayloadError, hash_token, match_recipes, new_token, parse_inventory
 from .db import Character
-from .auctions import FACTION_CUT, NEUTRAL_CUT, parse_ingame_scans
+from .auctions import FACTION_CUT, NEUTRAL_CUT, game_item, parse_ingame_names, parse_ingame_scans
+from .gameicons import item_kind
 from .profit import VENDOR_REAGENTS
 from .flights import lua_flights, parse_flights
 from .gather import lua_nodes, parse_gather_loot, parse_nodes
@@ -400,6 +401,7 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         db = self.site.db
         characters = db.get_characters(owner)
         updated, unknown, unmatched = [], [], 0
+        game_names: dict[int, tuple[str, int | None, tuple[int, int] | None]] = {}
         for game in received:
             character = find_character(game.name, characters)
             if character is None:
@@ -421,6 +423,11 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
                 db.store_game_spellbook(character.id, game.spellbook)
             if game.gear:
                 db.store_game_gear(character.id, game.gear, game.bank_at)
+                for piece in (p for part in game.gear.values() if isinstance(part, list) for p in part):
+                    if piece.get("name"):
+                        kind = (piece["class"], piece["subclass"]) if piece.get("class") is not None \
+                            and piece.get("subclass") is not None else None
+                        game_names[piece["id"]] = (piece["name"], piece.get("quality"), kind)
             updated.append(character.name)
         if updated:
             log.info("Addon : inventaire reçu pour %s (%s)", owner, ", ".join(updated))
@@ -445,6 +452,16 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             result["writs"] = {"seen": len(writs), "fixed": fixed}
             if fixed:
                 log.info("Commerce : %d commission(s) précisée(s) en jeu par %s", fixed, owner)
+        for item_id, (name, quality) in parse_ingame_names(payload.get("scans")).items():
+            game_names.setdefault(item_id, (name, quality, None))
+        if game_names:
+            # Noms lus en jeu : complètent le catalogue pour les objets que Blizzard ne nomme pas (en français).
+            class_names = db.ah_class_names()
+            named = db.store_game_item_names([
+                game_item(item_id, name, quality, kind or item_kind(item_id), class_names)
+                for item_id, (name, quality, kind) in game_names.items()])
+            if named:
+                log.info("Catalogue : %d objet(s) nommé(s) d'après le jeu (%s)", named, owner)
         scans = parse_ingame_scans(payload.get("scans"), now)
         names = {normalize(c.name) for c in characters}
         stored = [s for s in scans if normalize(s.character.split("-")[0]) in names  # relevé d'un de ses persos

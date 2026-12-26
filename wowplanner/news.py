@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 26), "1.18.0", "1.14.0", (
+        "Hôtel des ventes : le relevé fait en jeu garde aussi le nom de chaque objet (jamais le vendeur) ; le site "
+        "s'en sert pour nommer les objets que Blizzard ne connaît pas.",
+        "Recherche d'objets sur le site et pour le Conseiller : par numéro et par nom anglais aussi.",
+    )),
     News(date(2026, 12, 26), "1.17.0", "1.13.0", (
         "Équipement : l'addon lit l'infobulle de chaque pièce portée, dans les sacs et à la banque (stats, effets, "
         "suffixe, liée ou non, fin d'échange avec le groupe) ; le client l'envoie au site.",

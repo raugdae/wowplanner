@@ -241,10 +241,30 @@ class ItemRecord:
     # qu'aucun marchand ne vend : voir profit.VENDOR_REAGENTS.
     purchase_price: int | None = None
     purchase_quantity: int = 1
+    name_en: str | None = None
+    # D'où vient la fiche (voir ITEM_SOURCES) : Blizzard (Forever, sinon Classic), le jeu (addon), le nom anglais de
+    # Blizzard faute de nom français, ou rien (fiche provisoire « Objet 123 », type d'après le client du jeu).
+    source: str = "forever"
 
     @property
     def search(self) -> str:
-        return normalize(self.name)
+        return "" if self.source == "aucun" else normalize(self.name)
+
+    @property
+    def search_en(self) -> str | None:
+        return normalize(self.name_en) if self.name_en else None
+
+
+# Sources des fiches du catalogue. Forever d'abord ; Classic (static-classic1x) a les objets que les données de Forever
+# n'ont pas (2244 Lame Krol, 16685 Ceinture de magistère…) ; le nom lu en jeu passe avant un nom seulement anglais.
+ITEM_SOURCES = ("forever", "classic", "jeu", "anglais", "aucun")
+# Fiches redemandées à Blizzard chaque semaine (objets ajoutés plus tard à ses données).
+UNSURE_SOURCES = ("jeu", "anglais", "aucun")
+# Qualités des objets dans le jeu (Enum.ItemQuality) → noms de l'API.
+QUALITY_TYPES = ("POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM")
+# Types d'objets (ClassID du jeu), quand le catalogue n'a encore aucun objet du même type pour en donner le nom.
+CLASS_NAMES = {0: "Consommable", 1: "Conteneur", 2: "Arme", 4: "Armure", 5: "Composant", 6: "Projectile",
+               7: "Artisanat", 9: "Recette", 11: "Carquois", 12: "Quête", 13: "Clé", 15: "Divers"}
 
 
 def _localized(value: Any, locale: str) -> str | None:
@@ -253,12 +273,17 @@ def _localized(value: Any, locale: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
-def parse_search_item(data: dict[str, Any], locale: str = "fr_FR") -> ItemRecord | None:
-    """Un résultat de /data/wow/search/item (noms dans toutes les langues) → ItemRecord, None s'il est inutilisable."""
+def parse_search_item(data: dict[str, Any], locale: str = "fr_FR", source: str = "forever") -> ItemRecord | None:
+    """Un résultat de /data/wow/search/item (noms dans toutes les langues) → ItemRecord, None s'il est inutilisable.
+    Sans nom dans la langue voulue, la fiche prend le nom anglais (source « anglais »)."""
     item_id = data.get("id")
-    name = _localized(data.get("name"), locale)
+    raw_name = data.get("name")
+    name = _localized(raw_name, locale)
     if not isinstance(item_id, int) or not name:
         return None
+    name_en = raw_name.get("en_US") if isinstance(raw_name, dict) else None
+    if isinstance(raw_name, dict) and not raw_name.get(locale):
+        source = "anglais"
     item_class = data.get("item_class") or {}
     subclass = data.get("item_subclass") or {}
     number = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None  # noqa: E731
@@ -268,9 +293,54 @@ def parse_search_item(data: dict[str, Any], locale: str = "fr_FR") -> ItemRecord
         number(subclass.get("id")), _localized(subclass.get("name"), locale),
         number(data.get("level")), number(data.get("required_level")), number(data.get("sell_price")),
         bool(data.get("is_stackable")), number(data.get("purchase_price")), number(data.get("purchase_quantity")) or 1,
+        name_en if isinstance(name_en, str) and name_en else None, source,
     )
 
 
-def parse_item_detail(data: dict[str, Any]) -> ItemRecord | None:
-    """/data/wow/item/{id} (noms déjà dans la langue demandée) → ItemRecord : objets absents de la recherche."""
-    return parse_search_item(data)
+def parse_item_detail(data: dict[str, Any], source: str = "forever") -> ItemRecord | None:
+    """/data/wow/item/{id} (toutes les langues, ou celle demandée) → ItemRecord : objets absents de la recherche."""
+    return parse_search_item(data, source=source)
+
+
+def _kind_names(kind: tuple[int, int] | None,
+                class_names: dict[tuple[int, int], tuple[str | None, str | None]]) -> tuple[Any, ...]:
+    if kind is None:
+        return None, None, None, None
+    class_name, subclass_name = class_names.get(kind, (None, None))
+    return kind[0], class_name or CLASS_NAMES.get(kind[0]), kind[1], subclass_name
+
+
+def placeholder_item(item_id: int, kind: tuple[int, int] | None,
+                     class_names: dict[tuple[int, int], tuple[str | None, str | None]]) -> ItemRecord:
+    """Fiche provisoire d'un objet que personne ne sait nommer (ni Blizzard, ni le jeu) : trouvable par son numéro, le
+    type lu dans le client du jeu (gameicons.item_kind) ; remplacée dès qu'un nom arrive."""
+    class_id, class_name, subclass_id, subclass_name = _kind_names(kind, class_names)
+    return ItemRecord(item_id, f"Objet {item_id}", None, class_id, class_name, subclass_id, subclass_name,
+                      None, None, None, False, source="aucun")
+
+
+def game_item(item_id: int, name: str, quality: int | None, kind: tuple[int, int] | None,
+              class_names: dict[tuple[int, int], tuple[str | None, str | None]]) -> ItemRecord:
+    """Fiche d'un objet nommé par le jeu (relevé de l'HdV ou équipement lu par l'addon)."""
+    class_id, class_name, subclass_id, subclass_name = _kind_names(kind, class_names)
+    q = QUALITY_TYPES[quality] if isinstance(quality, int) and 0 <= quality < len(QUALITY_TYPES) else None
+    return ItemRecord(item_id, name, q, class_id, class_name, subclass_id, subclass_name,
+                      None, None, None, False, source="jeu")
+
+
+_NAME_ENTRY = re.compile(r"^(\d{1,7})\t([^\t\n]{1,120})\t(\d)$", re.M)
+
+
+def parse_ingame_names(raw: Any, limit: int = INGAME_MAX_ITEMS) -> dict[int, tuple[str, int | None]]:
+    """Noms des objets lus en jeu pendant un relevé de l'HdV (addon 1.18 et plus) : "objet\tnom\tqualité" par ligne,
+    dans le champ « names » des relevés (tous les hôtels : un nom ne dépend pas de l'hôtel)."""
+    out: dict[int, tuple[str, int | None]] = {}
+    for entry in raw if isinstance(raw, list) else []:
+        names = entry.get("names") if isinstance(entry, dict) else None
+        for m in _NAME_ENTRY.finditer(names if isinstance(names, str) else ""):
+            name = m[2].strip()
+            if name and int(m[1]) > 0:
+                out[int(m[1])] = (name, int(m[3]))
+            if len(out) >= limit:
+                return out
+    return out

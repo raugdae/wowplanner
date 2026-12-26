@@ -18,9 +18,9 @@ WEAPON_SPELLS = {0: MAIN_HAND, 75: RANGED, 3018: RANGED, 5019: RANGED, 2764: RAN
 @functools.cache
 def _data() -> dict[str, dict[int, int]]:
     if not DATA.is_file():
-        return {"spells": {}, "items": {}}
+        return {"spells": {}, "items": {}, "kinds": {}}
     raw = json.loads(gzip.decompress(DATA.read_bytes()))
-    return {kind: {int(k): int(v) for k, v in raw.get(kind, {}).items()} for kind in ("spells", "items")}
+    return {kind: {int(k): int(v) for k, v in raw.get(kind, {}).items()} for kind in ("spells", "items", "kinds")}
 
 
 def spell_icon(spell_id: int) -> str | None:
@@ -31,6 +31,12 @@ def spell_icon(spell_id: int) -> str | None:
 def item_icon(item_id: int) -> str | None:
     file_id = _data()["items"].get(int(item_id))
     return ICON.format(file_id) if file_id else None
+
+
+def item_kind(item_id: int) -> tuple[int, int] | None:
+    """(type, sous-type) d'un objet d'après le client du jeu : utile pour ceux que l'API de Blizzard ne connaît pas."""
+    kind = _data()["kinds"].get(int(item_id))
+    return divmod(kind, 100) if kind is not None else None
 
 
 def weapon_icons(info: dict[str, Any]) -> dict[int, str]:

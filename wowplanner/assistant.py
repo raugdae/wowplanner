@@ -141,6 +141,7 @@ def _my_character(ctx: Context, name: str) -> Character:
 def _item_line(ctx: Context, row: Any, sold24: int | None = None) -> dict[str, Any]:
     line = {
         "id": row["id"] if "id" in row.keys() else row["item_id"], "nom": row["name"],
+        "nom_anglais": row["name_en"] if "name_en" in row.keys() and row["name_en"] != row["name"] else None,
         "qualite": row["quality"] if "quality" in row.keys() else None,
         "prix_hdv": _money(row["min_price"]), "prix_hdv_pc": row["min_price"],
         "net_hdv": _money(_net(row)), "marchand": _money(row["sell_price"] or None),
@@ -154,6 +155,16 @@ def _item_line(ctx: Context, row: Any, sold24: int | None = None) -> dict[str, A
 # ============================================================ outils
 
 
+def _unnamed(db: Any) -> dict[str, Any] | int:
+    """Objets en vente que ni Blizzard ni l'addon n'ont encore nommés (fiche provisoire « Objet <numéro> »)."""
+    count, examples = db.ah_unnamed_on_sale()
+    if not count:
+        return 0
+    return {"nombre": count, "exemples": examples,
+            "note": "Trouvables par leur numéro ; nommés dès qu'un relevé de l'HdV fait en jeu (addon 1.18 et plus) "
+                    "arrive sur le site."}
+
+
 def site_status(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     db = ctx.db
     mine = []
@@ -164,7 +175,8 @@ def site_status(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     return {
         "hdv": {"numero": ctx.house or None, "releve": _when(ctx, db.ah_snapshot_time()),
                 "frequence": "un relevé toutes les 20 minutes environ (quand l'API de Blizzard en publie un nouveau)",
-                "objets_en_vente": db.conn.execute("SELECT COUNT(*) FROM ah_latest").fetchone()[0]},
+                "objets_en_vente": db.conn.execute("SELECT COUNT(*) FROM ah_latest").fetchone()[0],
+                "objets_sans_nom": _unnamed(db)},
         "tes_donnees_de_jeu": mine,
         "note": "Inventaire, argent et recettes viennent de l'addon WoW Planner : à jour à la dernière déconnexion ou "
                 "au dernier /reload du perso.",
@@ -179,7 +191,7 @@ def search_item(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     return {
         "releve": _when(ctx, ctx.db.ah_snapshot_time()),
         "objets": [_item_line(ctx, r, sold.get(r["id"], 0)) for r in rows],
-        "note": None if rows else "Aucun objet de ce nom dans le catalogue du site.",
+        "note": None if rows else "Aucun objet de ce nom ou de ce numéro dans le catalogue du site.",
     }
 
 
@@ -1118,9 +1130,12 @@ TOOLS: list[Tool] = [
          "Date du dernier relevé de l'hôtel des ventes et des données de jeu de tes persos (addon). À appeler pour "
          "savoir de quand datent les prix.", _schema(), site_status),
     Tool("chercher_objet", "Chercher un objet",
-         "Cherche des objets par leur nom (français, un bout suffit, sans accents) : identifiant, prix le plus bas à "
-         "l'HdV, prix marchand, quantité en vente, ventes estimées sur 24 h.",
-         _schema({"nom": {"type": "string", "description": "Nom ou bout de nom, ex. « étoffe de soie »."},
+         "Cherche des objets par leur nom (français ou anglais, un bout suffit, sans accents) ou leur numéro : "
+         "identifiant, prix le plus bas à l'HdV, prix marchand, quantité en vente, ventes estimées sur 24 h. Un objet "
+         "que personne n'a encore nommé s'appelle « Objet <numéro> » (nom lu en jeu au prochain relevé de l'addon).",
+         _schema({"nom": {"type": "string",
+                          "description": "Nom ou bout de nom, ex. « étoffe de soie », « krol blade », ou numéro, ex. "
+                                         "« 2244 »."},
                   "limite": {"type": "integer", "minimum": 1, "maximum": 25}}, ["nom"]), search_item),
     Tool("prix_objet", "Prix et tendance d'un objet",
          "Prix d'un objet à l'HdV (le plus bas, médian, net de commission), il y a 24 h, plus bas / plus haut / "

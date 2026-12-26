@@ -101,11 +101,14 @@ class ArmoryClient:
 
     # ---------------------------------------------------------------- requêtes
 
-    async def get(self, path: str, namespace: str) -> dict[str, Any]:
-        """GET brut sur l'API. `namespace` sans la région, ex. « profile-forever »."""
+    async def get(self, path: str, namespace: str, all_locales: bool = False) -> dict[str, Any]:
+        """GET brut sur l'API. `namespace` sans la région, ex. « profile-forever ». all_locales : textes dans toutes
+        les langues ({"fr_FR": …, "en_US": …}) au lieu de celle de la région."""
         token = await self.get_token()
         url = f"{self.base_url}{path}"
-        params = {"namespace": f"{namespace}-{self.region}", "locale": self.locale}
+        params = {"namespace": f"{namespace}-{self.region}"}
+        if not all_locales:
+            params["locale"] = self.locale
         for attempt in range(RATE_LIMIT_RETRIES + 1):
             async with self.session.get(
                 url,
@@ -196,9 +199,10 @@ class ArmoryClient:
         """Détail d'une recette (nom localisé, composants). Donnée statique : à mettre en cache."""
         return await self.get(f"/data/wow/recipe/{recipe_id}", "static-forever")
 
-    async def item(self, item_id: int) -> dict[str, Any]:
-        """Objet (stats, effets…) depuis les données statiques de Forever."""
-        return await self.get(f"/data/wow/item/{item_id}", "static-forever")
+    async def item(self, item_id: int, namespace: str = "static-forever", all_locales: bool = False) -> dict[str, Any]:
+        """Objet (stats, effets…) depuis les données statiques de Forever ; « static-classic1x » a les objets que
+        celles de Forever n'ont pas (voir le catalogue de l'HdV)."""
+        return await self.get(f"/data/wow/item/{item_id}", namespace, all_locales)
 
     async def talent_tree_index(self) -> dict[str, Any]:
         return await self.get("/data/wow/talent-tree/index", "static-forever")

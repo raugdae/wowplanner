@@ -2,8 +2,9 @@
 --
 -- Panneau collé à droite de la fenêtre de l'HdV (/wp hdv pour le masquer ou le remettre) :
 -- - relevé complet de l'HdV (C_AuctionHouse.ReplicateItems : une fois toutes les 15 minutes, règle du jeu), gardé
---   dans WowPlannerDB.scans (hôtel → {ts, char, data = "objet:prix:quantité,…"}) puis envoyé au site par le client :
---   plus récent que le relevé du site, il donne le prix le plus bas à toute la guilde ;
+--   dans WowPlannerDB.scans (hôtel → {ts, char, data = "objet:prix:quantité,…", names = "objet\tnom\tqualité\n…"})
+--   puis envoyé au site par le client : plus récent que le relevé du site, il donne le prix le plus bas à toute la
+--   guilde ; les noms complètent le catalogue du site (objets que l'API de Blizzard ne nomme pas). Jamais le vendeur ;
 -- - l'objet cherché ou mis en vente : le moins cher maintenant, un prix de vente conseillé, les prix du site
 --   (Alliance, Baie-du-Butin, ventes estimées) et ceux du dernier relevé fait en jeu ;
 -- - listes d'achat : objets demandés par les commissions Commerce, écarts avec l'autre HdV (Data.lua, bloc « gaps »),
@@ -161,14 +162,15 @@ local function scanStatus()
 end
 
 local function finish()
-  local parts, kinds = {}, 0
+  local parts, kinds, names = {}, 0, {}
   for id, e in pairs(scan.items) do
     parts[#parts + 1] = id .. ":" .. e[1] .. ":" .. e[2]
     kinds = kinds + 1
   end
+  for id, e in pairs(scan.names) do names[#names + 1] = id .. "\t" .. e end
   WowPlannerDB.scans = WowPlannerDB.scans or {}
   WowPlannerDB.scans[scan.house] = { ts = time(), char = UnitName("player"), n = scan.n, items = kinds,
-    data = table.concat(parts, ",") }
+    data = table.concat(parts, ","), names = table.concat(names, "\n") }
   say("relevé de l'HdV (" .. HOUSE_NAMES[scan.house] .. ") : " .. kinds .. " objets, " .. scan.n .. " annonces."
     .. (scan.house == "horde" and "" or " Le client l'envoie au site après un /reload ou à la déconnexion."))
   scan = nil
@@ -179,14 +181,18 @@ local function replicateEntry(i)
   local info = { C_AuctionHouse.GetReplicateItemInfo(i) }
   local count, buyout, id = info[3], info[10], info[17]
   if not id and C_AuctionHouse.GetReplicateItemLink then id = itemId(C_AuctionHouse.GetReplicateItemLink(i)) end
-  return id, count, buyout
+  return id, count, buyout, info[1], info[4]
 end
 
 local function readChunk()
   if not scan then return end
   local last = math.min(scan.i + CHUNK - 1, scan.last)
   for i = scan.i, last do
-    local ok, id, count, buyout = pcall(replicateEntry, i)
+    local ok, id, count, buyout, name, quality = pcall(replicateEntry, i)
+    -- Nom de l'objet (pas encore chargé : vide, lu sur une autre annonce ou au prochain relevé).
+    if ok and id and not scan.names[id] and type(name) == "string" and name ~= "" then
+      scan.names[id] = name:gsub("[\t\n]", " ") .. "\t" .. (tonumber(quality) or 1)
+    end
     -- Prix d'achat immédiat de toute l'annonce : ramené à l'unité. Sans achat immédiat (enchère seule) : ignorée.
     if ok and id and (count or 0) > 0 and (buyout or 0) > 0 then
       local unit = math.floor(buyout / count + 0.5)
@@ -237,7 +243,7 @@ function ns.startAuctionScan()
     return
   end
   local started = time()
-  scan = { house = currentHouse(), items = {}, started = started }
+  scan = { house = currentHouse(), items = {}, names = {}, started = started }
   WowPlannerDB.lastReplicate = started
   C_AuctionHouse.ReplicateItems()
   status("Relevé demandé au serveur…")

@@ -501,10 +501,24 @@ un objet en vente à un prix reconnaissable et chercher dans quel hôtel il appa
 - **Relevés** : toutes les 20 minutes, le bot demande les deux listes de Blizzard (objets uniques et ressources,
   environ 1 Mo chacune, mises à jour à peu près toutes les heures) et enregistre un relevé quand elles ont changé.
   Si l'API ne répond pas, la page garde les derniers prix connus (et le signale au bout de 3 h).
-- **Base locale des objets** : tout le catalogue de Forever (nom, type, qualité, prix chez le marchand) est lu au
-  premier démarrage par la recherche d'objets de l'API (environ 30 requêtes de 1 000 objets), relu chaque semaine,
-  et complété objet par objet pour les nouveautés. Les icônes arrivent petit à petit (300 par relevé, les plus
-  vendus d'abord).
+- **Base locale des objets** : tout le catalogue de Forever (nom français et anglais, type, qualité, prix chez le
+  marchand) est lu au premier démarrage par la recherche d'objets de l'API (environ 20 requêtes de 1 000 objets) et
+  relu chaque semaine. Les icônes arrivent petit à petit (300 par relevé, les plus vendus d'abord).
+- **Objets absents des données de Forever** : la recherche de Blizzard n'a pas tous les objets de Forever (au
+  26/12/2026, 3 315 des 7 991 objets en vente sur les 15 HdV, surtout des armures et armes vertes et bleues : 2244 Lame
+  Krol, 16685 Ceinture de magistère…). Chaque objet vu à l'HdV (en vente, à l'hôtel neutre, en jeu ou dans
+  l'historique) sans fiche est demandé un par un (300 par relevé) : `/data/wow/item/{id}` de Forever, sinon de
+  Classic (`static-classic1x`, qui en a la plupart), dans toutes les langues. Faute de nom français : le nom lu en
+  jeu, sinon le nom anglais. Un objet que personne ne nomme (numéros propres à Forever, de 263 000 à 288 000) a une
+  fiche provisoire « Objet 123 », avec son type d'après le client du jeu (`gameicons.item_kind`, table Item de
+  `tools/game_icons.py`), trouvable par son numéro. Les noms lus en jeu viennent des relevés de l'HdV de l'addon
+  (1.18 et plus, champ `names`, jamais le vendeur) et de l'équipement des sacs : ils ne remplacent jamais un nom
+  français de Blizzard. Source de chaque fiche : colonne `source` d'`ah_items` (`forever`, `classic`, `jeu`,
+  `anglais`, `aucun`) ; les fiches incertaines (`jeu`, `anglais`, `aucun`) sont redemandées à Blizzard chaque
+  semaine (`checked_at`). Contrôle : un bilan dans le journal du bot à chaque relevé qui complète des fiches, et le
+  nombre d'objets en vente sans nom (avec des exemples) dans l'outil `etat_du_site` du Conseiller.
+- **Recherche d'objets** (page Hôtel des ventes, `chercher_objet`) : nom français ou anglais, sans accents, ou
+  numéro de l'objet.
 - **Historique** : un relevé par heure pendant 7 jours, puis un par jour (plus bas prix du jour, moyennes) jusqu'à
   90 jours. Compter quelques dizaines de Mo dans la base pour ~7 000 objets.
 - **Ventes estimées** : l'API ne donne pas les ventes. À chaque nouveau relevé, le bot compare les annonces avec

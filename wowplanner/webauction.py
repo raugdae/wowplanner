@@ -575,7 +575,7 @@ class AuctionPages(MemberPages):
             ' onchange="this.form.submit()"> ★ Mes favoris</label>' if user else ""
         )
         filters = f"""<form method="get" action="/hdv" class="filters ah-filters">
-<input type="search" name="q" value="{esc(query)}" placeholder="Chercher un objet (ex. étoffe, mangouste, dragonnet)…"
+<input type="search" name="q" value="{esc(query)}" placeholder="Chercher un objet : nom français ou anglais, ou numéro (ex. étoffe, krol blade, 2244)…"
 autocomplete="off">
 <select name="classe" data-autosubmit aria-label="Type"><option value="">Tous les types</option>{class_options}</select>
 {sub_select}<select name="tri" data-autosubmit aria-label="Tri">{sort_options}</select>{fav_box}

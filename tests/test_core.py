@@ -2380,9 +2380,10 @@ def test_auction_cog_refresh(tmp_path):
             calls["search"] += 1
             return [{"id": 2589, "name": {"fr_FR": "Étoffe de lin"}, "item_class": {"id": 7, "name": {"fr_FR": "Artisanat"}}}]
 
-        async def item(self, item_id):
+        async def item(self, item_id, namespace="static-forever", all_locales=False):
             calls["item"] += 1
-            return {"id": item_id, "name": "Épée inconnue", "item_class": {"id": 2, "name": "Arme"}}
+            return {"id": item_id, "name": {"fr_FR": "Épée inconnue", "en_US": "Unknown Sword"},
+                    "item_class": {"id": 2, "name": {"fr_FR": "Arme"}}}
 
     class FakeArmory:
         available = True
@@ -2403,19 +2404,34 @@ def test_auction_cog_refresh(tmp_path):
     assert asyncio.run(cog.refresh()) == "pas de nouvelles données"
     assert calls["search"] == 1 and calls["item"] == 1  # catalogue lu une fois, objet inconnu demandé une fois
 
-    # Objet en vente que Blizzard ne connaît pas (404) : demandé une seule fois, sans bruit dans les logs.
+    assert db.search_items("unknown sword")[0]["id"] == 777  # nom anglais gardé pour la recherche
+
+    # Objet que Forever ne connaît pas (404) : pris dans les données de Classic ; inconnu des deux : fiche provisoire,
+    # trouvable par son numéro, redemandée une semaine plus tard seulement.
     from wowplanner.armory import ArmoryError
     from wowplanner.auctions import PricePoint
 
-    async def item_404(item_id):
-        calls["item"] += 1
+    asked = []
+
+    async def item_404(item_id, namespace="static-forever", all_locales=False):
+        asked.append((item_id, namespace, all_locales))
+        if item_id == 2244 and namespace == "static-classic1x":
+            return {"id": 2244, "name": {"fr_FR": "Lame Krol", "en_US": "Krol Blade"}, "quality": {"type": "RARE"},
+                    "item_class": {"id": 2, "name": {"fr_FR": "Arme"}}}
         raise ArmoryError(404, f"/data/wow/item/{item_id}")
 
     FakeArmory.client.item = item_404
-    db.store_ah_snapshot(1_800_010_000, {13: PricePoint(10, 10, 1, 1)})
+    db.store_ah_snapshot(1_800_010_000, {13: PricePoint(10, 10, 1, 1), 2244: PricePoint(9000, 9500, 1, 1)})
     asyncio.run(cog._unknown_items(FakeArmory.client))
+    assert sorted(asked) == [(13, "static-classic1x", True), (13, "static-forever", True),
+                             (2244, "static-classic1x", True), (2244, "static-forever", True)]
+    krol = db.search_items("krol")[0]
+    assert (krol["id"], krol["name"], krol["min_price"]) == (2244, "Lame Krol", 9000)
+    assert db.ah_item(13)["name"] == "Objet 13" and db.search_items("13")[0]["id"] == 13
+    assert not db.search_items("objet") and db.ah_unnamed_on_sale() == (1, [13])
+    asked.clear()
     asyncio.run(cog._unknown_items(FakeArmory.client))
-    assert calls["item"] == 2 and cog._not_found == {13}
+    assert asked == []  # déjà vérifiés cette semaine
     db.close()
 
 
@@ -2468,7 +2484,7 @@ def test_auction_sales_estimate(tmp_path):
         async def search_items(self, from_id):
             return []
 
-        async def item(self, item_id):
+        async def item(self, item_id, namespace="static-forever", all_locales=False):
             return {}
 
     class FakeArmory:

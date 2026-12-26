@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.13.0"
+VERSION = "1.14.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -515,12 +515,14 @@ def gear_payload(raw: Any) -> dict[str, Any] | None:
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:
-    """Relevés de l'HdV faits en jeu (WowPlannerDB.scans : hôtel → {ts, char, data = "objet:prix:quantité,…"})."""
+    """Relevés de l'HdV faits en jeu (WowPlannerDB.scans : hôtel → {ts, char, data = "objet:prix:quantité,…",
+    names = "objet<tab>nom<tab>qualité" par ligne, addon 1.18 et plus})."""
     scans = db.get("scans") if isinstance(db, dict) else None
     out = []
     for house, entry in (scans or {}).items() if isinstance(scans, dict) else ():
         if isinstance(entry, dict) and isinstance(entry.get("data"), str) and entry.get("ts"):
-            out.append({"house": str(house), "ts": entry["ts"], "char": entry.get("char"), "data": entry["data"]})
+            out.append({"house": str(house), "ts": entry["ts"], "char": entry.get("char"), "data": entry["data"],
+                        "names": entry["names"] if isinstance(entry.get("names"), str) else None})
     return out
 
 

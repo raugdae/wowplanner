@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS ah_items (
     required_level INTEGER,
     sell_price     INTEGER,
     stackable      INTEGER NOT NULL DEFAULT 0
+    -- + purchase_price, purchase_quantity, name_en, search_en, source, checked_at (voir _migrate)
 );
 CREATE INDEX IF NOT EXISTS idx_ah_items_class ON ah_items (class_id, subclass_id);
 -- Dernier relevé de chaque objet en vente (gardé si l'API ne répond plus : le site montre alors ces prix-là).
@@ -688,7 +689,9 @@ class Database:
                 self.conn.execute(f"ALTER TABLE recipes ADD COLUMN {column}")
         # v1.17 → v1.18 : prix d'achat chez les marchands (page Rentabilité).
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(ah_items)")}
-        for column in ("purchase_price INTEGER", "purchase_quantity INTEGER NOT NULL DEFAULT 1"):
+        for column in ("purchase_price INTEGER", "purchase_quantity INTEGER NOT NULL DEFAULT 1",
+                       # v1.62 → v1.63 : nom anglais (recherche), source de la fiche, date de la dernière vérification
+                       "name_en TEXT", "search_en TEXT", "source TEXT", "checked_at INTEGER"):
             if column.split()[0] not in columns:
                 self.conn.execute(f"ALTER TABLE ah_items ADD COLUMN {column}")
         columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(quests)")}
@@ -1296,20 +1299,80 @@ class Database:
 
     # ---------------------------------------------------------- hôtel des ventes
 
-    def upsert_ah_items(self, items: list) -> None:
-        """Objets de la base locale (auctions.ItemRecord), remplacés s'ils existent déjà."""
+    def upsert_ah_items(self, items: list, now: int | None = None) -> None:
+        """Objets de la base locale (auctions.ItemRecord), remplacés s'ils existent déjà ; sauf un nom lu en jeu,
+        gardé face à un nom seulement anglais de Blizzard (les autres données de Blizzard sont prises)."""
+        now = int(time.time()) if now is None else now
         with self.conn:
             self.conn.executemany(
-                """INSERT OR REPLACE INTO ah_items (id, name, search, quality, class_id, class_name, subclass_id,
-                                                  subclass_name, level, required_level, sell_price, stackable,
-                                                  purchase_price, purchase_quantity)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO ah_items (id, name, search, quality, class_id, class_name, subclass_id,
+                                        subclass_name, level, required_level, sell_price, stackable,
+                                        purchase_price, purchase_quantity, name_en, search_en, source, checked_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (id) DO UPDATE SET
+                     name = CASE WHEN keep THEN ah_items.name ELSE excluded.name END,
+                     search = CASE WHEN keep THEN ah_items.search ELSE excluded.search END,
+                     source = CASE WHEN keep THEN ah_items.source ELSE excluded.source END,
+                     quality = excluded.quality, class_id = excluded.class_id, class_name = excluded.class_name,
+                     subclass_id = excluded.subclass_id, subclass_name = excluded.subclass_name,
+                     level = excluded.level, required_level = excluded.required_level,
+                     sell_price = excluded.sell_price, stackable = excluded.stackable,
+                     purchase_price = excluded.purchase_price, purchase_quantity = excluded.purchase_quantity,
+                     name_en = excluded.name_en, search_en = excluded.search_en, checked_at = excluded.checked_at"""
+                .replace("keep", "(ah_items.source = 'jeu' AND excluded.source IN ('anglais', 'aucun'))"),
                 [
                     (i.id, i.name, i.search, i.quality, i.class_id, i.class_name, i.subclass_id, i.subclass_name,
-                     i.level, i.required_level, i.sell_price, int(i.stackable), i.purchase_price, i.purchase_quantity)
+                     i.level, i.required_level, i.sell_price, int(i.stackable), i.purchase_price, i.purchase_quantity,
+                     i.name_en, i.search_en, i.source, now)
                     for i in items
                 ],
             )
+
+    def store_game_item_names(self, items: list) -> int:
+        """Objets nommés par le jeu (auctions.game_item) : remplissent les fiches absentes, provisoires ou seulement
+        en anglais, jamais celles de Blizzard en français. Vérifiées auprès de Blizzard au prochain relevé de l'HdV
+        (checked_at = 0). Renvoie le nombre de fiches créées ou nommées."""
+        before = self.conn.total_changes
+        with self.conn:
+            self.conn.executemany(
+                """INSERT INTO ah_items (id, name, search, quality, class_id, class_name, subclass_id, subclass_name,
+                                        stackable, source, checked_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 'jeu', 0)
+                   ON CONFLICT (id) DO UPDATE SET
+                     name = excluded.name, search = excluded.search, source = 'jeu',
+                     quality = COALESCE(ah_items.quality, excluded.quality),
+                     class_id = COALESCE(ah_items.class_id, excluded.class_id),
+                     class_name = COALESCE(ah_items.class_name, excluded.class_name),
+                     subclass_id = COALESCE(ah_items.subclass_id, excluded.subclass_id),
+                     subclass_name = COALESCE(ah_items.subclass_name, excluded.subclass_name)
+                   WHERE ah_items.source IN ('aucun', 'anglais')
+                      OR (ah_items.source = 'jeu' AND ah_items.name <> excluded.name)""",
+                [(i.id, i.name, i.search, i.quality, i.class_id, i.class_name, i.subclass_id, i.subclass_name)
+                 for i in items],
+            )
+        return self.conn.total_changes - before
+
+    def touch_ah_items(self, item_ids: list[int], now: int) -> None:
+        """Fiches vérifiées auprès de Blizzard sans rien de nouveau : redemandées dans une semaine."""
+        with self.conn:
+            self.conn.executemany("UPDATE ah_items SET checked_at = ? WHERE id = ?", [(now, i) for i in item_ids])
+
+    def ah_class_names(self) -> dict[tuple[int, int], tuple[str | None, str | None]]:
+        """(type, sous-type) → noms français, d'après les fiches de Blizzard du catalogue."""
+        rows = self.conn.execute(
+            """SELECT class_id, subclass_id, MAX(class_name), MAX(subclass_name) FROM ah_items
+               WHERE class_id IS NOT NULL AND subclass_id IS NOT NULL AND class_name IS NOT NULL
+                 AND COALESCE(source, 'forever') IN ('forever', 'classic', 'anglais')
+               GROUP BY class_id, subclass_id""")
+        return {(r[0], r[1]): (r[2], r[3]) for r in rows}
+
+    def ah_unnamed_on_sale(self, examples: int = 5) -> tuple[int, list[int]]:
+        """Objets en vente sans nom (pas de fiche, ou fiche provisoire « Objet 123 ») : (nombre, quelques numéros)."""
+        sql = """FROM ah_latest l LEFT JOIN ah_items i ON i.id = l.item_id
+                 WHERE i.id IS NULL OR i.source = 'aucun'"""
+        count = self.conn.execute(f"SELECT COUNT(*) {sql}").fetchone()[0]
+        ids = [r[0] for r in self.conn.execute(f"SELECT l.item_id {sql} ORDER BY l.listings DESC LIMIT ?", (examples,))]
+        return count, ids
 
     def ah_items_map(self, item_ids: set[int] | list[int]) -> dict[int, sqlite3.Row]:
         """Objets du catalogue (nom, qualité, prix marchands, icône) avec leur dernier prix à l'HdV s'il est en
@@ -1341,12 +1404,17 @@ class Database:
     def ah_item_count(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM ah_items").fetchone()[0]
 
-    def ah_unknown_items(self, limit: int) -> list[int]:
-        """Objets en vente absents de la base locale (nouveaux objets, à demander un par un)."""
+    def ah_unknown_items(self, limit: int, recheck_before: int = 0) -> list[int]:
+        """Objets vus à l'HdV (en vente, à l'hôtel neutre, en jeu ou dans l'historique) sans fiche, puis ceux dont la
+        fiche est incertaine (nom du jeu, anglais ou provisoire) et vérifiée avant `recheck_before` : à demander un par
+        un à Blizzard. Les objets sans fiche d'abord, les plus vendus en tête."""
         rows = self.conn.execute(
-            """SELECT l.item_id FROM ah_latest l LEFT JOIN ah_items i ON i.id = l.item_id
-               WHERE i.id IS NULL ORDER BY l.item_id LIMIT ?""",
-            (limit,),
+            """SELECT x.item_id FROM (SELECT item_id FROM ah_latest UNION SELECT item_id FROM ah_neutral_latest
+                                      UNION SELECT item_id FROM ah_ingame UNION SELECT item_id FROM ah_prices) x
+               LEFT JOIN ah_items i ON i.id = x.item_id LEFT JOIN ah_latest l ON l.item_id = x.item_id
+               WHERE i.id IS NULL OR (i.source IN ('jeu', 'anglais', 'aucun') AND COALESCE(i.checked_at, 0) < ?)
+               ORDER BY i.id IS NOT NULL, l.listings IS NULL, l.listings DESC, x.item_id LIMIT ?""",
+            (recheck_before, limit),
         )
         return [r[0] for r in rows]
 
@@ -1861,16 +1929,26 @@ class Database:
                 (now, int(checked), now, user_id),
             )
 
+    @staticmethod
+    def _item_match(query: str, column: str = "i.id") -> tuple[str, list[Any]]:
+        """Condition de recherche d'objets : nom français ou anglais (déjà normalisée), ou numéro de l'objet."""
+        like = f"%{query}%"
+        if query.isdigit():
+            return f"({column} = ? OR i.search LIKE ? OR i.search_en LIKE ?)", [int(query), like, like]
+        return "(i.search LIKE ? OR i.search_en LIKE ?)", [like, like]
+
     def search_items(self, query: str, limit: int = 10) -> list[sqlite3.Row]:
-        """Objets du catalogue dont le nom contient la recherche (déjà normalisée), en vente d'abord, avec leur
-        dernier prix à l'HdV s'ils sont en vente."""
+        """Objets du catalogue dont le nom (français ou anglais) contient la recherche (déjà normalisée), ou de ce
+        numéro ; en vente d'abord, avec leur dernier prix à l'HdV s'ils sont en vente."""
+        condition, args = self._item_match(query)
+        exact = int(query) if query.isdigit() else -1
         return self.conn.execute(
-            """SELECT i.id, i.name, i.quality, i.class_name, i.subclass_name, i.required_level, i.sell_price,
-                      l.min_price, l.median_price, l.quantity, l.listings, l.ts
-               FROM ah_items i LEFT JOIN ah_latest l ON l.item_id = i.id
-               WHERE i.search LIKE ?
-               ORDER BY l.item_id IS NULL, length(i.name), i.name LIMIT ?""",
-            (f"%{query}%", limit),
+            f"""SELECT i.id, i.name, i.name_en, i.quality, i.class_name, i.subclass_name, i.required_level,
+                       i.sell_price, l.min_price, l.median_price, l.quantity, l.listings, l.ts
+                FROM ah_items i LEFT JOIN ah_latest l ON l.item_id = i.id
+                WHERE {condition}
+                ORDER BY i.id <> ?, l.item_id IS NULL, length(i.name), i.name LIMIT ?""",
+            (*args, exact, limit),
         ).fetchall()
 
     def ah_sold_since(self, item_ids: list[int], since: int) -> dict[int, int]:
@@ -2038,8 +2116,9 @@ class Database:
         Renvoie (lignes de la page, nombre total)."""
         where, args = ["1"], []
         if query:
-            where.append("i.search LIKE ?")
-            args.append(f"%{query}%")
+            condition, extra = self._item_match(query, "l.item_id")
+            where.append(condition)
+            args.extend(extra)
         if class_id is not None:
             where.append("i.class_id = ?")
             args.append(class_id)
