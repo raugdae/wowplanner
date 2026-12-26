@@ -1,8 +1,8 @@
 """Cartes des zones extérieures pour la page Récolte du site (points de récolte relevés par l'addon).
 
-Mêmes sources que tools/dungeon_maps.py (wago.tools), mais branche wow_classic_era : les zones de Classic Era sont
-celles de Forever, avec les mêmes numéros de carte (UiMap) que l'addon lit en jeu (C_Map.GetBestMapForUnit). La
-position d'un point (0 à 1 sur la carte) se place donc directement sur l'image.
+Mêmes sources que tools/dungeon_maps.py (wago.tools), mais branche wowf : les fichiers du client de WoW Forever
+lui-même, avec ses zones ajoutées (Mont Hyjal, Rives Claires…) et les mêmes numéros de carte (UiMap) que l'addon lit en
+jeu (C_Map.GetBestMapForUnit). La position d'un point (0 à 1 sur la carte) se place donc directement sur l'image.
 
 Image : le fond de la carte (UiMapArtTile), puis tous ses calques de régions explorées (WorldMapOverlay et
 WorldMapOverlayTile, morceaux de 256 px posés à OffsetX / OffsetY) : sans eux, une carte Classic est vide (aspect
@@ -25,7 +25,7 @@ from PIL import Image
 
 import dungeon_maps as dm
 
-dm.BRANCH = "wow_classic_era"
+dm.BRANCH = "wowf"  # WoW Forever (wow_classic_era n'a pas ses nouvelles zones)
 OUT = Path(__file__).resolve().parents[1] / "wowplanner" / "static" / "zones"
 CONTINENTS = {1414: "Kalimdor", 1415: "Royaumes de l'Est"}
 

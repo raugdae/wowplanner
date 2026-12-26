@@ -15,8 +15,8 @@
   "name": "Mulgore",
   "w": 1002,
   "yards": [
-   5137.5,
-   3425.0
+   6154.2,
+   4102.1
   ]
  },
  "1413": {
@@ -92,7 +92,7 @@
  "1422": {
   "continent": "Royaumes de l'Est",
   "h": 668,
-  "name": "Maleterres de l'ouest",
+  "name": "Maleterres de l’ouest",
   "w": 1002,
   "yards": [
    4300.0,
@@ -105,14 +105,14 @@
   "name": "Maleterres de l'est",
   "w": 1002,
   "yards": [
-   3870.8,
-   2581.2
+   4302.1,
+   2866.7
   ]
  },
  "1424": {
   "continent": "Royaumes de l'Est",
   "h": 668,
-  "name": "Contreforts d'Hillsbrad",
+  "name": "Contreforts de Hautebrande",
   "w": 1002,
   "yards": [
    3200.0,
@@ -392,7 +392,7 @@
  "1452": {
   "continent": "Kalimdor",
   "h": 668,
-  "name": "Berceau-de-l'Hiver",
+  "name": "Berceau-de-l’Hiver",
   "w": 1002,
   "yards": [
    7100.0,
@@ -402,11 +402,11 @@
  "1453": {
   "continent": "Royaumes de l'Est",
   "h": 668,
-  "name": "Cité de Stormwind",
+  "name": "Hurlevent",
   "w": 1002,
   "yards": [
-   1344.3,
-   896.4
+   1737.5,
+   1158.3
   ]
  },
  "1454": {
@@ -422,7 +422,7 @@
  "1455": {
   "continent": "Royaumes de l'Est",
   "h": 668,
-  "name": "Ironforge",
+  "name": "Forgefer",
   "w": 1002,
   "yards": [
    790.6,
@@ -452,11 +452,41 @@
  "1458": {
   "continent": "Royaumes de l'Est",
   "h": 668,
-  "name": "Undercity",
+  "name": "Fossoyeuse",
   "w": 1002,
   "yards": [
    959.4,
    640.1
+  ]
+ },
+ "2482": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Mont Hyjal",
+  "w": 1002,
+  "yards": [
+   3472.9,
+   2314.6
+  ]
+ },
+ "2548": {
+  "continent": "Royaumes de l'Est",
+  "h": 668,
+  "name": "Rives Claires",
+  "w": 1002,
+  "yards": [
+   4850.0,
+   3233.3
+  ]
+ },
+ "2652": {
+  "continent": "Kalimdor",
+  "h": 668,
+  "name": "Shen’dralas",
+  "w": 1002,
+  "yards": [
+   2050.0,
+   1366.7
   ]
  }
 }

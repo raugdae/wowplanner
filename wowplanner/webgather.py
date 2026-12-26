@@ -13,7 +13,7 @@ from .armory import icon_url
 from .gather import KIND_ICONS, KINDS, ZONES_DIR, item_names, loot_rates, map_name, zones
 from .profit import raw_unit
 from .auctions import money_text
-from .webui import esc
+from .webui import SORT_SCRIPT, esc
 
 if TYPE_CHECKING:
     from .web import WebSite
@@ -126,15 +126,17 @@ class GatherPages:
             rare = ", ".join(f'{label(i)} <b>{rate * 100:.0f} %</b>' + (f" ({per:.1f})" if per > rate + 0.01 else "")
                              for i, per, rate in r.items if i != r.main) or "<span class='muted'>aucun pour l’instant</span>"
             lines.append(
-                f'<tr><td>{self._small(icons, r.kind, r.name) if r.kind else ""}{esc(r.name)}</td>'
+                f'<tr><td data-v="{esc(r.name)}">{self._small(icons, r.kind, r.name) if r.kind else ""}{esc(r.name)}</td>'
                 f'<td class="num">{r.n}</td><td>{label(main[0])} × {main[1]:.1f}</td><td>{rare}</td>'
-                f'<td class="num">{esc(money_text(int(value))) if value else "—"}</td></tr>')
+                f'<td class="num" data-v="{int(value) if value else ""}">'
+                f'{esc(money_text(int(value))) if value else "—"}</td></tr>')
         return f"""<h2>Butin par récolte</h2>
 <p class="muted">Ce que donne une récolte en moyenne, d'après le butin noté en jeu par l'addon (1.11 ou plus) de toute la
 guilde : la récolte principale, puis les composants rares avec la part des récoltes où ils tombent. Valeur : meilleure
 vente (HdV commission déduite, ou marchand) de tout ce que donne une récolte.</p>
-<div class="table-wrap"><table class="ah-table"><thead><tr><th>Point</th><th class="num">Récoltes suivies</th>
-<th>Récolte principale</th><th>Composants rares</th><th class="num">Valeur / récolte</th></tr></thead>
+<div class="table-wrap"><table class="ah-table sortable"><thead><tr><th data-sort="text">Point</th>
+<th class="num" data-sort="num">Récoltes suivies</th><th data-sort="text">Récolte principale</th>
+<th data-sort="text">Composants rares</th><th class="num" data-sort="num">Valeur / récolte</th></tr></thead>
 <tbody>{"".join(lines)}</tbody></table></div>"""
 
     @staticmethod
@@ -170,8 +172,9 @@ vente (HdV commission déduite, ou marchand) de tout ce que donne une récolte.<
             when = datetime.fromtimestamp(z["last"], self.pages.tz).strftime("%d/%m/%Y") if z["last"] else "—"
             lines.append(
                 f'<tr><td><a href="{esc(_url(f"/recolte/zone/{ui}", r=resource, type=kind))}">{esc(map_name(ui))}</a></td>'
-                f'<td class="muted">{esc(continent)}</td><td class="num">{z["nodes"]}</td><td>{names}</td>'
-                f'<td class="num muted">{when}</td></tr>')
+                f'<td class="muted">{esc(continent)}</td><td class="num">{z["nodes"]}</td>'
+                f'<td data-v="{esc(top[0][0]) if top else ""}">{names}</td>'
+                f'<td class="num muted" data-v="{z["last"] or ""}">{when}</td></tr>')
         total = sum(r["nodes"] for r in rows)
         if not rows:
             table = ('<p class="muted">Aucun point relevé pour l\'instant. Ils arrivent avec l\'addon (1.9 ou plus) et le '
@@ -181,8 +184,9 @@ vente (HdV commission déduite, ou marchand) de tout ce que donne une récolte.<
         else:
             what = esc(resource) if resource else (esc(KINDS[kind]).lower() if kind else "tous les points")
             table = f"""<h2>Où trouver : {what}</h2>
-<div class="table-wrap"><table class="ah-table"><thead><tr><th>Zone</th><th>Continent</th><th class="num">Points</th>
-<th>Ressources</th><th class="num">Dernier relevé</th></tr></thead><tbody>{"".join(lines)}</tbody></table></div>"""
+<div class="table-wrap"><table class="ah-table sortable"><thead><tr><th data-sort="text">Zone</th>
+<th data-sort="text">Continent</th><th class="num" data-sort="num">Points</th><th data-sort="text">Ressources</th>
+<th class="num" data-sort="num">Dernier relevé</th></tr></thead><tbody>{"".join(lines)}</tbody></table></div>"""
         body = f"""{STYLE}<div class="gather">
 <h1 class="title">🌿 Points de récolte</h1>
 <p class="sub">Herbes, filons et coffres relevés en jeu par les membres avec l'addon : {total} point(s) en tout. Choisis
@@ -191,7 +195,7 @@ s'affichent aussi sur ta carte et ta minimap (<code>/wp recolte</code>).</p>
 {self._filters(rows, resource, kind, "/recolte")}
 {table}
 {self._loot(resource, kind)}</div>"""
-        return self.pages._render(request, "Points de récolte", "recolte", body)
+        return self.pages._render(request, "Points de récolte", "recolte", body, SORT_SCRIPT)
 
     async def zone(self, request: web.Request) -> web.Response:
         ui = int(request.match_info["map_id"])

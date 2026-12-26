@@ -218,6 +218,8 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
     # Butin des récoltes sur la page : 2,5 Feuillargent par récolte, Chardonnerette sur 15 % des récoltes.
     assert "Butin par récolte" in got["page"][1] and "Feuillargent × 2.5" in got["page"][1]
     assert "objet n° 2452 <b>15 %</b>" in got["page"][1]
+    # Tri par colonne sur les deux tableaux (zones, butin) ; valeur triée en cuivre, date en heure exacte.
+    assert got["page"][1].count('class="ah-table sortable"') == 2 and "table.sortable" in got["page"][1]
     assert got["second"]["nodes"] == {"received": 2, "new": 1}
     rows = {(r["map"], r["name"]): r for r in db.gather_nodes()}
     assert rows[(1429, "Feuillargent")]["hits"] == 2 and len(rows) == 4
