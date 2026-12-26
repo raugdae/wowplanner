@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 
 from wowplanner import combatlog
 from wowplanner.combatdetails import advanced_end
-from wowplanner.webreplay import assign_floors, dungeon_maps, map_outline
+from wowplanner import webreplay
+from wowplanner.webreplay import assign_floors, dungeon_maps, floor_grids, map_outline
 
 ALESHKA = "Player-6941-08D4D2E5"
 HOLLIE = "Player-6939-00C59D62"
@@ -147,17 +148,45 @@ def test_map_outline_splits_paths():
     assert map_outline([{"units": {"a": unit}}]) == {"1": [[0, 0, 3, 0], [6, 0], [100, 0]], "2": [[0, 0]]}
 
 
-def test_floors_from_the_game_maps():
-    """Forever n'écrit pas la carte des donjons : chaque position va sur le plan qui la contient (le plus petit), en
-    restant sur celui d'avant tant qu'il la contient ; une carte déjà connue est gardée, une position hors plan aussi."""
+def test_floors_from_the_game_maps(monkeypatch):
+    """Forever n'écrit pas la carte des donjons : chaque position va sur un plan qui la contient, sans changer d'étage
+    sans raison (ici aucun plan dessiné : on reste sur le grand) ; une carte déjà connue est gardée, une position hors
+    plan aussi."""
+    monkeypatch.setattr(webreplay, "floor_grids", lambda: {})
     floors = {1: {"bounds": [0, 0, 10, 10]}, 2: {"bounds": [0, 0, 100, 100]}}
     pts = [[0, 5, 5, 1426], [1, 50, 50, 1426], [2, 5, 5, 1426], [3, 5, 5, 1], [4, 500, 5, 1426]]
     out = assign_floors({"t0": 0, "units": {"a": {"pts": pts}}}, floors)["units"]["a"]["pts"]
-    assert [p[3] for p in out] == [1, 2, 2, 1, 1426]
+    assert [p[3] for p in out] == [2, 2, 1, 1, 1426]  # vers le plan connu dès qu'il contient la position
+    # Seul le petit plan contient la position : c'est lui, même seul.
+    out = assign_floors({"t0": 0, "units": {"a": {"pts": [[0, 5, 5, 0]]}}}, floors)["units"]["a"]["pts"]
+    assert out[0][3] == 1
     # Plans livrés avec le site (tools/dungeon_maps.py) : rectangle du monde et taille de chaque image.
     maps = dungeon_maps()
     assert maps and all(m["bounds"][0] < m["bounds"][2] and m["bounds"][1] < m["bounds"][3] for m in maps.values())
     assert {m["instance"] for m in maps.values()} >= {36, 189, 230}  # Mortemines, Monastère écarlate, Rochenoire
+    # Clarté des plans pour les instances à plusieurs étages (Rochenoire : 242 et 243).
+    grids = floor_grids()
+    assert {242, 243} <= set(grids) and 225 not in grids  # La Prison n'a qu'un plan
+    assert all(len(data) == w * h for w, h, data in grids.values())
+
+
+def test_stacked_floors_follow_the_drawn_rooms(monkeypatch):
+    """Deux étages superposés (même rectangle) : l'étage 1 dessine sa salle à l'ouest, l'étage 2 à l'est. Le groupe
+    qui va d'ouest en est passe du 1 au 2 ; un point isolé plus clair sur l'autre plan ne fait pas changer d'étage."""
+    w = h = 10  # colonne 0 : y max (ouest), colonne 9 : y min (est)
+    west = bytes((200 if col < 5 else 60) for _row in range(h) for col in range(w))
+    east = bytearray((60 if col < 5 else 200) for _row in range(h) for col in range(w))
+    east[0 * w + 2] = 255  # une tache claire dans l'ouest du plan 2, rangée du haut (x max)
+    monkeypatch.setattr(webreplay, "floor_grids", lambda: {1: (w, h, west), 2: (w, h, bytes(east))})
+    floors = {1: {"bounds": [0, 0, 100, 100]}, 2: {"bounds": [0, 0, 100, 100]}}
+    walk = [[t, 50, 90 - t * 8, 0] for t in range(11)]  # y 90 → 10 : d'ouest en est
+    out = assign_floors({"t0": 0, "units": {"a": {"pts": walk}}}, floors)["units"]["a"]["pts"]
+    seen = [p[3] for p in out]
+    assert seen[0] == 1 and seen[-1] == 2 and seen == sorted(seen)  # un seul changement d'étage
+    # Rester dans la salle ouest en passant par la tache (x 95, y 75) : pas de saut.
+    stay = [[t, 95 if t == 3 else 50, 75, 0] for t in range(6)]
+    out = assign_floors({"t0": 0, "units": {"a": {"pts": stay}}}, floors)["units"]["a"]["pts"]
+    assert {p[3] for p in out} == {1}
 
 
 def test_forever_icons_and_weapons():

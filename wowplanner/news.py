@@ -34,6 +34,9 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 24), "1.16.1", None, (
+        "Onglet Récolte : valeur à l'HdV, par point, par heure et par objet en po/pa/pc au lieu du total en cuivre.",
+    )),
     News(date(2026, 12, 24), "1.16.0", "1.12.0", (
         "Sorts de tes persos : l'addon lit le grimoire (sorts appris, par onglet, le plus haut rang de chacun) à la "
         "connexion et à la déconnexion ; le client l'envoie au site.",

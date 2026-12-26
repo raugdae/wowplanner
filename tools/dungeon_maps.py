@@ -11,11 +11,17 @@ de carte ; les versions refaites ensuite ont d'autres numéros d'instance et son
 Sortie : wowplanner/static/maps/<carte>.webp et wowplanner/static/maps/maps.json
   {carte: {"name", "instance" (numéro de l'instance, celui de ZONE_CHANGE), "bounds": [x min, y min, x max, y max],
            "w", "h", "order"}}
+et wowplanner/static/maps/grids.json : pour les instances à plusieurs étages, la clarté de chaque plan en petit
+({carte: {"w", "h", "data": base64, un octet par case, 128 = clarté médiane du plan, +32 par écart interquartile}}).
+Les salles d'un étage sont dessinées plus claires que le parchemin et que les autres étages en filigrane : le site
+s'en sert pour deviner l'étage d'une position (webreplay.assign_floors), le journal de Forever ne le disant pas.
 
 Usage (depuis la racine du dépôt) : python tools/dungeon_maps.py   (Pillow nécessaire, pas le site)
+                                    python tools/dungeon_maps.py --grids   (refait seulement grids.json)
 """
 from __future__ import annotations
 
+import base64
 import csv
 import io
 import json
@@ -24,13 +30,14 @@ import time
 import urllib.request
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageFilter
 
 BRANCH = "wow_classic"  # wow_classic_titan (Wrath, Chine) n'a pas les images des plans
 OUT = Path(__file__).resolve().parents[1] / "wowplanner" / "static" / "maps"
 DB2 = "https://wago.tools/db2/{}/csv?branch={}{}"
 FILE = "https://wago.tools/api/casc/{}?download&branch={}"
 HEADERS = {"User-Agent": "wowplanner-dungeon-maps"}
+GRID_STEP = 8  # pixels du plan par case de la grille de clarté
 
 
 def fetch(url: str) -> bytes:
@@ -99,7 +106,30 @@ def main() -> None:
     (OUT / "maps.json").write_text(json.dumps(index, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
                                    encoding="utf-8")
     print(f"{len(index)} plan(s) dans {OUT}")
+    floor_grids()
+
+
+def floor_grids() -> None:
+    """grids.json : clarté de chaque plan des instances à plusieurs étages, adoucie et réduite (voir en tête)."""
+    index = json.loads((OUT / "maps.json").read_text(encoding="utf-8"))
+    count: dict[int, int] = {}
+    for m in index.values():
+        count[m["instance"]] = count.get(m["instance"], 0) + 1
+    grids = {}
+    for ui, m in sorted(index.items(), key=lambda kv: int(kv[0])):
+        if count[m["instance"]] < 2 or not (OUT / f"{ui}.webp").is_file():
+            continue
+        image = Image.open(OUT / f"{ui}.webp").convert("L").filter(ImageFilter.GaussianBlur(4))
+        small = image.reduce(GRID_STEP)
+        pixels = lambda img: getattr(img, "get_flattened_data", img.getdata)()  # noqa: E731 (Pillow 12 et avant)
+        values = sorted(pixels(image.reduce(2)))
+        n = len(values)
+        median, spread = values[n // 2], max(1, values[3 * n // 4] - values[n // 4])
+        data = bytes(max(0, min(255, round(128 + 32 * (v - median) / spread))) for v in pixels(small))
+        grids[ui] = {"w": small.width, "h": small.height, "data": base64.b64encode(data).decode("ascii")}
+    (OUT / "grids.json").write_text(json.dumps(grids, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"{len(grids)} grille(s) de clarté dans {OUT / 'grids.json'}")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(floor_grids() if "--grids" in sys.argv else main())

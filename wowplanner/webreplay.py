@@ -7,6 +7,7 @@ Coordonnées du jeu : x vers le nord, y vers l'ouest ; à l'écran, nord en haut
 """
 from __future__ import annotations
 
+import base64
 import functools
 import json
 from pathlib import Path
@@ -19,6 +20,7 @@ OUTLINE_GAP = 10.0  # secondes sans position : le trajet est coupé (sinon un tr
 OUTLINE_JUMP = 30.0  # mètres d'un point à l'autre : coupé aussi (téléportation, résurrection…)
 OUTLINE_STEP = 1.5  # mètres : points plus proches ignorés pour le fond
 MAX_OUTLINE_POINTS = 60000
+FLOOR_SWITCH = 6.0  # coût d'un changement d'étage, en points de clarté (floor_score) : quelques pas dans une salle
 MAPS_DIR = Path(__file__).parent / "static" / "maps"
 
 
@@ -35,10 +37,36 @@ def instance_floors(instance_id: int) -> dict[int, dict[str, Any]]:
     return {ui: m for ui, m in dungeon_maps().items() if m["instance"] == instance_id}
 
 
+@functools.cache
+def floor_grids() -> dict[int, tuple[int, int, bytes]]:
+    """Clarté des plans des instances à plusieurs étages (tools/dungeon_maps.py) : carte → (largeur, hauteur, octets)."""
+    path = MAPS_DIR / "grids.json"
+    if not path.is_file():
+        return {}
+    return {int(k): (g["w"], g["h"], base64.b64decode(g["data"]))
+            for k, g in json.loads(path.read_text(encoding="utf-8")).items()}
+
+
+def floor_score(ui: int, floor: dict[str, Any], x: float, y: float) -> float:
+    """À quel point (x, y) tombe dans une salle dessinée sur ce plan : clarté de l'endroit, en écarts interquartiles
+    au-dessus du parchemin (les salles de l'étage sont claires, les autres étages en filigrane plus sombres)."""
+    grid = floor_grids().get(ui)
+    if grid is None:
+        return 0.0
+    w, h, data = grid
+    x1, y1, x2, y2 = floor["bounds"]
+    col = min(w - 1, max(0, int((y2 - y) / (y2 - y1) * w)))  # coin haut gauche du plan : (x max, y max)
+    row = min(h - 1, max(0, int((x2 - x) / (x2 - x1) * h)))
+    return max(-2.0, min(3.0, (data[row * w + col] - 128) / 32))
+
+
 def assign_floors(tracks: dict[str, Any], floors: dict[int, dict[str, Any]]) -> dict[str, Any]:
     """Étage (carte du jeu) de chaque position. Le journal de Forever ne donne pas les cartes des donjons (son client
-    n'en a pas) : la position est rangée sur le plan qui la contient ; quand plusieurs se recouvrent, on reste sur celui
-    du point d'avant s'il la contient encore, sinon le plus petit. Une carte déjà connue du plan est gardée."""
+    n'en a pas) : la position est rangée sur un plan qui la contient. Quand plusieurs se recouvrent (étages
+    superposés), on suit le trajet de chaque unité et on garde la suite d'étages qui passe le plus par des salles
+    dessinées sur leur plan (floor_score), un changement d'étage coûtant FLOOR_SWITCH : un point douteux ne fait pas
+    sauter d'étage, un passage soutenu dans les salles d'un autre plan si. À égalité, le plus petit plan.
+    Une carte déjà connue du plan est gardée ; une position hors de tout plan aussi."""
     if not floors:
         return tracks
 
@@ -50,19 +78,47 @@ def assign_floors(tracks: dict[str, Any], floors: dict[int, dict[str, Any]]) -> 
         x1, y1, x2, y2 = floors[ui]["bounds"]
         return (x2 - x1) * (y2 - y1)
 
+    # Petit avantage au plus petit plan (le plus précis), pour départager les égalités.
+    bonus = {ui: -0.01 * rank for rank, ui in enumerate(sorted(floors, key=area))}
+
+    def choose(pts: list[list[Any]]) -> list[Any]:
+        """Viterbi sur les points rangeables : étage par point, ou None (carte connue ou hors plan : inchangé)."""
+        best: dict[int, float] = {}
+        back: list[dict[int, int | None]] = []
+        steps: list[int] = []  # indices des points pris en compte
+        for i, (_t, x, y, m) in enumerate(pts):
+            if m in floors:
+                cand = {m: 0.0}
+            else:
+                cand = {ui: floor_score(ui, floors[ui], x, y) + bonus[ui] for ui in floors if inside(ui, x, y)}
+                if not cand:
+                    continue
+            top = max(best.values()) if best else 0.0
+            arg = max(best, key=best.get) if best else None
+            new, ptr = {}, {}
+            for ui, score in cand.items():
+                stay = best.get(ui)
+                if stay is not None and stay >= top - FLOOR_SWITCH:
+                    new[ui], ptr[ui] = stay + score, ui
+                else:
+                    new[ui], ptr[ui] = top - (FLOOR_SWITCH if best else 0.0) + score, arg
+            best = new
+            back.append(ptr)
+            steps.append(i)
+        out: list[Any] = [None] * len(pts)
+        if not steps:
+            return out
+        ui: int | None = max(best, key=best.get)
+        for k in range(len(steps) - 1, -1, -1):
+            out[steps[k]] = ui
+            ui = back[k][ui]
+        return out
+
     units = {}
     for guid, unit in (tracks.get("units") or {}).items():
-        pts, last = [], None
-        for t, x, y, m in unit.get("pts") or []:
-            if m not in floors:
-                if last is not None and inside(last, x, y):
-                    m = last
-                else:
-                    found = sorted((ui for ui in floors if inside(ui, x, y)), key=area)
-                    m = found[0] if found else m
-            last = m if m in floors else None
-            pts.append([t, x, y, m])
-        units[guid] = {**unit, "pts": pts}
+        pts = unit.get("pts") or []
+        chosen = choose(pts)
+        units[guid] = {**unit, "pts": [[t, x, y, m if c is None else c] for (t, x, y, m), c in zip(pts, chosen)]}
     return {**tracks, "units": units}
 
 
