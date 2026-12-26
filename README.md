@@ -655,7 +655,7 @@ fabrique dans la guilde, où il sert : recettes, commissions et caisses du comme
 hôtel principal ou neutre : série par heure (7 jours au plus) ou par jour, tendance, volatilité, stock, jour de la
 semaine, et heure par heure de la journée sur 7 jours : prix, ventes et stock moyens),
 `mes_persos`, `fiche_perso` (caractéristiques, équipement et talents de l'armurerie, spé et priorités de stats,
-sorts appris : grimoire lu par l'addon, table `game_spellbook`), `inventaire`, `metiers_rentables`, `butin_donjon`, `commerce_marchand` (réputation des persos et reste
+sorts appris : grimoire lu par l'addon, table `game_spellbook`), `inventaire` (filtre `categorie`, dont `equipement` : pièces des sacs et de la banque avec l'infobulle lue en jeu par l'addon 1.17, liée ou non, fin d'échange, et écart brut de stats avec la pièce portée, `gearcompare.py`, table `game_gear` ; pagination `decalage`), `metiers_rentables`, `butin_donjon`, `commerce_marchand` (réputation des persos et reste
 jusqu'à Exalté, voies les moins chères par point, commissions, caisses, Faveurs, règles), `recettes_guilde` (toutes les
 recettes connues de la guilde, fabricants, bénéfice), `ecarts_hdv` (principal ↔ neutre), `objets_par_type`,
 `tendances_marche` (plus fortes hausses et baisses sur 1 à 30 jours) et `recolte` (zones des points de récolte, prix) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.

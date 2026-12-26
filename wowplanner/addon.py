@@ -26,6 +26,7 @@ MAX_ITEMS = 3000
 MAX_RECIPES = 1500
 MAX_COUNT = 10_000_000
 MAX_SPELL_TABS, MAX_SPELLS = 20, 600
+MAX_GEAR, MAX_GEAR_LINES = 250, 30  # pièces d'équipement par perso (portées + sacs + banque), lignes d'infobulle
 
 # Noms des métiers dans les clients anglais (les noms français sont ceux de PROFESSIONS).
 _ENGLISH = {
@@ -73,6 +74,8 @@ class GameCharacter:
     recipes: dict[str, list[GameRecipe]] | None = None  # clé de PROFESSIONS -> recettes ; None : jamais vues
     # Grimoire : {"ts", "tabs": [{"name", "spells": [[id, nom, rang, passif]]}]} ; None : pas encore lu.
     spellbook: dict[str, Any] | None = None
+    # Équipement : {"ts", "worn", "bags", "bank" (None : pas relue)}, voir parse_gear ; None : pas encore lu.
+    gear: dict[str, Any] | None = None
 
 
 def _int(value: Any, low: int = 0, high: int = MAX_COUNT) -> int | None:
@@ -135,6 +138,7 @@ def parse_inventory(payload: Any) -> list[GameCharacter]:
                     for r in items if isinstance(r, dict)
                 ]
         c.spellbook = parse_spellbook(raw.get("spellbook"))
+        c.gear = parse_gear(raw.get("gear"))
         found.append(c)
     return found
 
@@ -161,6 +165,47 @@ def parse_spellbook(raw: Any) -> dict[str, Any] | None:
         if spells:
             tabs.append({"name": tab["name"].strip()[:60], "spells": spells})
     return {"ts": _int(raw.get("ts"), 0, 2**40) or 0, "tabs": tabs} if tabs else None
+
+
+def parse_gear(raw: Any) -> dict[str, Any] | None:
+    """Équipement envoyé par le client (1.13 et plus) : {"ts", "worn", "bags", "bank" | null}, chaque pièce {"id",
+    "link", "name", "slot" (INVTYPE_…), "quality", "ilvl", "req_level", "class", "subclass", "worn_slot" (1 à 19),
+    "bound", "trade_until" (heure absolue), "vendor", "lines", "stats" ({ITEM_MOD_…: valeur})}. Réduit aux champs
+    reconnus et bornés ; "slot" devient le type d'emplacement de Blizzard (HEAD, TWOHWEAPON…)."""
+    if not isinstance(raw, dict):
+        return None
+    total = 0
+
+    def text(value: Any, size: int) -> str | None:
+        return value.strip()[:size] or None if isinstance(value, str) else None
+
+    def pieces(value: Any) -> list[dict[str, Any]]:
+        nonlocal total
+        out: list[dict[str, Any]] = []
+        for g in value if isinstance(value, list) else []:
+            item_id = _int(g.get("id"), 1, 10_000_000) if isinstance(g, dict) else None
+            if not item_id or total >= MAX_GEAR:
+                continue
+            slot = text(g.get("slot"), 40) or ""
+            slot = slot.removeprefix("INVTYPE_").replace("2HWEAPON", "TWOHWEAPON")
+            lines = [t.strip()[:160] for t in g.get("lines") or [] if isinstance(t, str) and t.strip()]
+            stats = g.get("stats") if isinstance(g.get("stats"), dict) else {}
+            out.append({"id": item_id, "link": text(g.get("link"), 300), "name": text(g.get("name"), 120),
+                        "slot": slot or None, "quality": _int(g.get("quality"), 0, 9),
+                        "ilvl": _int(g.get("ilvl"), 0, 1000), "req_level": _int(g.get("req_level"), 1, 100),
+                        "class": _int(g.get("class"), 0, 50), "subclass": _int(g.get("subclass"), 0, 50),
+                        "worn_slot": _int(g.get("worn_slot"), 1, 19), "bound": g.get("bound") is True,
+                        "trade_until": _int(g.get("trade_until"), 0, 2**40), "vendor": _int(g.get("vendor"), 0),
+                        "lines": lines[:MAX_GEAR_LINES],
+                        "stats": {str(k)[:60]: v for k, v in list(stats.items())[:40]
+                                  if isinstance(v, (int, float)) and not isinstance(v, bool)} or None})
+            total += 1
+        return out
+
+    if not any(isinstance(raw.get(k), list) for k in ("worn", "bags", "bank")):
+        return None
+    return {"ts": _int(raw.get("ts"), 0, 2**40) or 0, "worn": pieces(raw.get("worn")), "bags": pieces(raw.get("bags")),
+            "bank": pieces(raw.get("bank")) if isinstance(raw.get("bank"), list) else None}
 
 
 def match_recipes(seen: list[GameRecipe], known: list[Any]) -> tuple[set[int], int]:

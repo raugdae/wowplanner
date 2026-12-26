@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.16.1"
+local VERSION = "1.17.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -79,26 +79,190 @@ local function slots(bag)
   return GetContainerNumSlots(bag)
 end
 
--- (id de l'objet, quantité) dans un emplacement de sac, nil si vide.
+-- (id de l'objet, quantité, lien, lié ?) dans un emplacement de sac, nil si vide.
 local function slotItem(bag, slot)
   if C_Container and C_Container.GetContainerItemInfo then
     local info = C_Container.GetContainerItemInfo(bag, slot)
-    if info then return info.itemID or itemId(info.hyperlink), info.stackCount or 1 end
+    if info then return info.itemID or itemId(info.hyperlink), info.stackCount or 1, info.hyperlink, info.isBound end
     return nil
   end
   local _, count, _, _, _, _, link, _, _, id = GetContainerItemInfo(bag, slot)
-  if count then return id or itemId(link), count end
+  if count then return id or itemId(link), count, link end
 end
 
-local function scanBags(list)
-  local found = {}
-  for _, bag in ipairs(list) do
-    for slot = 1, slots(bag) or 0 do
-      local id, count = slotItem(bag, slot)
-      if id then found[id] = (found[id] or 0) + count end
+-- ------------------------------------------------------------------ équipement
+
+-- Pièces d'équipement (portées, dans les sacs, à la banque), pour que le site et le Conseiller IA comparent les
+-- objets : { id, k = lien complet (suffixe aléatoire, enchantement), n = nom, l = emplacement (INVTYPE_…),
+-- q = qualité, i = niveau d'objet, r = niveau requis, c / sc = classe et sous-type d'objet, s = emplacement porté
+-- (1 à 19), b = liée, tu = fin de l'échange avec le groupe (heure absolue), v = prix marchand, t = lignes de
+-- l'infobulle, st = stats de C_Item.GetItemStats }. L'infobulle dit tout, comme en jeu : caractéristiques, effets « Équipé : »…
+-- Un objet pas encore chargé par le jeu n'est pas noté vide : on garde l'ancienne fiche et on relit plus tard.
+local NOT_GEAR = { [""] = true, INVTYPE_BAG = true, INVTYPE_QUIVER = true, INVTYPE_AMMO = true,
+  INVTYPE_NON_EQUIP_IGNORE = true }
+local MAX_TIP_LINES = 30
+local tipCache = {}    -- lien → lignes de l'infobulle (sans la ligne d'échange), le temps de la session
+local tradeUntil = {}  -- lien → fin de l'échange (heure absolue), notée à la première lecture
+local scanTip
+local pendingItems = false  -- un objet n'était pas chargé : relecture prévue
+
+local function cleanText(text)
+  if type(text) ~= "string" then return nil end
+  text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("^%s+", ""):gsub("%s+$", "")
+  if text == "" then return nil end
+  return text:sub(1, 160)
+end
+
+-- Lignes de l'infobulle : interface actuelle (C_TooltipInfo), sinon une infobulle cachée. where : "bag" ou "inv".
+local function tooltipLines(where, a, b)
+  local lines = {}
+  local function add(left, right)
+    left, right = cleanText(left), cleanText(right)
+    if left and #lines < MAX_TIP_LINES then lines[#lines + 1] = right and (left .. "  " .. right) or left end
+  end
+  local info = C_TooltipInfo
+  local data
+  if info then
+    if where == "inv" and info.GetInventoryItem then
+      data = info.GetInventoryItem("player", a)
+    elseif where == "bag" and info.GetBagItem then
+      data = info.GetBagItem(a, b)
     end
   end
-  return found
+  if type(data) == "table" and type(data.lines) == "table" then
+    for i, line in ipairs(data.lines) do
+      if i > 1 then add(line.leftText, line.rightText) end  -- ligne 1 : le nom, gardé à part
+    end
+    return lines
+  end
+  if not CreateFrame then return lines end
+  scanTip = scanTip or CreateFrame("GameTooltip", "WowPlannerScanTip", nil, "GameTooltipTemplate")
+  scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+  scanTip:ClearLines()
+  if where == "inv" then
+    scanTip:SetInventoryItem("player", a)
+  elseif a == BANK and BankButtonIDToInvSlotID then
+    scanTip:SetInventoryItem("player", BankButtonIDToInvSlotID(b))
+  else
+    scanTip:SetBagItem(a, b)
+  end
+  for i = 2, scanTip:NumLines() or 0 do
+    local left, right = _G["WowPlannerScanTipTextLeft" .. i], _G["WowPlannerScanTipTextRight" .. i]
+    add(left and left:GetText(), right and right:IsShown() and right:GetText() or nil)
+  end
+  scanTip:Hide()
+  return lines
+end
+
+-- Ligne « échangeable avec le groupe pendant … » (BIND_TRADE_TIME_REMAINING) : durée restante en secondes, ou nil.
+local TRADE_UNITS = { h = 3600, heure = 3600, heures = 3600, hour = 3600, hours = 3600, hr = 3600, hrs = 3600,
+  min = 60, mins = 60, minute = 60, minutes = 60, s = 1, sec = 1, secs = 1, seconde = 1, secondes = 1, second = 1,
+  seconds = 1 }
+local function tradeSeconds(line)
+  local template = BIND_TRADE_TIME_REMAINING
+  local rest
+  if type(template) == "string" and template:find("%%s") then
+    local pattern = "^" .. template:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.+)") .. "$"
+    rest = line:match(pattern)
+  end
+  if not rest then
+    local lower = line:lower()
+    if not (lower:find("échanger") or lower:find("trade")) then return nil end
+    rest = line
+  end
+  local total = 0
+  for n, unit in rest:gmatch("(%d+)%s*(%a+)") do
+    total = total + tonumber(n) * (TRADE_UNITS[unit:lower()] or 0)
+  end
+  return total > 0 and total or nil
+end
+ns.tradeSeconds = tradeSeconds
+
+local function itemStats(link)
+  local get = (C_Item and C_Item.GetItemStats) or GetItemStats
+  local ok, stats = pcall(get or function() end, link)
+  if not ok or type(stats) ~= "table" or next(stats) == nil then return nil end
+  return stats
+end
+
+-- Fiche d'une pièce d'équipement ; nil si l'objet ne se porte pas, false s'il n'est pas encore chargé.
+local function gearEntry(link, where, a, b, bound)
+  if type(link) ~= "string" then return nil end
+  local id = itemId(link)
+  local instant = GetItemInfoInstant or (C_Item and C_Item.GetItemInfoInstant)
+  if not id or not instant then return nil end
+  local _, _, _, loc, _, class, subclass = instant(link)
+  if not loc or NOT_GEAR[loc] then return nil end
+  local info = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+  local name, _, quality, ilvl, minLevel, _, _, _, _, _, sellPrice = info(link)
+  local lines = tipCache[link]
+  if not lines then
+    local ok, read = pcall(tooltipLines, where, a, b)
+    read = ok and read or {}
+    lines = {}
+    for _, line in ipairs(read) do
+      local left = tradeSeconds(line)
+      if left then
+        tradeUntil[link] = tradeUntil[link] or (time() + left)
+      else
+        lines[#lines + 1] = line
+      end
+    end
+    if name and #lines > 0 then tipCache[link] = lines end
+  end
+  if not name or #lines == 0 then return false end  -- pas encore chargé
+  if GetDetailedItemLevelInfo then ilvl = GetDetailedItemLevelInfo(link) or ilvl end
+  if bound == nil then
+    bound = where == "inv" or nil
+    for _, line in ipairs(lines) do
+      if line == (ITEM_SOULBOUND or "Lié") or line == ITEM_ACCOUNTBOUND then bound = true end
+    end
+  end
+  return { id = id, k = link, n = name, l = loc, q = quality, i = ilvl, r = minLevel ~= 0 and minLevel or nil,
+    c = class, sc = subclass, b = bound and true or nil, tu = tradeUntil[link], v = sellPrice ~= 0 and sellPrice or nil,
+    t = lines, st = itemStats(link) }
+end
+
+-- Ancienne fiche de la même pièce (même lien), pour ne pas perdre un objet pas encore chargé.
+local function previousGear(list, link)
+  for _, g in ipairs(list or {}) do
+    if g.k == link then return g end
+  end
+end
+
+local function addGear(gear, old, link, where, a, b, bound)
+  local entry = gearEntry(link, where, a, b, bound)
+  if entry == false then
+    pendingItems = true
+    entry = previousGear(old, link)
+  end
+  if entry then gear[#gear + 1] = entry end
+  return entry
+end
+
+local function scanBags(list, old)
+  local found, gear = {}, {}
+  for _, bag in ipairs(list) do
+    for slot = 1, slots(bag) or 0 do
+      local id, count, link, bound = slotItem(bag, slot)
+      if id then
+        found[id] = (found[id] or 0) + count
+        addGear(gear, old, link, "bag", bag, slot, bound)
+      end
+    end
+  end
+  return found, gear
+end
+
+-- Pièces portées (emplacements 1 à 19 : tête … tabard).
+local function scanWorn(old)
+  local worn = {}
+  for slot = 1, 19 do
+    local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+    local entry = addGear(worn, old, link, "inv", slot, nil, true)
+    if entry then entry.s = slot end
+  end
+  return worn
 end
 
 -- ------------------------------------------------------------------ relevés
@@ -115,16 +279,39 @@ local function bankBags()
   return bags
 end
 
-local function scanInventory()
-  me.bags = scanBags(carriedBags())
+local scanInventory, scanBank
+
+-- Un objet n'était pas encore chargé : relecture deux secondes plus tard (trois fois au plus d'affilée).
+local retries = 0
+local function retryPending(again)
+  if not pendingItems then retries = 0 return end
+  pendingItems = false
+  if retries >= 3 or not (C_Timer and C_Timer.After) then retries = 0 return end
+  retries = retries + 1
+  C_Timer.After(2, again)
+end
+
+function scanInventory()
+  me.gear = me.gear or {}
+  local bags, gear = scanBags(carriedBags(), me.gear.bags)
+  me.bags = bags
+  me.gear.bags = gear
+  local ok, worn = pcall(scanWorn, me.gear.worn)
+  if ok then me.gear.worn = worn end
+  me.gear.ts = time()
   me.money = GetMoney()
   me.level = UnitLevel("player")
   me.updated = time()
+  retryPending(scanInventory)
 end
 
-local function scanBank()
-  me.bank = scanBags(bankBags())
+function scanBank()
+  me.gear = me.gear or {}
+  local bank, gear = scanBags(bankBags(), me.gear.bank)
+  me.bank = bank
+  me.gear.bank = gear
   me.bankAt = time()
+  if bankOpen then retryPending(function() if bankOpen then scanBank() end end) else pendingItems = false end
 end
 
 -- Métiers et niveaux : GetProfessions (jeu actuel, dont Forever), sinon la liste des compétences (anciens clients).

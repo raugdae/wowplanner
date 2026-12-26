@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -455,6 +455,7 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank": counts(entry["bank"]) if isinstance(entry.get("bank"), dict) else None,
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
             "spellbook": spellbook_payload(entry.get("spellbook")),
+            "gear": gear_payload(entry.get("gear")),
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
             "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "flights": flights_payload(db)}
@@ -483,6 +484,34 @@ def spellbook_payload(raw: Any) -> dict[str, Any] | None:
         if spells:
             tabs.append({"name": str(tab["name"]), "spells": spells})
     return {"ts": int(raw.get("ts") or 0), "tabs": tabs} if tabs else None
+
+
+def gear_payload(raw: Any) -> dict[str, Any] | None:
+    """Équipement d'un perso (me.gear = {ts, worn, bags, bank}, pièces {id, k, n, l, q, i, r, c, sc, s, b, tu, v, t,
+    st}) : {"ts", "worn", "bags", "bank"} avec des pièces {"id", "link", "name", "slot", "quality", "ilvl",
+    "req_level", "class", "subclass", "worn_slot", "bound", "trade_until", "vendor", "lines", "stats"} ; "bank" est
+    None si la banque n'a jamais été lue. None sans équipement lu."""
+    if not isinstance(raw, dict):
+        return None
+
+    def items(value: Any) -> list[dict[str, Any]]:
+        out = []
+        for g in _lua_list(value):
+            if isinstance(g, dict) and g.get("id"):
+                stats = g.get("st")
+                out.append({"id": g.get("id"), "link": g.get("k"), "name": g.get("n"), "slot": g.get("l"),
+                            "quality": g.get("q"), "ilvl": g.get("i"), "req_level": g.get("r"), "class": g.get("c"),
+                            "subclass": g.get("sc"), "worn_slot": g.get("s"), "bound": bool(g.get("b")),
+                            "trade_until": g.get("tu"), "vendor": g.get("v"),
+                            "lines": [str(t) for t in _lua_list(g.get("t")) if isinstance(t, str)],
+                            "stats": {str(k): v for k, v in stats.items() if isinstance(v, (int, float))}
+                            if isinstance(stats, dict) else None})
+        return out
+
+    if not any(k in raw for k in ("worn", "bags", "bank")):
+        return None
+    return {"ts": int(raw.get("ts") or 0), "worn": items(raw.get("worn")), "bags": items(raw.get("bags")),
+            "bank": items(raw.get("bank")) if "bank" in raw else None}
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:

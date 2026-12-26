@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 26), "1.17.0", "1.13.0", (
+        "Équipement : l'addon lit l'infobulle de chaque pièce portée, dans les sacs et à la banque (stats, effets, "
+        "suffixe, liée ou non, fin d'échange avec le groupe) ; le client l'envoie au site.",
+        "Conseiller IA : outil inventaire avec un filtre (equipement, consommables, artisanat…) et une pagination ; "
+        "chaque pièce d'équipement avec ses stats, si ta classe peut la porter et l'écart avec la pièce portée.",
+    )),
     News(date(2026, 12, 24), "1.16.1", None, (
         "Onglet Récolte : valeur à l'HdV, par point, par heure et par objet en po/pa/pc au lieu du total en cuivre.",
     )),

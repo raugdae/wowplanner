@@ -19,6 +19,7 @@ from typing import Any, Callable
 from .auctions import money_text
 from .db import Character, Database
 from .gamedata import PROFESSIONS, REPUTATION_TIERS, profession_label
+from . import gearcompare, proficiency
 from .gear import PRIORITIES, SLOT_LABELS, TOKENS, detect_spec, spec_view
 from .profit import AH_CUT, GATHERING, best_channel, gathering_rows, raw_unit, recipe_profits
 from .quests import GROUPS, merge_loot, wiki_loot
@@ -45,6 +46,9 @@ Règles :
   hypothèse, pas une certitude.
 - fiche_perso donne les caractéristiques, l'équipement, les talents et les sorts d'un perso : utile pour conseiller
   équipement, talents ou rotation.
+- Pour trier le butin d'équipement (garder, équiper, échanger au groupe, vendre), utilise inventaire avec categorie
+  « equipement » : stats lues en jeu et écart brut avec la pièce portée. Juge toi-même avec la spé et ses priorités
+  (fiche_perso) ; ne te fie pas au niveau d'objet seul. Rappelle la fin d'échange quand une pièce est encore échangeable.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -509,35 +513,186 @@ def character_sheet(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+# Catégories du filtre de l'outil inventaire : classe d'objet du catalogue (Blizzard) ou de l'addon.
+INVENTORY_CATEGORIES = {"equipement": (2, 4), "consommables": (0,), "artisanat": (7,), "recettes": (9,),
+                        "quetes": (12,), "autres": None}
+
+
+def _item_class(row: Any, piece: dict[str, Any] | None) -> int | None:
+    if piece and isinstance(piece.get("class"), int):
+        return piece["class"]
+    return row["class_id"] if row is not None and "class_id" in row.keys() else None
+
+
+def _worn_pieces(ctx: Context, character: Character, gear: tuple | None) -> tuple[dict[str, Any], str]:
+    """Pièces portées par emplacement de la fiche → (nom, (stats, effets)) ; lues en jeu par l'addon si on les a,
+    sinon celles de l'armurerie. Renvoie aussi la source."""
+    if gear and gear[2].get("worn"):
+        worn = {}
+        for p in gear[2]["worn"]:
+            slot = gearcompare.WORN_SLOTS.get(p.get("worn_slot") or 0)
+            if slot:
+                worn[slot] = (p.get("name") or f"objet n° {p['id']}", gearcompare.piece_stats(p.get("lines") or [],
+                                                                                                p.get("stats")))
+        return worn, f"lu en jeu par l'addon ({_when(ctx, gear[0])['date']})"
+    worn = {}
+    for i in character.equipment or []:
+        lines = [text for kind, text in i.get("lines") or [] if kind in ("stat", "effect", "enchant", "weapon",
+                                                                         "armor")]
+        worn[i.get("slot")] = (i.get("name"), gearcompare.piece_stats(lines))
+    when = _when(ctx, character.armory_synced_at)
+    return worn, f"armurerie Blizzard ({when['date']})" if when else "inconnu (ni addon ni armurerie)"
+
+
+def _gear_line(ctx: Context, character: Character, piece: dict[str, Any], where: str, row: Any,
+               worn: dict[str, Any]) -> dict[str, Any]:
+    """Une pièce d'équipement des sacs ou de la banque, avec l'écart brut face à la pièce portée."""
+    slot_type = piece.get("slot")
+    kind_item = {"class": piece.get("class"), "subclass": piece.get("subclass"), "slot": slot_type,
+                 "req_level": piece.get("req_level")}
+    kind = proficiency.item_kind(kind_item)
+    usable_from = proficiency.usable_from(character.wow_class, kind_item)
+    if kind is None and slot_type in proficiency.EQUIP_SLOTS:  # bijou, cou, dos… : portables par tous
+        usable_from = max(1, piece.get("req_level") or 1)
+    quality = piece.get("quality")
+    stats = gearcompare.piece_stats(piece.get("lines") or [], piece.get("stats"))
+    until = piece.get("trade_until")
+    line: dict[str, Any] = {
+        "nom": piece.get("name") or (row["name"] if row is not None and row["name"] else f"objet n° {piece['id']}"),
+        "id": piece["id"], "ou": where,
+        "qualite": gearcompare.QUALITIES[quality] if isinstance(quality, int) and quality < len(gearcompare.QUALITIES)
+        else None,
+        "emplacement": gearcompare.SLOT_TYPE_LABELS.get(slot_type or "", slot_type),
+        "type": proficiency.kind_label(kind) if kind else None,
+        "niveau_requis": piece.get("req_level"), "niveau_objet": piece.get("ilvl"),
+        "effets": gearcompare.shown_lines(piece.get("lines") or []) or None,
+        "liee": bool(piece.get("bound")),
+        "echangeable_jusqua": _when(ctx, until)["date"] if until and until > ctx.now else None,
+        "portable": usable_from is not None and (not character.level or usable_from <= character.level),
+    }
+    if usable_from is None:
+        line["portable_note"] = f"un {character.wow_class} ne peut pas porter ce type d'objet"
+    elif character.level and usable_from > character.level:
+        line["portable_note"] = f"à partir du niveau {usable_from}"
+    if row is not None and row["min_price"] and not piece.get("bound"):
+        line.update(prix_hdv=_money(row["min_price"]), net_hdv=_money(_net(row)), en_vente=row["quantity"])
+    vendor = piece.get("vendor") or (row["sell_price"] if row is not None else None)
+    if vendor:
+        line["marchand"] = _money(vendor)
+    comparisons = []
+    for slot in gearcompare.worn_slots(slot_type):
+        if slot in worn:
+            name, worn_stats = worn[slot]
+            comparisons.append({"face_a": name, "emplacement": gearcompare.slot_label(slot),
+                                **gearcompare.compare(stats, worn_stats)})
+        elif worn:
+            comparisons.append({"face_a": None, "emplacement": gearcompare.slot_label(slot),
+                                "note": "emplacement vide : tout est en plus"})
+    line["comparaison"] = comparisons or None
+    return {k: v for k, v in line.items() if v is not None}
+
+
+def _gear_inventory(ctx: Context, character: Character, items: dict[int, int], gear: tuple | None,
+                    rows: dict[int, Any]) -> tuple[list[dict[str, Any]], str]:
+    worn, source = _worn_pieces(ctx, character, gear)
+    lines = []
+    seen: set[int] = set()
+    data = gear[2] if gear else {}
+    for where, key in (("sacs", "bags"), ("banque", "bank")):
+        for piece in data.get(key) or []:
+            seen.add(piece["id"])
+            lines.append(_gear_line(ctx, character, piece, where, rows.get(piece["id"]), worn))
+    # Pièces sans fiche de l'addon (addon plus ancien que 1.17) : ce que dit le catalogue.
+    for item_id, qty in items.items():
+        row = rows.get(item_id)
+        if item_id in seen or row is None or row["class_id"] not in (2, 4):
+            continue
+        line = _item_line(ctx, row)
+        line.update(quantite=qty, note="pas de fiche lue en jeu (addon 1.17 ou plus) : ni stats ni comparaison")
+        lines.append(line)
+    order = {s: i for i, s in enumerate(proficiency.SLOT_ORDER)}
+    def rank(x: dict[str, Any]) -> tuple:
+        slot_type = next((p.get("slot") for k in ("bags", "bank") for p in data.get(k) or [] if p["id"] == x["id"]),
+                         None)
+        first = (gearcompare.worn_slots(slot_type) or ("",))[0]
+        return (x.get("ou") != "sacs", order.get(first, 99), x.get("nom") or "")
+    lines.sort(key=rank)
+    return lines, source
+
+
 def inventory(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     character = _my_character(ctx, _text(args, "perso"))
     limit = _int(args, "limite", 25, 1, MAX_LIST)
+    offset = _int(args, "decalage", 0, 0, 100_000)
+    category = args.get("categorie") or "tout"
+    if category != "tout" and category not in INVENTORY_CATEGORIES:
+        raise ToolError("categorie : tout, " + ", ".join(INVENTORY_CATEGORIES) + ".")
     meta, items = ctx.db.game_inventory(character.id)
     if meta is None:
         raise ToolError(f"Rien reçu de l'addon pour {character.name} : installe l'addon et le client WoW Planner.")
-    rows = ctx.db.ah_items_map(set(items))
-    sold = ctx.db.ah_sold_since(list(items), ctx.now - 86400)
-    lines = []
-    for item_id, qty in items.items():
-        row = rows.get(item_id)
-        if row is None:
-            lines.append({"id": item_id, "quantite": qty, "note": "objet inconnu du catalogue"})
-            continue
-        unit = raw_unit(row)
-        line = _item_line(ctx, row, sold.get(item_id, 0))
-        line.update(quantite=qty, valeur_totale=_money(unit * qty), valeur_totale_pc=unit * qty)
-        lines.append(line)
-    lines.sort(key=lambda x: -(x.get("valeur_totale_pc") or 0))
-    total = sum(x.get("valeur_totale_pc") or 0 for x in lines)
-    return {
+    gear = ctx.db.game_gear(character.id)
+    pieces = {p["id"]: p for k in ("worn", "bags", "bank") for p in (gear[2].get(k) or [] if gear else [])}
+    rows = ctx.db.ah_items_map(set(items) | set(pieces))
+    out: dict[str, Any] = {
         "perso": character.name, "addon": _when(ctx, meta["updated_at"]),
         "banque": _when(ctx, meta["bank_at"]) if meta["bank_at"] else "jamais ouverte avec l'addon",
         "argent": _money(meta["money"]) if meta["money"] is not None else None,
         "releve_hdv": _when(ctx, ctx.db.ah_snapshot_time()),
-        "valeur_totale_des_objets": _money(total),
-        "objets": lines[:limit], "objets_non_montres": max(0, len(lines) - limit),
-        "note": "valeur_totale : meilleure vente à l'unité (HdV net de commission ou marchand) × quantité.",
     }
+    if category == "equipement":
+        lines, source = _gear_inventory(ctx, character, items, gear, rows)
+        out.update(categorie=category, equipement_porte=source)
+        if gear is None:
+            out["avertissement"] = ("Aucune fiche d'équipement reçue : il faut l'addon 1.17 et le client 1.13 (ou "
+                                    "plus), puis se connecter en jeu (et ouvrir la banque pour ses pièces).")
+        note = ("Pièces des sacs et de la banque. effets : stats et effets lus dans l'infobulle en jeu. comparaison : "
+                "écart brut (pièce − pièce portée au même emplacement ; bagues et bijoux : face aux deux), sans "
+                "dire laquelle est la meilleure : à juger avec la spé (fiche_perso, priorites_de_stats). portable : "
+                "la classe peut-elle la porter à son niveau. prix_hdv seulement si la pièce n'est pas liée.")
+    else:
+        sold = ctx.db.ah_sold_since(list(items), ctx.now - 86400)
+        wanted = INVENTORY_CATEGORIES.get(category, ()) if category != "tout" else None
+        known_classes = {c for v in INVENTORY_CATEGORIES.values() if v for c in v}
+        lines = []
+        for item_id, qty in items.items():
+            row, piece = rows.get(item_id), pieces.get(item_id)
+            if wanted is not None or category == "autres":
+                cls = _item_class(row, piece)
+                if category == "autres" and cls in known_classes:
+                    continue
+                if wanted and cls not in wanted:
+                    continue
+            if row is None:
+                line = {"id": item_id, "quantite": qty, "note": "objet inconnu du catalogue"}
+                if piece and piece.get("name"):
+                    line = {"id": item_id, "nom": piece["name"], "quantite": qty,
+                            "note": "absent du catalogue de l'HdV : nom lu en jeu"}
+                    if piece.get("vendor"):
+                        line.update(marchand=_money(piece["vendor"]),
+                                    valeur_totale=_money(piece["vendor"] * qty), valeur_totale_pc=piece["vendor"] * qty)
+                lines.append(line)
+                continue
+            unit = raw_unit(row)
+            line = _item_line(ctx, row, sold.get(item_id, 0))
+            if not row["name"] and piece and piece.get("name"):
+                line["nom"] = piece["name"]
+            line.update(quantite=qty, valeur_totale=_money(unit * qty), valeur_totale_pc=unit * qty)
+            lines.append(line)
+        lines.sort(key=lambda x: -(x.get("valeur_totale_pc") or 0))
+        total = sum(x.get("valeur_totale_pc") or 0 for x in lines)
+        out["valeur_totale_des_objets"] = _money(total)
+        if category != "tout":
+            out["categorie"] = category
+        note = "valeur_totale : meilleure vente à l'unité (HdV net de commission ou marchand) × quantité."
+    shown = lines[offset:offset + limit]
+    rest = max(0, len(lines) - offset - len(shown))
+    out.update(objets=shown, objets_non_montres=rest)
+    if "decalage" in args or category != "tout":
+        out["decalage"] = offset
+        if rest:
+            out["decalage_suivant"] = offset + len(shown)
+    out["note"] = note
+    return out
 
 
 def _profession_key(name: str) -> str | None:
@@ -1005,8 +1160,20 @@ TOOLS: list[Tool] = [
                  ["perso"]), character_sheet),
     Tool("inventaire", "Inventaire d'un perso",
          "Sacs et banque d'un perso du joueur (vus par l'addon), les objets les plus précieux d'abord : quantité, "
-         "prix HdV, prix marchand, meilleure vente et valeur totale.",
-         _schema({"perso": PERSO, "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}, ["perso"]),
+         "prix HdV, prix marchand, meilleure vente et valeur totale. Liste limitée (limite, 40 au plus) : "
+         "objets_non_montres dit ce qui reste, à lire avec decalage. Pour trier le butin d'équipement (garder, "
+         "équiper, échanger ou vendre une pièce), utiliser categorie « equipement » : chaque pièce des sacs et de "
+         "la banque avec ses stats et effets lus en jeu, liée ou non, fin d'échange avec le groupe, prix, si la "
+         "classe peut la porter, et l'écart brut avec la pièce portée au même emplacement (comparaison). Les "
+         "pièces liées valent 0 à l'HdV : sans ce filtre, elles se retrouvent en fin de liste.",
+         _schema({"perso": PERSO, "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST},
+                  "categorie": {"type": "string", "enum": ["tout", *INVENTORY_CATEGORIES],
+                                "description": "Optionnel (tout par défaut). equipement : pièces avec stats et "
+                                               "comparaison ; consommables, artisanat, recettes, quetes, autres."},
+                  "decalage": {"type": "integer", "minimum": 0,
+                               "description": "Optionnel : nombre d'objets à sauter (pagination ; "
+                                              "decalage_suivant donne la valeur pour la page d'après)."}},
+                 ["perso"]),
          inventory),
     Tool("metiers_rentables", "Rentabilité des métiers",
          "Pour un perso du joueur : ses recettes les plus rentables (bénéfice face au coût des composants) et, pour "

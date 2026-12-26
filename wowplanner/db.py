@@ -292,6 +292,14 @@ CREATE TABLE IF NOT EXISTS game_spellbook (
     read_at      INTEGER NOT NULL,
     data         TEXT    NOT NULL
 );
+-- Addon WoW : équipement d'un perso (addon.parse_gear, JSON) : pièces portées, dans les sacs et à la banque, avec le
+-- texte de leur infobulle. La banque est gardée tant qu'elle n'est pas relue.
+CREATE TABLE IF NOT EXISTS game_gear (
+    character_id INTEGER PRIMARY KEY REFERENCES characters (id) ON DELETE CASCADE,
+    read_at      INTEGER NOT NULL,
+    bank_at      INTEGER,
+    data         TEXT    NOT NULL
+);
 -- Addon WoW : recettes vues dans la fenêtre de métier en jeu (gardées quand l'armurerie remplace les siennes).
 CREATE TABLE IF NOT EXISTS game_recipes (
     character_id INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
@@ -1844,6 +1852,31 @@ class Database:
                 "INSERT OR REPLACE INTO game_spellbook (character_id, read_at, data) VALUES (?, ?, ?)",
                 (character_id, int(spellbook.get("ts") or time.time()),
                  json.dumps(spellbook["tabs"], ensure_ascii=False, separators=(",", ":"))))
+
+    def store_game_gear(self, character_id: int, gear: dict[str, Any], bank_at: int | None = None) -> None:
+        """Équipement lu en jeu ; sans "bank" (banque pas relue), celle déjà connue est gardée."""
+        with self.conn:
+            data = dict(gear)
+            if data.get("bank") is None:
+                old = self.game_gear(character_id)
+                data["bank"] = old[2].get("bank") if old else None
+                bank_at = old[1] if old else None
+            self.conn.execute(
+                "INSERT OR REPLACE INTO game_gear (character_id, read_at, bank_at, data) VALUES (?, ?, ?, ?)",
+                (character_id, int(data.get("ts") or time.time()), bank_at,
+                 json.dumps({k: data.get(k) for k in ("worn", "bags", "bank")}, ensure_ascii=False,
+                            separators=(",", ":"))))
+
+    def game_gear(self, character_id: int) -> tuple[int, int | None, dict[str, Any]] | None:
+        """(date de lecture, date de la banque, {"worn", "bags", "bank"}) ou None."""
+        row = self.conn.execute("SELECT read_at, bank_at, data FROM game_gear WHERE character_id = ?",
+                                (character_id,)).fetchone()
+        if row is None:
+            return None
+        try:
+            return int(row["read_at"]), row["bank_at"], json.loads(row["data"])
+        except ValueError:
+            return None
 
     def game_spellbook(self, character_id: int) -> tuple[int, list[dict[str, Any]]] | None:
         """(date de lecture en jeu, onglets [{"name", "spells": [[id, nom, rang, passif]]}]) ou None."""
