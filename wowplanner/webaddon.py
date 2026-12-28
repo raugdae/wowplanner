@@ -34,7 +34,8 @@ from .auctions import FACTION_CUT, NEUTRAL_CUT, game_item, parse_ingame_names, p
 from .gameicons import item_kind
 from .profit import VENDOR_REAGENTS
 from .flights import lua_flights, parse_flights
-from .gather import lua_nodes, parse_gather_loot, parse_nodes
+from .farm import frozen_valuation, parse_farm_sessions
+from .gather import lua_nodes, parse_gather_log, parse_gather_loot, parse_nodes
 from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
@@ -478,6 +479,17 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         if gathered_loot:
             changed = db.store_gather_loot(owner, gathered_loot, now)
             result["gather_loot"] = {"received": len(gathered_loot), "changed": changed}
+        harvests = parse_gather_log(payload.get("gather_log"), now)
+        if harvests:
+            new_harvests = db.store_gather_harvests(owner, harvests)
+            result["gather_log"] = {"received": len(harvests), "new": new_harvests}
+            if new_harvests:
+                log.info("Récolte : %d récolte(s) datée(s) nouvelle(s) de %s", new_harvests, owner)
+        if isinstance(payload.get("farm_sessions"), list):  # client 1.15 ou plus (la liste peut être vide)
+            sessions = parse_farm_sessions(payload["farm_sessions"], now)
+            new_sessions, changed_sessions = db.store_farm_sessions(
+                owner, sessions, now, lambda s: frozen_valuation(db, s))
+            result["farm_sessions"] = {"received": len(sessions), "new": new_sessions, "changed": changed_sessions}
         flights = parse_flights(payload.get("flights"))
         if flights:
             changed = db.store_flights(flights, now)

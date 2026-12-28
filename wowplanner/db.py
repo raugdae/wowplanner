@@ -221,6 +221,38 @@ CREATE TABLE IF NOT EXISTS gather_loot (
     updated_at  INTEGER NOT NULL,
     PRIMARY KEY (user_id, name)
 ) WITHOUT ROWID;
+-- Récoltes datées (addon 1.19 ou plus, gather.Harvest) : une ligne par récolte ; items = JSON {objet: quantité}.
+-- La clé (membre, heure, point) empêche de recompter une récolte renvoyée par une synchro suivante.
+CREATE TABLE IF NOT EXISTS gather_harvests (
+    user_id  INTEGER NOT NULL,
+    t        INTEGER NOT NULL,
+    name     TEXT    NOT NULL,
+    kind     TEXT    NOT NULL DEFAULT '',
+    map      INTEGER NOT NULL DEFAULT 0,
+    items    TEXT    NOT NULL,
+    PRIMARY KEY (user_id, t, name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS gather_harvests_t ON gather_harvests (t);
+-- Sessions de farm (farm.py), privées : une ligne par session et par membre (clé : id donné par l'addon), mise à
+-- jour tant qu'elle est en cours. data : JSON (zones, objets, récoltes, or, valeur affichée en jeu…) ; frozen_* :
+-- valeur au relevé de l'HdV le plus proche de la fin (calculée une fois la session terminée).
+CREATE TABLE IF NOT EXISTS farm_sessions (
+    user_id      INTEGER NOT NULL,
+    id           TEXT    NOT NULL,
+    character    TEXT    NOT NULL,
+    start        INTEGER NOT NULL,
+    stop         INTEGER,
+    last         INTEGER NOT NULL,
+    active       INTEGER NOT NULL,
+    running      INTEGER NOT NULL,
+    note         TEXT,
+    data         TEXT    NOT NULL,
+    frozen_value INTEGER,
+    frozen_ts    INTEGER,
+    frozen_data  TEXT,
+    updated_at   INTEGER NOT NULL,
+    PRIMARY KEY (user_id, id)
+) WITHOUT ROWID;
 -- Durée des vols de la guilde (flights.py) : une ligne par trajet, sans garder qui a volé. noted_at : date du vol
 -- chronométré (horloge du jeu) ; un envoi plus récent remplace la durée.
 CREATE TABLE IF NOT EXISTS flight_times (
@@ -1513,6 +1545,115 @@ class Database:
             except (ValueError, TypeError, IndexError):
                 continue
             out.append(GatherLoot(r["name"], r["kind"], r["n"], items))
+        return out
+
+    def store_gather_harvests(self, user_id: int, harvests: list[Any]) -> int:
+        """Récoltes datées d'un membre (gather.Harvest) ; celles déjà reçues sont ignorées. Renvoie le nombre de
+        nouvelles."""
+        before = self.conn.total_changes
+        with self.conn:
+            self.conn.executemany(
+                "INSERT OR IGNORE INTO gather_harvests (user_id, t, name, kind, map, items) VALUES (?, ?, ?, ?, ?, ?)",
+                [(user_id, h.t, h.name, h.kind, h.map,
+                  json.dumps({str(k): v for k, v in sorted(h.items.items())}, separators=(",", ":")))
+                 for h in harvests])
+        return self.conn.total_changes - before
+
+    def gather_harvests(self, start: int | None = None, end: int | None = None) -> list[Any]:
+        """Récoltes datées de toute la guilde (gather.Harvest), entre start (inclus) et end (exclu)."""
+        from .gather import Harvest
+
+        out = []
+        for r in self.conn.execute(
+                "SELECT t, name, kind, map, items FROM gather_harvests WHERE t >= ? AND t < ? ORDER BY t",
+                (start if start is not None else 0, end if end is not None else 2 ** 62)):
+            try:
+                items = {int(k): int(v) for k, v in json.loads(r["items"]).items()}
+            except (ValueError, TypeError, AttributeError):
+                continue
+            out.append(Harvest(r["t"], r["name"], r["kind"], r["map"], items))
+        return out
+
+    def store_farm_sessions(self, user_id: int, sessions: list[Any], now: int, freeze: Callable[[Any], Any],
+                            complete: bool = True) -> tuple[int, int]:
+        """Sessions de farm d'un membre (farm.FarmSession) : ajoutées, ou mises à jour si elles ont changé (une
+        session renvoyée telle quelle ne change rien). freeze(session) -> farm.Valuation au relevé le plus proche de
+        la fin, calculée quand une session se termine. complete : l'envoi contient la session en cours ; une session
+        encore « en cours » ici mais absente de l'envoi a été terminée en jeu (sans gain depuis) : terminée à son
+        dernier gain. Renvoie (nouvelles, mises à jour)."""
+        from .farm import FarmSession, frozen_to_json
+
+        new = updated = 0
+        sent = set()
+        with self.conn:
+            for s in sessions:
+                sent.add(s.id)
+                row = self.conn.execute("SELECT * FROM farm_sessions WHERE user_id = ? AND id = ?",
+                                        (user_id, s.id)).fetchone()
+                data = s.data()
+                if row is not None and (row["data"], row["stop"], bool(row["running"]), row["note"], row["active"],
+                                        row["last"]) == (data, s.stop, s.running, s.note, s.active, s.last):
+                    continue
+                frozen = None
+                if not s.running:
+                    same_loot = row is not None and row["frozen_data"] and row["stop"] == s.stop and \
+                        json.loads(row["data"]).get("items") == json.loads(data).get("items") and \
+                        json.loads(row["data"]).get("money") == json.loads(data).get("money")
+                    if same_loot:
+                        frozen = (row["frozen_value"], row["frozen_ts"], row["frozen_data"])
+                    else:
+                        v = freeze(s)
+                        frozen = (v.value, v.price_ts, frozen_to_json(v))
+                self.conn.execute(
+                    """INSERT INTO farm_sessions (user_id, id, character, start, stop, last, active, running, note, data,
+                           frozen_value, frozen_ts, frozen_data, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (user_id, id) DO UPDATE SET character = excluded.character, start = excluded.start,
+                           stop = excluded.stop, last = excluded.last, active = excluded.active,
+                           running = excluded.running, note = excluded.note, data = excluded.data,
+                           frozen_value = excluded.frozen_value, frozen_ts = excluded.frozen_ts,
+                           frozen_data = excluded.frozen_data, updated_at = excluded.updated_at""",
+                    (user_id, s.id, s.character, s.start, s.stop, s.last, s.active, int(s.running), s.note, data,
+                     *(frozen or (None, None, None)), now))
+                if row is None:
+                    new += 1
+                else:
+                    updated += 1
+            if complete:
+                for row in self.conn.execute("SELECT * FROM farm_sessions WHERE user_id = ? AND running = 1",
+                                             (user_id,)).fetchall():
+                    if row["id"] in sent:
+                        continue
+                    s = FarmSession.from_row(row)
+                    s.running, s.stop = False, s.last
+                    v = freeze(s)
+                    self.conn.execute(
+                        """UPDATE farm_sessions SET running = 0, stop = ?, frozen_value = ?, frozen_ts = ?,
+                               frozen_data = ?, updated_at = ? WHERE user_id = ? AND id = ?""",
+                        (s.stop, v.value, v.price_ts, frozen_to_json(v), now, user_id, s.id))
+                    updated += 1
+        return new, updated
+
+    def farm_sessions(self, user_id: int, start: int | None = None, end: int | None = None) -> list[sqlite3.Row]:
+        """Sessions de farm d'un membre (les siennes seulement), commencées entre start (inclus) et end (exclu), la
+        plus récente d'abord."""
+        return list(self.conn.execute(
+            "SELECT * FROM farm_sessions WHERE user_id = ? AND start >= ? AND start < ? ORDER BY start DESC",
+            (user_id, start if start is not None else 0, end if end is not None else 2 ** 62)))
+
+    def ah_prices_near(self, item_ids: list[int], ts: int, window: int) -> dict[int, tuple[int, int]]:
+        """Prix le plus bas de chaque objet au relevé de l'HdV le plus proche de ts (à window secondes au plus) :
+        objet -> (prix, date du relevé). Absent : pas en vente autour de ts."""
+        out: dict[int, tuple[int, int]] = {}
+        ids = sorted(set(item_ids))
+        for begin in range(0, len(ids), 500):
+            chunk = ids[begin:begin + 500]
+            marks = ",".join("?" * len(chunk))
+            for r in self.conn.execute(
+                    f"SELECT item_id, ts, min_price FROM ah_prices WHERE item_id IN ({marks}) AND ts BETWEEN ? AND ?",
+                    (*chunk, ts - window, ts + window)):
+                best = out.get(r["item_id"])
+                if r["min_price"] and (best is None or abs(r["ts"] - ts) < abs(best[1] - ts)):
+                    out[r["item_id"]] = (r["min_price"], r["ts"])
         return out
 
     def store_flights(self, entries: list[Any], now: int) -> int:

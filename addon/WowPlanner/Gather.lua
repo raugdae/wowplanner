@@ -244,17 +244,20 @@ local function visible(n)
   return KINDS[n.kind] and not hidden[n.kind]
 end
 
--- ------------------------------------------------------------------ butin : taux et session de cueillette
+-- ------------------------------------------------------------------ butin : taux et journal des récoltes
 --
 -- Après chaque récolte réussie, le butin (LOOT_OPENED, dans les 5 secondes) est noté par nom de point, pour tout le
 -- compte : WowPlannerDB.gatherLoot[nom] = { n = récoltes, items = { [objet] = { q = quantité totale, h = récoltes où
 -- il est tombé, name } } }. L'objet tombé le plus souvent est la récolte principale ; les autres (Chardonnerette,
 -- Lichen, gemmes des filons…) sont les composants rares, avec leur taux = h / n, recalculé à chaque récolte.
--- Session de cueillette (WowPlannerDB.gatherSession) : points récoltés, objets obtenus, durée ; valeur à l'HdV.
+-- Chaque récolte est aussi notée avec sa date (WowPlannerDB.gatherLog, LOG_KEEP au plus : { t, n = point, k = type,
+-- m = carte, i = { [objet] = quantité } }), pour que le site calcule les moyennes par période (avant / après un
+-- patch). Les totaux d'avant ce journal sont figés une fois dans WowPlannerDB.gatherLootLegacy (sans date).
+-- Session de farm : Farm.lua (prévenu de chaque récolte par ns.farmHarvest).
 
 local LOOT_WINDOW = 5
-local AH_CUT = 0.05
-local lootWatch  -- récolte réussie qui attend son butin : { name, kind, t }
+local LOG_KEEP = 3000
+local lootWatch  -- récolte réussie qui attend son butin : { name, kind, t, map }
 
 local function lootStats()
   WowPlannerDB = WowPlannerDB or {}
@@ -262,37 +265,28 @@ local function lootStats()
   return WowPlannerDB.gatherLoot
 end
 
-local function session()
+-- Totaux sans date figés à la première version qui date les récoltes (une seule fois).
+local function freezeLegacy()
   WowPlannerDB = WowPlannerDB or {}
-  local s = WowPlannerDB.gatherSession
-  if not s then
-    s = { nodes = 0, items = {}, names = {} }
-    WowPlannerDB.gatherSession = s
+  if WowPlannerDB.gatherLootLegacy then return end
+  local copy = {}
+  for name, entry in pairs(WowPlannerDB.gatherLoot or {}) do
+    local items = {}
+    for id, item in pairs(entry.items or {}) do items[id] = { q = item.q, h = item.h, name = item.name } end
+    copy[name] = { n = entry.n, kind = entry.kind, items = items }
   end
-  return s
+  WowPlannerDB.gatherLootLegacy = copy
 end
+ns.freezeGatherLegacy = freezeLegacy
 
--- Prix de vente d'un objet récolté : le plus bas à l'HdV (relevé fait en jeu s'il est plus récent que les prix du
--- site), sinon le prix du marchand. Renvoie le prix et sa source.
-function ns.gatherPrice(id)
-  local d = WowPlannerData
-  local siteTs = d and d.ts or 0
-  local scan = WowPlannerDB and WowPlannerDB.scans and WowPlannerDB.scans.alliance
-  if scan and (scan.ts or 0) > siteTs and scan.data then
-    local price = ("," .. scan.data):match("," .. id .. ":(%d+):")
-    if price then return tonumber(price), "hdv" end
-  end
-  local p = d and d.items and d.items[id]
-  if p and p[1] and p[1] > 0 then return p[1], "hdv" end
-  local vendor = GetItemInfo and select(11, GetItemInfo(id))
-  if vendor and vendor > 0 then return vendor, "marchand" end
-  return nil
-end
-
-local function netValue(id, qty)
-  local price, source = ns.gatherPrice(id)
-  if not price then return 0 end
-  return math.floor(price * qty * (source == "hdv" and (1 - AH_CUT) or 1))
+local function logHarvest(w, got)
+  freezeLegacy()
+  WowPlannerDB.gatherLog = WowPlannerDB.gatherLog or {}
+  local log = WowPlannerDB.gatherLog
+  local items = {}
+  for id, e in pairs(got) do items[id] = e.q end
+  log[#log + 1] = { t = time(), n = w.name, k = w.kind, m = w.map, i = items }
+  while #log > LOG_KEEP do table.remove(log, 1) end
 end
 
 local function readLoot()
@@ -310,22 +304,17 @@ local function readLoot()
   end
   if not next(got) then return false end
   local w = lootWatch
+  logHarvest(w, got)
   local stats = lootStats()
   local entry = stats[w.name] or { n = 0, items = {}, kind = w.kind }
   stats[w.name] = entry
   entry.n = entry.n + 1
-  local s = session()
-  if not s.start then s.start = time() end
-  s.stop = nil
-  s.nodes = s.nodes + 1
-  s.last = time()
   for id, e in pairs(got) do
     local item = entry.items[id] or { q = 0, h = 0 }
     item.q, item.h, item.name = item.q + e.q, item.h + 1, e.name or item.name
     entry.items[id] = item
-    s.items[id] = (s.items[id] or 0) + e.q
-    s.names[id] = e.name or s.names[id]
   end
+  if ns.farmHarvest then ns.farmHarvest(w.name, w.kind) end
   return true
 end
 
@@ -345,35 +334,6 @@ function ns.gatherRates(name)
   end)
   for _, l in ipairs(list) do l[5] = l[1] == main end
   return { n = entry.n, list = list, kind = entry.kind }
-end
-
--- Bilan de la session : points, durée (secondes), valeur nette, objets { {objet, nom, quantité, valeur} } du plus
--- rentable au moins.
-function ns.gatherSessionReport()
-  local s = session()
-  local items, value = {}, 0
-  for id, qty in pairs(s.items) do
-    local v = netValue(id, qty)
-    value = value + v
-    items[#items + 1] = { id, s.names[id] or ("objet " .. id), qty, v }
-  end
-  table.sort(items, function(a, b) if a[4] ~= b[4] then return a[4] > b[4] end return a[3] > b[3] end)
-  local elapsed = s.start and ((s.stop or time()) - s.start) or 0
-  local qty = 0
-  for _, i in ipairs(items) do qty = qty + i[3] end
-  return { nodes = s.nodes, elapsed = elapsed, value = value, items = items, quantity = qty, running = s.start and not s.stop,
-    perHour = elapsed >= 60 and math.floor(value * 3600 / elapsed) or nil,
-    perNode = s.nodes > 0 and math.floor(value / s.nodes) or nil }
-end
-
-function ns.stopGatherSession()
-  local s = session()
-  if s.start and not s.stop then s.stop = time() end
-end
-
-function ns.resetGatherSession()
-  WowPlannerDB.gatherSession = nil
-  session()
 end
 
 -- ------------------------------------------------------------------ points affichés
@@ -730,7 +690,7 @@ events:SetScript("OnEvent", function(_, event, unit, a, b, c)
       local p = pending
       pending = nil
       ns.recordNode(p.kind, p.name, p.map, p.x, p.y)
-      lootWatch = { name = p.name, kind = p.kind, t = GetTime() }
+      lootWatch = { name = p.name, kind = p.kind, t = GetTime(), map = p.map }
       ns.refreshMinimapPins()
     end
   elseif event == "LOOT_OPENED" or event == "LOOT_READY" then
@@ -748,6 +708,7 @@ events:SetScript("OnEvent", function(_, event, unit, a, b, c)
     if unit == "Blizzard_WorldMap" then watchWorldMap() end
   elseif event == "PLAYER_LOGIN" then
     settings()
+    freezeLegacy()
     watchWorldMap()
     if Minimap then
       local ticker, elapsed = CreateFrame("Frame", nil, Minimap), 0

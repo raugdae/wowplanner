@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.14.0"
+VERSION = "1.15.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -458,7 +458,8 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "gear": gear_payload(entry.get("gear")),
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
-            "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "flights": flights_payload(db)}
+            "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "gather_log": gather_log_payload(db),
+            "farm_sessions": farm_sessions_payload(db), "flights": flights_payload(db)}
 
 
 def _lua_list(value: Any) -> list[Any]:
@@ -542,9 +543,12 @@ def nodes_payload(db: Any) -> list[dict[str, Any]]:
 
 
 def gather_loot_payload(db: Any) -> list[dict[str, Any]]:
-    """Butin des récoltes (WowPlannerDB.gatherLoot : nom du point → {n, kind, items = {objet → {q, h}}}) : totaux du
-    compte, envoyés tels quels (le site garde le dernier envoi)."""
-    loot = db.get("gatherLoot") if isinstance(db, dict) else None
+    """Butin des récoltes sans date (nom du point → {n, kind, items = {objet → {q, h}}}) : totaux du compte, envoyés
+    tels quels (le site garde le dernier envoi). Avec l'addon 1.19 ou plus, ce sont les totaux figés à sa mise à jour
+    (gatherLootLegacy) : les récoltes suivantes partent datées dans gather_log, sans être comptées deux fois."""
+    if not isinstance(db, dict):
+        return []
+    loot = db["gatherLootLegacy"] if "gatherLootLegacy" in db else db.get("gatherLoot")
     out = []
     for name, entry in (loot or {}).items() if isinstance(loot, dict) else ():
         if not isinstance(entry, dict) or not isinstance(entry.get("items"), dict):
@@ -553,6 +557,56 @@ def gather_loot_payload(db: Any) -> list[dict[str, Any]]:
                  for k, v in entry["items"].items() if str(k).isdigit() and isinstance(v, dict)]
         if items and entry.get("n"):
             out.append({"name": str(name), "kind": entry.get("kind") or "", "n": int(entry["n"]), "items": items})
+    return out
+
+
+def gather_log_payload(db: Any) -> list[dict[str, Any]]:
+    """Récoltes datées (WowPlannerDB.gatherLog : liste de {t, n = point, k = type, m = carte, i = {objet → quantité}}),
+    toutes (l'addon en garde au plus 3 000) ; le site ignore celles déjà reçues."""
+    out = []
+    for entry in _lua_list(db.get("gatherLog") if isinstance(db, dict) else None):
+        if not isinstance(entry, dict) or not isinstance(entry.get("i"), dict):
+            continue
+        items = {str(k): int(v) for k, v in entry["i"].items() if str(k).isdigit() and isinstance(v, (int, float))}
+        if items and entry.get("t") and entry.get("n"):
+            out.append({"t": int(entry["t"]), "name": str(entry["n"]), "kind": entry.get("k") or "",
+                        "map": int(entry.get("m") or 0), "items": items})
+    return out
+
+
+FARM_SEND = 50  # sessions terminées envoyées à chaque fois (les plus récentes ; le site garde les autres)
+
+
+def farm_sessions_payload(db: Any) -> list[dict[str, Any]]:
+    """Sessions de farm (WowPlannerDB.farm : current = en cours, done = terminées) : les FARM_SEND dernières terminées
+    et celle en cours. Le site ne crée pas de doublon (clé : id de la session) et met à jour celle en cours."""
+    farm = db.get("farm") if isinstance(db, dict) else None
+    if not isinstance(farm, dict):
+        return []
+    entries = [(s, False) for s in _lua_list(farm.get("done"))[-FARM_SEND:]]
+    if isinstance(farm.get("current"), dict):
+        entries.append((farm["current"], True))
+
+    def pairs(raw: Any) -> list[tuple[Any, Any]]:
+        return list(raw.items()) if isinstance(raw, dict) else []
+
+    out = []
+    for s, running in entries:
+        if not isinstance(s, dict) or not s.get("id") or not s.get("start"):
+            continue
+        zones = [{"map": int(z.get("m") or 0), "name": str(z.get("n") or ""), "s": int(z.get("s") or 0)}
+                 for _, z in pairs(s.get("zones")) if isinstance(z, dict)]
+        items = {str(k): int(v) for k, v in pairs(s.get("items")) if str(k).isdigit() and isinstance(v, (int, float))}
+        out.append({
+            "id": str(s["id"]), "char": s.get("char"), "realm": s.get("realm"), "start": int(s["start"]),
+            "stop": None if running or not s.get("stop") else int(s["stop"]), "last": int(s.get("last") or s["start"]),
+            "active": int(s.get("active") or 0), "running": running, "zones": zones, "items": items,
+            "names": {str(k): str(v) for k, v in pairs(s.get("names")) if str(k) in items},
+            "nodes": {str(k): int(v) for k, v in pairs(s.get("nodes")) if isinstance(v, (int, float))},
+            "harvests": int(s.get("harvests") or 0), "money": int(s.get("money") or 0), "note": s.get("note") or None,
+            "value": s.get("value"), "per_hour": s.get("perHour"), "price_ts": s.get("priceTs"),
+            "approx": bool(s.get("approx")),
+        })
     return out
 
 
@@ -1114,6 +1168,12 @@ class Sync:
             if (result.get("gather_loot") or {}).get("changed"):
                 self.log(f"🌿 Butin des récoltes envoyé : {result['gather_loot']['changed']} type(s) de point mis à jour "
                          "(taux des composants rares).")
+            if (result.get("gather_log") or {}).get("new"):
+                self.log(f"🌿 Récoltes datées envoyées : {result['gather_log']['new']} nouvelle(s) (moyennes par période).")
+            farm = result.get("farm_sessions") or {}
+            if farm.get("new") or farm.get("changed"):
+                self.log(f"⏱️ Sessions de farm envoyées : {farm.get('new', 0)} nouvelle(s), {farm.get('changed', 0)} "
+                         "mise(s) à jour (page Mes sessions).")
             if (result.get("flights") or {}).get("changed"):
                 self.log(f"🦅 Durée des vols envoyée : {result['flights']['changed']} trajet(s) nouveau(x) ou mis à jour pour la guilde.")
             if (result.get("loot") or {}).get("new"):

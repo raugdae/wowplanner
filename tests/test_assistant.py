@@ -177,8 +177,13 @@ def test_assistant_market_tools(tmp_path):
     from wowplanner.gather import GatherLoot
     db.store_gather_loot(UID, [GatherLoot("Mage royal", "herb", 30, {785: (70, 30), 2452: (4, 4)})], now)
     db.store_gather_loot(UID + 1, [GatherLoot("Mage royal", "herb", 10, {785: (20, 10)})], now)
-    loot = run("recolte", ressource="mage")["ressources"][0]["butin_par_recolte"]
+    # Totaux sans date (addon 1.18 ou moins) : exclus de la période par défaut (depuis le patch), comptés dans « tout ».
+    default = run("recolte", ressource="mage")
+    assert default["periode"]["recoltes_sans_date_exclues"] == 40 and default["periode"]["depuis"] == "2026-12-18"
+    assert default["ressources"][0]["butin_par_recolte"]["recoltes_suivies"] == 0
+    loot = run("recolte", ressource="mage", periode="tout")["ressources"][0]["butin_par_recolte"]
     assert loot["recoltes_suivies"] == 40 and loot["principal"] == {"objet": "Mage royal", "par_recolte": 2.25}
+    assert loot["peu_fiable"] is False
     assert loot["composants_rares"][0]["taux_pct"] == 10 and loot["composants_rares"][0]["id"] == 2452
     assert loot["valeur_par_recolte"] == "8 pa 55 pc"  # 2,25 × 380 (400 moins 5 %) ; Chardonnerette sans prix
 
@@ -259,7 +264,8 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     tools = {t["name"]: t for t in got["list"]["result"]["tools"]}
     assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "historique_prix", "mes_persos",
                           "inventaire", "metiers_rentables", "butin_donjon", "commerce_marchand", "recettes_guilde",
-                          "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte", "fiche_perso"}
+                          "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte", "fiche_perso",
+                          "sessions_farm"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
     price = got["call0"]["result"]
     assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"

@@ -34,6 +34,15 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 28), "1.19.0", "1.15.0", (
+        "Récolte : chaque récolte est maintenant datée. Le site calcule le butin moyen sur une période (depuis le "
+        "patch du 18/12, 7 derniers jours, dates au choix) et compare avant / après le patch, composants rares compris.",
+        "Sessions de farm : la session de la fenêtre Récolte compte tout ce que tu ramasses (monstres compris) et "
+        "l'or, par perso, avec les zones traversées et une durée active (sans le temps hors ligne ni les longues "
+        "pauses) ; nom ou note au choix, bouton « Démarrer » pour farmer des monstres.",
+        "Nouvelle page <a href=\"/sessions\">Mes sessions</a> (privée) : tes sessions envoyées par le client, po/h au "
+        "relevé de la fin et aux prix actuels, comparaison par zone.",
+    )),
     News(date(2026, 12, 26), "1.18.0", "1.14.0", (
         "Hôtel des ventes : le relevé fait en jeu garde aussi le nom de chaque objet (jamais le vendeur) ; le site "
         "s'en sert pour nommer les objets que Blizzard ne connaît pas.",

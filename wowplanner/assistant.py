@@ -49,6 +49,9 @@ Règles :
 - Pour trier le butin d'équipement (garder, équiper, échanger au groupe, vendre), utilise inventaire avec categorie
   « equipement » : stats lues en jeu et écart brut avec la pièce portée. Juge toi-même avec la spé et ses priorités
   (fiche_perso) ; ne te fie pas au niveau d'objet seul. Rappelle la fin d'échange quand une pièce est encore échangeable.
+- recolte donne le butin moyen par récolte depuis le dernier patch par défaut : dis toujours la période et le nombre de
+  récoltes (champ « periode ») et signale les moyennes peu fiables. Pour comparer les tournées du joueur (zone, durée,
+  po/h), utilise sessions_farm ; préfère les po/h de la zone (valeur totale / durée totale) à une session isolée.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -1063,16 +1066,53 @@ def market_movers(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _period(ctx: Context, args: dict[str, Any], default: str = "patch") -> Any:
+    """Période des paramètres depuis / jusqua (AAAA-MM-JJ) ou periode (patch, 7j, tout) : gather.Period."""
+    from .gather import make_period
+
+    key = _text(args, "periode", required=False, size=10).lower() or default
+    try:
+        return make_period(key, ctx.tz, ctx.now, _text(args, "depuis", required=False, size=10),
+                           _text(args, "jusqua", required=False, size=10))
+    except ValueError as exc:
+        raise ToolError(f"Date invalide ({exc}) : format AAAA-MM-JJ attendu.") from None
+
+
+def _loot_block(ctx: Context, r: Any, loot_items: dict[int, Any]) -> dict[str, Any]:
+    def item_name(item_id: int) -> str:
+        row = loot_items.get(item_id)
+        return row["name"] if row is not None else f"objet {item_id}"
+    value = sum(raw_unit(loot_items.get(i)) * per for i, per, _ in r.items)
+    main = next((per for i, per, _ in r.items if i == r.main), 0.0)
+    return {
+        "recoltes_suivies": r.n, "peu_fiable": r.unreliable,
+        "principal": {"objet": item_name(r.main), "par_recolte": round(main, 2)},
+        "composants_rares": [{"objet": item_name(i), "id": i, "taux_pct": round(rate * 100, 1),
+                              "par_recolte": round(per, 2), "prix_unitaire_net": _money(raw_unit(loot_items.get(i)))}
+                             for i, per, rate in r.items if i != r.main],
+        "valeur_par_recolte": _money(int(value)), "valeur_par_recolte_pc": int(value),
+    }
+
+
 def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
-    from .gather import KINDS, item_names, loot_rates, map_name
+    from .gather import (KINDS, PATCHES, before_after, harvest_totals, item_names, loot_rates, map_name, patch_time,
+                         period_rates)
 
     wanted = normalize(_text(args, "ressource", required=False))
     zone = normalize(_text(args, "zone", required=False))
     limit = _int(args, "limite", 25, 1, MAX_LIST)
+    period = _period(ctx, args)
+    harvests, legacy = ctx.db.gather_harvests(), ctx.db.gather_loot()
+    every = loot_rates(harvest_totals(harvests) + legacy)  # toutes les données : composants connus de chaque point
+    rates = period_rates(harvests, legacy, period)
+    loot_items = ctx.db.ah_items_map({i for r in every.values() for i, _, _ in r.items})
+    # Recherche aussi par objet obtenu : « Lichen » trouve les points où le Lichen à volants est déjà tombé.
+    by_loot = {name for name, r in every.items()
+               if wanted and any(wanted in normalize(loot_items[i]["name"] or "") for i, _, _ in r.items if i in loot_items)}
     rows = ctx.db.gather_summary()
     by_res: dict[tuple[str, str], list[Any]] = defaultdict(list)
     for r in rows:
-        if wanted and wanted not in normalize(r["name"]):
+        if wanted and wanted not in normalize(r["name"]) and r["name"] not in by_loot:
             continue
         if zone and zone not in normalize(map_name(r["map"])):
             continue
@@ -1082,8 +1122,8 @@ def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     ids = {row["id"] for row in items.values()}
     prices = ctx.db.ah_items_map(ids)
     sold = ctx.db.ah_sold_since(list(ids), ctx.now - 86400)
-    rates = loot_rates(ctx.db.gather_loot())
-    loot_items = ctx.db.ah_items_map({i for r in rates.values() for i, _, _ in r.items})
+    cut = patch_time(PATCHES[-1], ctx.tz) if PATCHES else None
+    split = before_after(harvests, legacy, cut) if cut is not None and wanted else None
     out = []
     for (name, kind), zone_rows in by_res.items():
         loot = []
@@ -1096,28 +1136,132 @@ def gathering(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
                     "zones": [{"zone": map_name(r["map"]), "points": r["nodes"], "recoltes": r["hits"],
                                "dernier_releve": _when(ctx, r["last_ts"])} for r in zone_rows[:10]],
                     "objet_recolte": loot or None})
+        if name in by_loot and wanted not in normalize(name):
+            out[-1]["trouve_par"] = "objet obtenu sur ce point"
         r = rates.get(name)
         if r is not None:
-            def item_name(item_id: int) -> str:
-                row = loot_items.get(item_id)
-                return row["name"] if row is not None else f"objet {item_id}"
-            value = sum(raw_unit(loot_items.get(i)) * per for i, per, _ in r.items)
-            out[-1]["butin_par_recolte"] = {
-                "recoltes_suivies": r.n,
-                "principal": {"objet": item_name(r.main),
-                              "par_recolte": round(next(per for i, per, _ in r.items if i == r.main), 2)},
-                "composants_rares": [{"objet": item_name(i), "id": i, "taux_pct": round(rate * 100, 1),
-                                      "par_recolte": round(per, 2), "prix_unitaire_net": _money(raw_unit(loot_items.get(i)))}
-                                     for i, per, rate in r.items if i != r.main],
-                "valeur_par_recolte": _money(int(value)), "valeur_par_recolte_pc": int(value),
+            out[-1]["butin_par_recolte"] = _loot_block(ctx, r, loot_items)
+        elif name in every:
+            out[-1]["butin_par_recolte"] = {"recoltes_suivies": 0, "note": "aucune récolte suivie sur la période"}
+        if split is not None and name in every:
+            before, after = split[0].get(name), split[1].get(name)
+            out[-1]["avant_apres_patch"] = {
+                "patch": PATCHES[-1].label, "date": PATCHES[-1].date,
+                "avant": _loot_block(ctx, before, loot_items) if before else {"recoltes_suivies": 0},
+                "apres": _loot_block(ctx, after, loot_items) if after else {"recoltes_suivies": 0},
             }
     out.sort(key=lambda x: -x["points_releves"])
-    return {"ressources": out[:limit], "ressources_non_montrees": max(0, len(out) - limit),
+    dated = sum(1 for h in harvests if period.contains(h.t))
+    undated = sum(e.n for e in legacy)
+    return {"periode": {"nom": period.label, **period.bounds(ctx.tz), "recoltes_datees": dated,
+                        "recoltes_sans_date": undated if period.undated else 0,
+                        "recoltes_sans_date_exclues": 0 if period.undated else undated},
+            "ressources": out[:limit], "ressources_non_montrees": max(0, len(out) - limit),
             "note": "Points de récolte relevés en jeu par l'addon des membres (herbes, filons, coffres), mis en commun ; "
                     "le nombre de points dit surtout où la guilde est passée. Prix : objet récolté à l'HdV. "
-                    "butin_par_recolte : moyenne sur les récoltes suivies par l'addon de toute la guilde (récolte "
-                    "principale par récolte, composants rares avec leur taux en % des récoltes, valeur de tout le "
-                    "butin d'une récolte au meilleur prix de vente) ; peu fiable sous ~30 récoltes."}
+                    "butin_par_recolte : moyenne sur les récoltes suivies par l'addon de toute la guilde pendant la "
+                    "période (par défaut depuis le dernier patch) : récolte principale par récolte, composants rares "
+                    "avec leur taux en % des récoltes (0 % : connu sur ce point mais pas tombé sur la période), valeur "
+                    "de tout le butin d'une récolte au meilleur prix de vente ; peu_fiable sous 30 récoltes. Les "
+                    "anciens totaux sans date (addon 1.18 ou moins) ne comptent que pour periode « tout ». "
+                    "avant_apres_patch (avec « ressource ») : mêmes moyennes avant et après le patch, récoltes datées "
+                    "seulement."}
+
+
+def farm_sessions(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from .farm import FarmSession, current_valuations, frozen_from_json, per_hour, zone_summary
+    from .gather import parse_day
+
+    who = normalize(_text(args, "perso", required=False))
+    zone = normalize(_text(args, "zone", required=False))
+    sort = _text(args, "tri", required=False, size=10).lower() or "date"
+    if sort not in ("date", "po_heure", "valeur"):
+        raise ToolError("Paramètre « tri » : date, po_heure ou valeur.")
+    limit = _int(args, "limite", 20, 1, MAX_LIST)
+    wanted_id = _text(args, "session_id", required=False)
+    try:
+        since, until = _text(args, "depuis", required=False, size=10), _text(args, "jusqua", required=False, size=10)
+        start = parse_day(since, ctx.tz) if since else None
+        end = parse_day(until, ctx.tz) + 86400 if until else None
+    except ValueError:
+        raise ToolError("Date invalide : format AAAA-MM-JJ attendu.") from None
+    entries = []
+    for row in ctx.db.farm_sessions(ctx.user_id, start, end):  # les sessions du joueur connecté, seulement
+        try:
+            entries.append((FarmSession.from_row(row), frozen_from_json(row["frozen_data"])))
+        except (ValueError, KeyError, TypeError):
+            continue
+    if who:
+        mine = {normalize(c.name) for c in ctx.db.get_characters(ctx.user_id)} | {normalize(s.character) for s, _ in entries}
+        if not any(who == m or m.startswith(who) for m in mine):
+            raise ToolError("Perso inconnu : ce n'est pas un de tes persos (voir mes_persos).")
+        entries = [e for e in entries if normalize(e[0].character).startswith(who)]
+    if zone:
+        entries = [e for e in entries if any(zone in normalize(z[1]) for z in e[0].zones)]
+    if wanted_id:
+        entries = [e for e in entries if e[0].id == wanted_id]
+        if not entries:
+            raise ToolError("Session introuvable parmi les tiennes.")
+    current = current_valuations(ctx.db, [s for s, _ in entries])
+    rows = ctx.db.ah_items_map({i for s, _ in entries for i in s.items})
+
+    def name(s: FarmSession, item_id: int) -> str:
+        row = rows.get(item_id)
+        return (row["name"] if row is not None and row["name"] else None) or s.names.get(item_id) or f"objet {item_id}"
+
+    def line(s: FarmSession, frozen: Any, detail: bool) -> dict[str, Any]:
+        now_v = current[s.id]
+        fixed_hour = per_hour(frozen.value, s.active) if frozen else None
+        now_hour = now_v.per_hour(s.active)
+        loot = [{"objet": name(s, i), "id": i, "quantite": q, "valeur_actuelle": _money(q * u)}
+                for i, q, u in now_v.lines]
+        unpriced = sorted({name(s, i) for i, _ in now_v.unpriced} | ({name(s, i) for i, _ in frozen.unpriced}
+                                                                     if frozen else set()))
+        out = {
+            "session_id": s.id, "perso": s.character, "nom": s.note, "debut": _when(ctx, s.start),
+            "fin": _when(ctx, s.stop), "en_cours": s.running, "duree_active_min": s.active // 60,
+            "peu_fiable": s.short, "approximative": s.approx or None,
+            "zones": [{"zone": z[1], "minutes": z[2] // 60} for z in s.zones],
+            "recoltes": s.harvests, "or_ramasse": _money(s.money) if s.money else None,
+            "butin_principal": loot if detail else loot[:5],
+            "valeur_figee": _money(frozen.value) if frozen else None, "valeur_figee_pc": frozen.value if frozen else None,
+            "po_heure_figee": _money(fixed_hour), "po_heure_figee_pc": fixed_hour,
+            "releve_fige": _when(ctx, frozen.price_ts) if frozen else None,
+            "valeur_actuelle": _money(now_v.value), "valeur_actuelle_pc": now_v.value,
+            "po_heure_actuelle": _money(now_hour), "po_heure_actuelle_pc": now_hour,
+            "releve_actuel": _when(ctx, now_v.price_ts), "objets_sans_prix": unpriced or None,
+        }
+        if detail:
+            out["recoltes_par_point"] = dict(sorted(s.nodes.items(), key=lambda kv: -kv[1])) or None
+            if s.addon_value is not None:
+                out["affiche_en_jeu"] = {"valeur": _money(s.addon_value), "po_heure": _money(s.addon_per_hour),
+                                         "prix_du": _when(ctx, s.addon_price_ts)}
+        return {k: v for k, v in out.items() if v is not None}
+
+    def fixed_or_now(s: FarmSession, frozen: Any) -> int:
+        return frozen.value if frozen else current[s.id].value
+
+    if sort == "valeur":
+        entries.sort(key=lambda e: -fixed_or_now(*e))
+    elif sort == "po_heure":
+        entries.sort(key=lambda e: -(per_hour(fixed_or_now(*e), e[0].active) or -1))
+    fixed_zones = zone_summary([(s, fixed_or_now(s, f)) for s, f in entries])
+    now_zones = {z.zone: z for z in zone_summary([(s, current[s.id].value) for s, _ in entries])}
+    return {
+        "sessions": [line(s, f, bool(wanted_id)) for s, f in entries[:limit]],
+        "sessions_non_montrees": max(0, len(entries) - limit),
+        "par_zone": [{"zone": z.zone, "sessions": z.sessions, "duree_totale_min": z.active // 60,
+                      "valeur_totale": _money(z.value), "po_heure": _money(z.per_hour), "po_heure_pc": z.per_hour,
+                      "po_heure_prix_actuels": _money(now_zones[z.zone].per_hour), "peu_fiable": z.unreliable}
+                     for z in fixed_zones],
+        "note": "Sessions de farm notées en jeu par l'addon (les tiennes seulement). Valeur : objets ramassés pendant "
+                "la session au meilleur prix de vente (HdV moins 5 % ou marchand) + or ramassé ; figée = relevé de "
+                "l'HdV le plus proche de la fin (releve_fige), actuelle = dernier relevé. Durée active : sans le temps "
+                "hors ligne ni les pauses de plus de 10 min. po_heure = valeur / durée active ; par_zone : valeur "
+                "totale / durée totale des sessions de la zone principale (prix figés, ou actuels pour une session en "
+                "cours). peu_fiable : session de moins de 15 min, ou zone de moins de 3 sessions. objets_sans_prix : "
+                "non comptés dans la valeur.",
+    }
 
 
 def _schema(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
@@ -1236,11 +1380,36 @@ TOOLS: list[Tool] = [
                   "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), market_movers),
     Tool("recolte", "Points de récolte",
          "Herbes, filons et coffres relevés par la guilde : zones où les trouver (nombre de points), prix HdV de ce "
-         "qu'ils donnent, et butin moyen par récolte (récolte principale, taux des composants rares, valeur d'une "
-         "récolte) d'après le butin noté en jeu.",
-         _schema({"ressource": {"type": "string", "description": "Nom (ou bout) : ex. « Fleur de feu », « mithril »."},
+         "qu'ils donnent, et butin moyen par récolte sur une période (récolte principale, taux et quantité des "
+         "composants rares, valeur d'une récolte, nombre de récoltes suivies) d'après le butin noté en jeu. Par "
+         "défaut depuis le dernier patch du butin (18/12/2026 : butin des plantes +100 %) ; « depuis » / « jusqua » "
+         "pour d'autres dates, periode « tout » pour tout l'historique. Renvoie la période utilisée et son nombre de "
+         "récoltes. « ressource » cherche le nom du point ou un objet obtenu (« Lichen » trouve Sang-royal et "
+         "Étouffante) et ajoute la comparaison avant / après le patch.",
+         _schema({"ressource": {"type": "string", "description": "Nom (ou bout) d'un point ou d'un objet obtenu : "
+                                "ex. « Fleur de feu », « mithril », « Lichen »."},
                   "zone": {"type": "string", "description": "Nom (ou bout) d'une zone, ex. « Gangrebois »."},
+                  "depuis": {"type": "string", "description": "Optionnel : début de la période, AAAA-MM-JJ (inclus)."},
+                  "jusqua": {"type": "string", "description": "Optionnel : fin de la période, AAAA-MM-JJ (incluse)."},
+                  "periode": {"type": "string", "enum": ["patch", "7j", "tout"],
+                              "description": "Sans dates : patch (défaut, depuis le dernier patch), 7j ou tout."},
                   "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST}}), gathering),
+    Tool("sessions_farm", "Mes sessions de farm",
+         "Sessions de farm du joueur connecté (et de ses persos seulement), notées en jeu par l'addon : dates, durée "
+         "active, zones traversées, récoltes, butin principal, or ramassé, valeur et po/h au relevé de l'HdV le plus "
+         "proche de la fin (figés) et aux prix actuels, date des relevés, session en cours ou non. Avec un résumé "
+         "par zone (nombre de sessions, durée totale, po/h = valeur totale / durée totale) pour comparer ses "
+         "tournées. session_id : détail complet d'une session (tout le butin, récoltes par point, valeur affichée "
+         "en jeu).",
+         _schema({"perso": PERSO,
+                  "zone": {"type": "string", "description": "Nom (ou bout) d'une zone traversée, ex. « Gangrebois »."},
+                  "depuis": {"type": "string", "description": "Sessions commencées ce jour ou après (AAAA-MM-JJ)."},
+                  "jusqua": {"type": "string", "description": "Sessions commencées ce jour ou avant (AAAA-MM-JJ)."},
+                  "tri": {"type": "string", "enum": ["date", "po_heure", "valeur"],
+                          "description": "Ordre : date (défaut, la plus récente d'abord), po_heure ou valeur."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST},
+                  "session_id": {"type": "string", "description": "Optionnel : détail de cette session."}}),
+         farm_sessions),
 ]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 

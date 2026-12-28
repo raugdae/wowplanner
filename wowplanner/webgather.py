@@ -10,7 +10,8 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from .armory import icon_url
-from .gather import KIND_ICONS, KINDS, ZONES_DIR, item_names, loot_rates, map_name, zones
+from .gather import (KIND_ICONS, KINDS, PATCHES, PERIODS, UNRELIABLE, ZONES_DIR, Period, before_after,
+                     item_names, make_period, map_name, patch_time, period_rates, zones)
 from .profit import raw_unit
 from .auctions import money_text
 from .webui import SORT_SCRIPT, esc
@@ -37,6 +38,8 @@ STYLE = """<style>
 .gather .legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin:6px 0}
 .gather .legend a.active{font-weight:700}
 .gather .swatch{display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #000;margin-right:4px}
+.gather .tag{font-size:.8em;padding:0 6px;border-radius:8px;border:1px solid currentColor;color:#e0a040;margin-left:4px}
+.gather .up{color:#5fd38d}.gather .down{color:#ff8a8a}
 </style>"""
 
 
@@ -107,37 +110,113 @@ class GatherPages:
 {"".join(groups)}</select><noscript><button class="act primary">Voir</button></noscript>
 <span class="kinds">{everything} {kinds}</span></form>"""
 
-    def _loot(self, resource: str, kind: str) -> str:
-        """Butin moyen par récolte (toute la guilde) : récolte principale, composants rares et leur taux, valeur."""
-        rates = [r for r in loot_rates(self.site.db.gather_loot()).values()
+    def _period(self, request: web.Request) -> Period:
+        q = request.query
+        try:
+            return make_period(q.get("periode", "patch"), self.pages.tz, int(datetime.now().timestamp()),
+                               q.get("depuis", "").strip(), q.get("jusqua", "").strip())
+        except ValueError:
+            return make_period("patch", self.pages.tz, int(datetime.now().timestamp()))
+
+    def _period_form(self, period: Period, resource: str, kind: str) -> str:
+        bounds = period.bounds(self.pages.tz) if period.key == "dates" else {"depuis": "", "jusqua": ""}
+        options = "".join(f'<option value="{k}"{" selected" if k == period.key else ""}>{esc(label)}</option>'
+                          for k, label in PERIODS.items() if k != "dates")
+        hidden = "".join(f'<input type="hidden" name="{k}" value="{esc(v)}">' for k, v in (("r", resource), ("type", kind)) if v)
+        return f"""<form method="get" action="/recolte" class="filters">{hidden}
+<label>Période <select name="periode" aria-label="Période">{options}</select></label>
+<label>ou du <input type="date" name="depuis" value="{esc(bounds["depuis"] or "")}"></label>
+<label>au <input type="date" name="jusqua" value="{esc(bounds["jusqua"] or "")}"></label>
+<button class="act primary">Voir</button></form>"""
+
+    def _loot(self, resource: str, kind: str, period: Period) -> str:
+        """Butin moyen par récolte (toute la guilde) sur la période : récolte principale, composants rares et leur
+        taux, valeur ; puis, pour une ressource, la comparaison avant / après le dernier patch."""
+        db = self.site.db
+        harvests, legacy = db.gather_harvests(), db.gather_loot()
+        all_rates = period_rates(harvests, legacy, make_period("tout", self.pages.tz, 0))
+        rates = [r for r in period_rates(harvests, legacy, period).values()
                  if (r.name == resource if resource else (not kind or r.kind == kind))]
+        dated = sum(1 for h in harvests if period.contains(h.t))
+        undated = sum(e.n for e in legacy)
+        scope = (f"{dated} récolte(s) datée(s)" + (f" + {undated} sans date (avant l'addon 1.19)" if period.undated else
+                 (f" ; {undated} récolte(s) plus ancienne(s) sans date exclue(s) (comptées seulement dans « Tout »)"
+                  if undated else "")))
+        head = f"""<h2>Butin par récolte · {esc(period.label)}</h2>
+{self._period_form(period, resource, kind)}
+<p class="muted">Ce que donne une récolte en moyenne, d'après le butin noté en jeu par l'addon de toute la guilde : la
+récolte principale, puis les composants rares avec la part des récoltes où ils tombent (0 % : déjà vu sur ce point,
+mais pas sur la période). Valeur : meilleure vente (HdV commission déduite, ou marchand) de tout ce que donne une
+récolte. Période : {scope}. <span class="tag">peu fiable</span> : moins de {UNRELIABLE} récoltes.</p>"""
         if not rates:
-            return ""
+            return head + '<p class="muted">Aucune récolte suivie sur cette période.</p>' if all_rates else ""
         rates.sort(key=lambda r: -r.n)
-        items = self.site.db.ah_items_map({i for r in rates for i, _, _ in r.items})
+        items = db.ah_items_map({i for r in all_rates.values() for i, _, _ in r.items})
         icons = self._icons({(r.kind, r.name) for r in rates if r.kind})
         lines = []
+
+        def label(item_id: int) -> str:
+            row = items.get(item_id)
+            return esc(row["name"]) if row is not None else f"objet n° {item_id}"
         for r in rates:
             value = sum(raw_unit(items.get(i)) * per for i, per, _ in r.items)
-            def label(item_id: int) -> str:
-                row = items.get(item_id)
-                return esc(row["name"]) if row is not None else f"objet n° {item_id}"
             main = next(x for x in r.items if x[0] == r.main)
             rare = ", ".join(f'{label(i)} <b>{rate * 100:.0f} %</b>' + (f" ({per:.1f})" if per > rate + 0.01 else "")
                              for i, per, rate in r.items if i != r.main) or "<span class='muted'>aucun pour l’instant</span>"
+            warn = ' <span class="tag">peu fiable</span>' if r.unreliable else ""
             lines.append(
                 f'<tr><td data-v="{esc(r.name)}">{self._small(icons, r.kind, r.name) if r.kind else ""}{esc(r.name)}</td>'
-                f'<td class="num">{r.n}</td><td>{label(main[0])} × {main[1]:.1f}</td><td>{rare}</td>'
+                f'<td class="num" data-v="{r.n}">{r.n}{warn}</td><td>{label(main[0])} × {main[1]:.1f}</td><td>{rare}</td>'
                 f'<td class="num" data-v="{int(value) if value else ""}">'
                 f'{esc(money_text(int(value))) if value else "—"}</td></tr>')
-        return f"""<h2>Butin par récolte</h2>
-<p class="muted">Ce que donne une récolte en moyenne, d'après le butin noté en jeu par l'addon (1.11 ou plus) de toute la
-guilde : la récolte principale, puis les composants rares avec la part des récoltes où ils tombent. Valeur : meilleure
-vente (HdV commission déduite, ou marchand) de tout ce que donne une récolte.</p>
-<div class="table-wrap"><table class="ah-table sortable"><thead><tr><th data-sort="text">Point</th>
+        table = f"""<div class="table-wrap"><table class="ah-table sortable"><thead><tr><th data-sort="text">Point</th>
 <th class="num" data-sort="num">Récoltes suivies</th><th data-sort="text">Récolte principale</th>
 <th data-sort="text">Composants rares</th><th class="num" data-sort="num">Valeur / récolte</th></tr></thead>
 <tbody>{"".join(lines)}</tbody></table></div>"""
+        return head + table + (self._before_after(harvests, legacy, resource, label) if resource else "")
+
+    def _before_after(self, harvests: list[Any], legacy: list[Any], resource: str, label: Any) -> str:
+        """Avant / après le dernier patch pour un point : récoltes, quantité moyenne, taux des composants rares."""
+        if not PATCHES:
+            return ""
+        patch = PATCHES[-1]
+        before, after = before_after(harvests, legacy, patch_time(patch, self.pages.tz))
+        b, a = before.get(resource), after.get(resource)
+        if b is None and a is None:
+            return ""
+
+        def cell(r: Any, item_id: int, main: bool) -> str:
+            if r is None:
+                return '<td class="num muted">—</td>'
+            per, rate = next(((p, t) for i, p, t in r.items if i == item_id), (0.0, 0.0))
+            return f'<td class="num">{per:.2f}</td>' if main else f'<td class="num">{rate * 100:.1f} %</td>'
+
+        def gap(item_id: int, main: bool) -> str:
+            if b is None or a is None:
+                return "<td></td>"
+            pb, rb = next(((p, t) for i, p, t in b.items if i == item_id), (0.0, 0.0))
+            pa, ra = next(((p, t) for i, p, t in a.items if i == item_id), (0.0, 0.0))
+            x, y = (pb, pa) if main else (rb, ra)
+            if x == 0:
+                return '<td class="num muted">—</td>'
+            change = (y - x) / x * 100
+            cls = "up" if change > 0 else "down" if change < 0 else ""
+            return f'<td class="num {cls}">{change:+.0f} %</td>'
+        ref = a or b
+        count = lambda r: (f"{r.n}" + (' <span class="tag">peu fiable</span>' if r.unreliable else "")) if r else "0"  # noqa: E731
+        rows = [f'<tr><td>Récoltes suivies</td><td class="num">{count(b)}</td><td class="num">{count(a)}</td><td></td></tr>',
+                f'<tr><td>{label(ref.main)} (par récolte)</td>{cell(b, ref.main, True)}{cell(a, ref.main, True)}'
+                f'{gap(ref.main, True)}</tr>']
+        for item_id, _, _ in ref.items:
+            if item_id != ref.main:
+                rows.append(f'<tr><td>{label(item_id)} (taux)</td>{cell(b, item_id, False)}{cell(a, item_id, False)}'
+                            f'{gap(item_id, False)}</tr>')
+        return f"""<h3>{esc(resource)} : avant / après le patch du {patch.date[8:10]}/{patch.date[5:7]}/{patch.date[:4]}
+({esc(patch.label)})</h3>
+<p class="muted">Récoltes datées seulement (addon 1.19 ou plus) : les anciens totaux sans date n'entrent dans aucun des
+deux côtés. Écart : variation relative de la quantité moyenne ou du taux.</p>
+<div class="table-wrap"><table class="ah-table"><thead><tr><th></th><th class="num">Avant</th><th class="num">Après</th>
+<th class="num">Écart</th></tr></thead><tbody>{"".join(rows)}</tbody></table></div>"""
 
     @staticmethod
     def _matches(r: Any, resource: str, kind: str) -> bool:
@@ -194,7 +273,7 @@ une ressource pour voir les zones où la trouver, puis une zone pour sa carte. E
 s'affichent aussi sur ta carte et ta minimap (<code>/wp recolte</code>).</p>
 {self._filters(rows, resource, kind, "/recolte")}
 {table}
-{self._loot(resource, kind)}</div>"""
+{self._loot(resource, kind, self._period(request))}</div>"""
         return self.pages._render(request, "Points de récolte", "recolte", body, SORT_SCRIPT)
 
     async def zone(self, request: web.Request) -> web.Response:

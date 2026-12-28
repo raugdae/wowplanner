@@ -10,7 +10,7 @@ local NUM_BAGS = NUM_TOTAL_EQUIPPED_BAG_SLOTS or ((NUM_BAG_SLOTS or 4) + (NUM_RE
 local NUM_BANK_BAGS = NUM_BANKBAGSLOTS or 6
 local BANK = BANK_CONTAINER or -1
 local COLOR = "|cff9d8cff"
-local VERSION = "1.18.0"
+local VERSION = "1.19.0"
 local AH_CUT = 0.05  -- commission de l'hôtel des ventes sur une vente (comme la calculatrice du site)
 local LOGO = "|TInterface\\AddOns\\WowPlanner\\logo:0|t"  -- logo à la taille du texte
 
@@ -34,7 +34,7 @@ ns.MODULES = {
   { key = "commerce", label = "Réputation Commerce", help = "fenêtre Commerce, commissions notées" },
   { key = "metiers", label = "Suivi des métiers", help = "fenêtre Métiers (les recettes partent toujours au site)" },
   { key = "hdv", label = "Panneau de l'hôtel des ventes", help = "relevé complet, prix conseillé, listes d'achat" },
-  { key = "recolte", label = "Points de récolte", help = "carte, minimap, butin, session de cueillette" },
+  { key = "recolte", label = "Points de récolte", help = "carte, minimap, butin, session de farm" },
   { key = "vols", label = "Durée des vols", help = "durées chez le maître de vol, compteur en vol" },
   { key = "recharges", label = "Recettes à temps de recharge", help = "suivi et rappels (transmutations…)" },
 }

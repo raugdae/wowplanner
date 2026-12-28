@@ -183,9 +183,15 @@ class LootRates:
     main: int                                     # récolte principale (objet tombé le plus souvent)
     items: list[tuple[int, float, float]]         # (objet, quantité par récolte, taux), principale d'abord
 
+    @property
+    def unreliable(self) -> bool:
+        return self.n < UNRELIABLE
 
-def loot_rates(entries: list[GatherLoot]) -> dict[str, LootRates]:
-    """Additionne le butin de tous les membres, par nom de point, et calcule le taux de chaque objet."""
+
+def loot_rates(entries: list[GatherLoot], reference: dict[str, LootRates] | None = None) -> dict[str, LootRates]:
+    """Additionne le butin de tous les membres, par nom de point, et calcule le taux de chaque objet. Avec reference
+    (taux sur toutes les données) : même récolte principale, et les composants connus du point jamais tombés ici à
+    0 %."""
     total: dict[str, dict[str, Any]] = {}
     for e in entries:
         t = total.setdefault(e.name, {"kind": e.kind, "n": 0, "items": {}})
@@ -196,8 +202,159 @@ def loot_rates(entries: list[GatherLoot]) -> dict[str, LootRates]:
             t["items"][item_id] = (q0 + q, h0 + h)
     out = {}
     for name, t in total.items():
-        main = max(t["items"], key=lambda i: (t["items"][i][1], t["items"][i][0]))
+        ref = (reference or {}).get(name)
+        for item_id, _, _ in (ref.items if ref else ()):
+            t["items"].setdefault(item_id, (0, 0))
+        main = ref.main if ref else max(t["items"], key=lambda i: (t["items"][i][1], t["items"][i][0]))
         items = [(i, q / t["n"], min(h / t["n"], 1.0)) for i, (q, h) in t["items"].items()]
         items.sort(key=lambda x: (x[0] != main, -x[2]))
         out[name] = LootRates(name, t["kind"], t["n"], main, items)
     return out
+
+
+# ---------------------------------------------------------------- récoltes datées (addon 1.19 ou plus)
+#
+# L'addon note aussi chaque récolte, avec sa date (WowPlannerDB.gatherLog : heure, point, type, carte, objets) ; le
+# client envoie ce journal, le site le garde récolte par récolte (une récolte renvoyée n'est pas recomptée : clé
+# membre + heure + point). Les totaux plus anciens, sans date (gatherLoot figé en gatherLootLegacy à la mise à jour de
+# l'addon, ou envoyés par un vieil addon), restent à part : « période inconnue », comptés seulement dans « tout ».
+
+MAX_HARVESTS = 5000          # par envoi
+MIN_TS = 1_600_000_000       # 2020 : une date plus ancienne est une erreur
+UNRELIABLE = 30              # moins de récoltes : moyenne peu fiable
+
+
+@dataclass(frozen=True)
+class Harvest:
+    t: int                       # date de la récolte (horloge du jeu, secondes)
+    name: str                    # point récolté (« Sang-royal »)
+    kind: str
+    map: int                     # carte de la zone (0 si inconnue)
+    items: dict[int, int]        # objet -> quantité
+
+
+def parse_gather_log(raw: Any, now: int) -> list[Harvest]:
+    """Journal des récoltes envoyé par le client : [{"t", "name", "kind", "map", "items": {objet: quantité}}, …]."""
+    if not isinstance(raw, list):
+        return []
+    out: list[Harvest] = []
+    for entry in raw[-MAX_HARVESTS:]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            t, name = int(entry["t"]), str(entry["name"]).strip()
+            kind, ui = str(entry.get("kind") or ""), int(entry.get("map") or 0)
+            raw_items = entry.get("items") or {}
+            pairs = raw_items.items() if isinstance(raw_items, dict) else ((i.get("id"), i.get("q")) for i in raw_items)
+            items = {}
+            for item_id, q in list(pairs)[:MAX_LOOT_ITEMS]:
+                item_id, q = int(item_id), int(q)
+                if item_id > 0 and q > 0:
+                    items[item_id] = items.get(item_id, 0) + q
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+        if not name or len(name) > MAX_NAME or not items or not (MIN_TS < t <= now + 86400):
+            continue
+        out.append(Harvest(t, name, kind if kind in KINDS else "", max(ui, 0), items))
+    return out
+
+
+def harvest_totals(harvests: list[Harvest]) -> list[GatherLoot]:
+    """Récoltes datées ramenées aux totaux par point (même forme que le butin sans date), pour loot_rates."""
+    total: dict[str, dict[str, Any]] = {}
+    for h in harvests:
+        t = total.setdefault(h.name, {"kind": h.kind, "n": 0, "items": {}})
+        t["n"] += 1
+        t["kind"] = t["kind"] or h.kind
+        for item_id, q in h.items.items():
+            q0, n0 = t["items"].get(item_id, (0, 0))
+            t["items"][item_id] = (q0 + q, n0 + 1)
+    return [GatherLoot(name, t["kind"], t["n"], t["items"]) for name, t in total.items()]
+
+
+# ---------------------------------------------------------------- périodes et patchs
+
+@dataclass(frozen=True)
+class Patch:
+    label: str
+    date: str                    # « AAAA-MM-JJ » (dès minuit, heure du serveur Discord) ou « AAAA-MM-JJ HH:MM »
+
+
+# Patchs qui changent le butin des récoltes : le dernier sert de début de période par défaut. Pour en ajouter un, une
+# ligne de plus (du plus ancien au plus récent).
+PATCHES: tuple[Patch, ...] = (
+    Patch("Butin des plantes +100 %", "2026-12-18"),
+)
+
+PERIODS = {"patch": "Depuis le patch", "7j": "7 derniers jours", "tout": "Tout", "dates": "Dates au choix"}
+
+
+@dataclass(frozen=True)
+class Period:
+    key: str
+    label: str
+    start: int | None            # inclus
+    end: int | None              # exclu
+    undated: bool                # compte aussi les totaux sans date (« tout » seulement)
+
+    def contains(self, t: int) -> bool:
+        return (self.start is None or t >= self.start) and (self.end is None or t < self.end)
+
+    def bounds(self, tz: Any) -> dict[str, str | None]:
+        """Dates de début et de fin (incluse) au format AAAA-MM-JJ, pour l'affichage et le MCP."""
+        from datetime import datetime, timedelta
+        fmt = lambda ts: datetime.fromtimestamp(ts, tz).strftime("%Y-%m-%d") if ts else None  # noqa: E731
+        last = None
+        if self.end:
+            last = (datetime.fromtimestamp(self.end, tz) - timedelta(seconds=1)).strftime("%Y-%m-%d")
+        return {"depuis": fmt(self.start), "jusqua": last}
+
+
+def patch_time(patch: Patch, tz: Any) -> int:
+    from datetime import datetime
+    fmt = "%Y-%m-%d %H:%M" if " " in patch.date.strip() else "%Y-%m-%d"
+    return int(datetime.strptime(patch.date.strip(), fmt).replace(tzinfo=tz).timestamp())
+
+
+def parse_day(text: str, tz: Any) -> int:
+    """« AAAA-MM-JJ » -> minuit de ce jour (fuseau tz). ValueError si la date est invalide."""
+    from datetime import datetime
+    return int(datetime.strptime(text.strip(), "%Y-%m-%d").replace(tzinfo=tz).timestamp())
+
+
+def make_period(key: str, tz: Any, now: int, since: str = "", until: str = "") -> Period:
+    """Période choisie : « patch » (défaut : depuis le dernier patch de PATCHES), « 7j », « tout », ou des dates
+    (since / until, AAAA-MM-JJ, until inclus ; l'une ou l'autre peut manquer). ValueError si une date est invalide."""
+    if since or until:
+        start = parse_day(since, tz) if since else None
+        end = parse_day(until, tz) + 86400 if until else None
+        if start is not None and end is not None and end <= start:
+            raise ValueError("la date de fin est avant la date de début")
+        return Period("dates", PERIODS["dates"], start, end, False)
+    if key == "tout":
+        return Period("tout", PERIODS["tout"], None, None, True)
+    if key == "7j":
+        return Period("7j", PERIODS["7j"], now - 7 * 86400, None, False)
+    if not PATCHES:
+        return Period("tout", PERIODS["tout"], None, None, True)
+    patch = PATCHES[-1]
+    return Period("patch", f"Depuis le patch du {patch.date[8:10]}/{patch.date[5:7]}/{patch.date[:4]} ({patch.label})",
+                  patch_time(patch, tz), None, False)
+
+
+def period_rates(harvests: list[Harvest], legacy: list[GatherLoot], period: Period) -> dict[str, LootRates]:
+    """Butin par point sur une période : récoltes datées de la période (+ totaux sans date pour « tout »). La
+    récolte principale et la liste des composants connus viennent de toutes les données, pour qu'un composant jamais
+    tombé sur la période s'affiche à 0 %."""
+    reference = loot_rates(harvest_totals(harvests) + legacy)
+    chosen = [h for h in harvests if period.contains(h.t)]
+    return loot_rates(harvest_totals(chosen) + (legacy if period.undated else []), reference)
+
+
+def before_after(harvests: list[Harvest], legacy: list[GatherLoot], cut: int
+                 ) -> tuple[dict[str, LootRates], dict[str, LootRates]]:
+    """Butin par point avant et après une date (un patch) : récoltes datées seulement, jamais les totaux sans date."""
+    reference = loot_rates(harvest_totals(harvests) + legacy)
+    before = loot_rates(harvest_totals([h for h in harvests if h.t < cut]), reference)
+    after = loot_rates(harvest_totals([h for h in harvests if h.t >= cut]), reference)
+    return before, after

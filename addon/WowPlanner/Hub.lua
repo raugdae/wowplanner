@@ -73,9 +73,9 @@ local function auctionWindow()
   return windows.hdv
 end
 
--- Récolte : points notés, réglages d'affichage, session de cueillette (rentabilité) et taux des composants rares.
+-- Récolte : points notés, réglages d'affichage, session de farm (rentabilité, nom ou note) et taux des composants rares.
 local gather = {}
-local GATHER_W, GATHER_H = 380, 640
+local GATHER_W, GATHER_H = 380, 680
 
 -- Montant en po/pa/pc (texte, lisible dans toutes les polices).
 local function coins(copper)
@@ -92,20 +92,24 @@ end
 
 local function sessionText()
   local r = ns.gatherSessionReport()
-  if r.nodes == 0 then
-    return GREY .. "Pas encore de récolte : la session démarre toute seule à la prochaine cueillette.|r"
+  if r.nodes == 0 and r.quantity == 0 and r.money == 0 then
+    return GREY .. (r.running and "Session démarrée : tout ce que tu ramasses à partir de maintenant compte."
+      or "Pas de session : elle démarre toute seule à la prochaine récolte (ou avec « Démarrer »).") .. "|r"
   end
+  local zone = r.zones and r.zones[1]
   local lines = {
-    WHITE .. r.nodes .. " point(s)|r en " .. duration(r.elapsed) .. (r.running and "" or GREY .. " (arrêtée)|r")
-      .. " · " .. WHITE .. r.quantity .. "|r objet(s), " .. string.format("%.1f", r.quantity / r.nodes) .. " par point",
-    "Valeur à l'HdV (5 % déduits) : " .. WHITE .. coins(r.value) .. "|r",
-    "Par point : " .. WHITE .. coins(r.perNode or 0) .. "|r"
-      .. (r.perHour and ("   ·   par heure : |cff7fff7f" .. coins(r.perHour) .. "|r") or GREY .. "   ·   par heure : après 1 min|r"),
+    WHITE .. r.nodes .. " récolte(s)|r, " .. WHITE .. r.quantity .. "|r objet(s) en " .. duration(r.elapsed) .. " actives"
+      .. (r.running and "" or GREY .. " (terminée)|r") .. (zone and zone.n and (GREY .. " · " .. zone.n .. "|r") or ""),
+    "Valeur (HdV 5 % déduits ou marchand" .. (r.money > 0 and (", dont " .. coins(r.money) .. " ramassés") or "") .. ") : "
+      .. WHITE .. coins(r.value) .. "|r",
+    (r.perNode and ("Par récolte : " .. WHITE .. coins(r.perNode) .. "|r   ·   ") or "")
+      .. (r.perHour and ("par heure : |cff7fff7f" .. coins(r.perHour) .. "|r") or GREY .. "par heure : après 1 min|r"),
   }
   for i, item in ipairs(r.items) do
     if i > 6 then lines[#lines + 1] = GREY .. "…|r" break end
-    lines[#lines + 1] = "  " .. item[2] .. " × " .. item[3] .. "  " .. GREY .. coins(item[4]) .. "|r"
+    lines[#lines + 1] = "  " .. item[2] .. " × " .. item[3] .. "  " .. GREY .. (item[4] > 0 and coins(item[4]) or "sans prix") .. "|r"
   end
+  if #r.unpriced > 0 then lines[#lines + 1] = GREY .. "Sans prix (non comptés) : " .. table.concat(r.unpriced, ", ") .. "|r" end
   return table.concat(lines, "\n")
 end
 
@@ -159,9 +163,9 @@ local function refreshGather()
     .. ".\n" .. WHITE .. s.guild .. " point(s) de la guilde|r reçus du site (liseré gris sur la carte).")
   for key, box in pairs(gather.boxes) do box:SetChecked(ns.gatherOption(key)) end
   gather.session:SetText(sessionText())
-  local running = ns.gatherSessionReport().running
-  gather.stop:SetText(running and "Arrêter" or "Arrêtée")
-  if gather.stop.SetEnabled then gather.stop:SetEnabled(running and true or false) end
+  local report = ns.gatherSessionReport()
+  gather.stop:SetText(report.running and "Arrêter" or "Démarrer")
+  if gather.note and not (gather.note.HasFocus and gather.note:HasFocus()) then gather.note:SetText(report.note or "") end
   gather.ratesTitle:SetText("|cffffd100Butin par point|r" .. GREY .. "  (récolte principale, puis composants rares en %"
     .. (s.zone and (" ; zone : " .. s.zone) or "") .. ")|r")
   gather.rates:SetText(ratesText(s.here))
@@ -201,7 +205,7 @@ local function gatherWindow()
     gather.boxes[o[1]] = box
   end
 
-  text(w, -166, "GameFontNormal"):SetText("Session de cueillette")
+  text(w, -166, "GameFontNormal"):SetText("Session de farm")
   gather.reset = CreateFrame("Button", nil, w, "UIPanelButtonTemplate")
   gather.reset:SetSize(120, 20)
   gather.reset:SetPoint("TOPRIGHT", w, "TOPRIGHT", -20, -162)
@@ -211,17 +215,34 @@ local function gatherWindow()
   gather.stop:SetSize(80, 20)
   gather.stop:SetPoint("RIGHT", gather.reset, "LEFT", -4, 0)
   gather.stop:SetText("Arrêter")
-  gather.stop:SetScript("OnClick", function() ns.stopGatherSession(); refreshGather() end)
-  gather.session = text(w, -190)
+  gather.stop:SetScript("OnClick", function()
+    if ns.gatherSessionReport().running then ns.stopGatherSession() else ns.startFarmSession() end
+    refreshGather()
+  end)
+  local noteLabel = text(w, -192)
+  noteLabel:SetText("Nom / note :")
+  gather.note = CreateFrame("EditBox", nil, w, "InputBoxTemplate")
+  gather.note:SetSize(GATHER_W - 130, 20)
+  gather.note:SetPoint("TOPLEFT", w, "TOPLEFT", 100, -187)
+  gather.note:SetAutoFocus(false)
+  gather.note:SetMaxLetters(80)
+  local function saveNote(box)
+    ns.setFarmNote(box:GetText())
+    if box.ClearFocus then box:ClearFocus() end
+  end
+  gather.note:SetScript("OnEnterPressed", saveNote)
+  gather.note:SetScript("OnEditFocusLost", function(box) ns.setFarmNote(box:GetText()) end)
+  gather.note:SetScript("OnEscapePressed", function(box) if box.ClearFocus then box:ClearFocus() end end)
+  gather.session = text(w, -216)
 
-  gather.ratesTitle = text(w, -350)
-  gather.rates = text(w, -368)
+  gather.ratesTitle = text(w, -392)
+  gather.rates = text(w, -410)
 
   local foot = w:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   foot:SetPoint("BOTTOMLEFT", w, "BOTTOMLEFT", 20, 16)
   foot:SetWidth(GATHER_W - 40)
   foot:SetJustifyH("LEFT")
-  foot:SetText("Carte de tous les points et recherche par ressource : page Récolte du site (wow.raug-info.ch/recolte).")
+  foot:SetText("Carte de tous les points et butin par période : page Récolte du site ; tes sessions : page Mes sessions.")
   w:SetScript("OnShow", refreshGather)
   w:RegisterEvent("ZONE_CHANGED_NEW_AREA")
   w:SetScript("OnEvent", refreshGather)

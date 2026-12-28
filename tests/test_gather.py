@@ -207,7 +207,7 @@ def test_site_shares_gathering_nodes(tmp_path, monkeypatch):
                     got[key] = await r.json()
             async with s.get(base + "/api/addon/data", headers=auth) as r:
                 got["data"] = await r.text()
-            for key, path in (("page", "/recolte?r=Feuillargent"), ("zone", "/recolte/zone/1429?r=Feuillargent")):
+            for key, path in (("page", "/recolte?r=Feuillargent&periode=tout"), ("zone", "/recolte/zone/1429?r=Feuillargent")):
                 async with s.get(base + path) as r:
                     got[key] = (r.status, await r.text())
         await site.stop()
@@ -269,11 +269,25 @@ LOOT = {}
 function GetNumLootItems() return #LOOT end
 function GetLootSlotLink(i) return "|cffffffff|Hitem:" .. LOOT[i][1] .. ":0|h[" .. LOOT[i][2] .. "]|h|r" end
 function GetLootSlotInfo(i) return "icone", LOOT[i][2], LOOT[i][3] end
+-- Messages du jeu (français) ; horloge réglable (NOW) et une seconde de jeu à la fois (advance).
+LOOT_ITEM_SELF, LOOT_ITEM_SELF_MULTIPLE = "Vous recevez le butin : %s.", "Vous recevez le butin : %sx%d."
+LOOT_ITEM_PUSHED_SELF, LOOT_ITEM_CREATED_SELF = "Vous recevez l'objet : %s.", "Vous créez : %s."
+YOU_LOOT_MONEY, LOOT_MONEY_SPLIT = "Vous ramassez %s", "Votre part du butin est de %s."
+GOLD_AMOUNT, SILVER_AMOUNT, COPPER_AMOUNT = "%d Or", "%d Argent", "%d Cuivre"
+NOW = 1795000000
+function time() return NOW end
+function advance(seconds) for _ = 1, seconds do NOW = NOW + 1; NS.farmTick() end end
+function link(id, name) return "|cffffffff|Hitem:" .. id .. ":0|h[" .. name .. "]|h|r" end
+function loot_message(id, name, n)
+  local text = n > 1 and LOOT_ITEM_SELF_MULTIPLE:format(link(id, name), n) or LOOT_ITEM_SELF:format(link(id, name))
+  fire("CHAT_MSG_LOOT", text)
+end
 function loot_gather(cast, items)
   gather(2366, "Mage royal", cast, true)
   LOOT = items
   fire("LOOT_READY")
   fire("LOOT_OPENED")  -- le même butin : lu une seule fois
+  for _, x in ipairs(items) do loot_message(x[1], x[2], x[3]) end  -- puis le jeu les met dans les sacs
   LOOT = {}
 end
 """
@@ -291,6 +305,7 @@ def test_rare_components_and_session_value():
     for i, items in enumerate(([mage(2)], [mage(3), thistle], [mage(2)], [mage(1)])):
         g.PX = 0.1 + i * 0.1  # quatre points différents
         g.loot_gather(f"Cast-{i}", lua.table_from([lua.table_from(x) for x in items]))
+        g.advance(150)  # 4 récoltes en 10 minutes
     stats = g.WowPlannerDB.gatherLoot["Mage royal"]
     assert stats.n == 4 and stats["items"][785].q == 8 and stats["items"][2452].h == 1
 
@@ -299,7 +314,11 @@ def test_rare_components_and_session_value():
     assert main[2] == "Mage royal" and main[3] == 2 and main[5]  # 2 par récolte, récolte principale
     assert rare[2] == "Chardonnerette" and rare[4] == 0.25 and not rare[5]  # 25 %
 
-    g.WowPlannerDB.gatherSession.start = 1795000000 - 600  # 10 minutes de cueillette
+    # Chaque récolte est datée (pour les moyennes par période du site), avec sa carte ; les totaux d'avant sont figés.
+    log = g.WowPlannerDB.gatherLog
+    assert len(log) == 4 and log[1].t == 1795000000 and log[4].t == 1795000450 and log[2].i[2452] == 1
+    assert log[1].n == "Mage royal" and log[1].k == "herb" and log[1].m == 1429
+    assert len(g.WowPlannerDB.gatherLootLegacy) == 0  # rien avant cette version
     report = g.NS.gatherSessionReport()
     # 8 Mage royal × 100 + 1 Chardonnerette × 500 = 1 300, moins 5 % = 1 235 ; 4 points ; 7 410 par heure.
     assert report.nodes == 4 and report.quantity == 9 and report.value == 1235
@@ -326,7 +345,8 @@ def test_rare_components_and_session_value():
     shown = "\n".join(str(t.label) for t in g.TEXTS.values() if t.label)
     assert "12pa 35pc" in shown and "74pa 10pc" in shown and "1235c" not in shown
     g.NS.stopGatherSession()
-    assert not g.NS.gatherSessionReport().running
+    report = g.NS.gatherSessionReport()  # la dernière session terminée
+    assert not report.running and report.nodes == 4
     g.NS.resetGatherSession()
-    assert g.NS.gatherSessionReport().nodes == 0
+    assert g.NS.gatherSessionReport().nodes == 0 and g.NS.gatherSessionReport().running
 

@@ -76,6 +76,7 @@ def _menu_html() -> str:
 <div class="menu-panel"><div class="menu-head">{head}</div>
 <div class="menu-sec"><small>Mes persos</small>{links}<a class="menu-link" href="/mes-persos">Gérer mes persos →</a>
 <a class="menu-link" href="/rentabilite">💰 Rentabilité de mes métiers</a>
+<a class="menu-link" href="/sessions">⏱️ Mes sessions de farm</a>
 <a class="menu-link" href="/calculatrice">🧮 Calculatrice HdV</a>
 <a class="menu-link" href="/addon">🧩 Addon WoW</a>
 <a class="menu-link" href="/assistant">🤖 Conseiller IA</a></div>

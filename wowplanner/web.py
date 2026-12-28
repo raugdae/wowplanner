@@ -48,6 +48,7 @@ from .webassistant import AssistantPages
 from .webcombat import CombatPages
 from .webcommerce import CommercePages
 from .webflights import FlightPages
+from .webfarm import FarmPages
 from .webgather import GatherPages
 from .webpages import GuildPages
 from .webprofit import ProfitPages
@@ -344,7 +345,8 @@ Première visite ? <a href="/aide#debut-connexion">Comment se connecter</a>.</p>
     # ------------------------------------------------------------ serveur
 
     def app(self) -> web.Application:
-        app = web.Application(middlewares=[self._auth_middleware])
+        # Envois du client jusqu'à 8 Mo (inventaire + journal des récoltes + sessions de farm + relevés de l'HdV).
+        app = web.Application(middlewares=[self._auth_middleware], client_max_size=8 * 1024 * 1024)
         # Une seule instance pour toutes les pages des membres (ProfitPages hérite d'AuctionPages et de MemberPages) :
         # un seul état partagé (limite de vérifications dans l'armurerie, etc.).
         pages = ProfitPages(self)
@@ -358,6 +360,7 @@ Première visite ? <a href="/aide#debut-connexion">Comment se connecter</a>.</p>
         AssistantPages(self, pages).register(app.router)
         CommercePages(self, pages).register(app.router)
         GatherPages(self, pages).register(app.router)
+        FarmPages(self, pages).register(app.router)
         FlightPages(self, pages).register(app.router)
         app.router.add_get("/auth/login", self.auth_login)
         app.router.add_get("/auth/callback", self.auth_callback)

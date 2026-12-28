@@ -646,12 +646,34 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   taille de chaque zone en mètres).
   Butin des récoltes (`LOOT_OPENED` juste après la récolte) : `WowPlannerDB.gatherLoot[nom du point]` = récoltes et,
   par objet, quantité totale et nombre de récoltes où il est tombé ; l'objet le plus fréquent est la récolte
-  principale, les autres sont les composants rares (taux = récoltes où il tombe ÷ récoltes). Session de cueillette
-  (`WowPlannerDB.gatherSession`) : points, objets, durée ; valeur au plus bas de l'HdV moins 5 % (sinon prix du
-  marchand), gain par point et par heure (onglet Récolte). Le client envoie le butin (`gather_loot` de l'envoi de
-  l'inventaire, totaux du compte) ; le site garde le dernier envoi de chaque membre (table `gather_loot`) et
-  additionne ceux de la guilde (`gather.loot_rates`) : section « Butin par récolte » de la page Récolte et champ
-  `butin_par_recolte` de l'outil `recolte` du conseiller IA.
+  principale, les autres sont les composants rares (taux = récoltes où il tombe ÷ récoltes).
+  **Récoltes datées** (addon 1.19, client 1.15) : chaque récolte est aussi notée avec sa date
+  (`WowPlannerDB.gatherLog`, 3 000 au plus : heure, point, type, carte, objets et quantités) et envoyée au site
+  (`gather_log`), qui la garde une fois (table `gather_harvests`, clé membre + heure + point : une synchro renvoyée ne
+  recompte rien). Les totaux d'avant, sans date, sont figés une fois à la mise à jour de l'addon
+  (`gatherLootLegacy`, envoyés comme `gather_loot`, table `gather_loot`) : « période inconnue », comptés seulement
+  dans la période « Tout » ; un vieil addon continue d'envoyer ses totaux, rangés de même. Calcul par période
+  (`gather.make_period`, `period_rates`, `before_after`) : depuis le dernier patch de `gather.PATCHES` (libellé + date,
+  le jour du patch compte « après » ; par défaut), 7 derniers jours, tout, ou dates au choix ; par point : récoltes,
+  quantité moyenne de la récolte principale, taux et quantité de chaque composant rare (0 % s'il est déjà tombé sur ce
+  point hors de la période), valeur d'une récolte, « peu fiable » sous 30 récoltes. Page Récolte : sélecteur de
+  période et, pour une ressource, tableau avant / après le patch (récoltes datées seulement) ; outil `recolte` :
+  `depuis`, `jusqua`, `periode`, recherche par objet obtenu (« Lichen »), `avant_apres_patch`.
+  `Farm.lua` : **sessions de farm** (`WowPlannerDB.farm` : en cours + 200 terminées). Compte seulement ce qui est
+  ramassé pendant la session : messages de butin du jeu (`CHAT_MSG_LOOT`, « Vous recevez le butin : … » : monstres,
+  herbes, filons, dépeçage ; pas les quêtes, crafts, banque, courrier, échanges ni l'HdV, qui n'en envoient pas) et
+  or ramassé (`CHAT_MSG_MONEY`) ; récoltes par point, zones traversées (secondes par carte), durée active (un top par
+  seconde, jamais hors ligne ; arrêtée 10 minutes après le dernier gain, reprise au suivant), nom ou note. Démarre
+  toute seule à la première récolte (ou bouton « Démarrer ») ; une session par perso (changer de perso la termine) ;
+  2 h sans gain : terminée à son dernier gain. Valeur en jeu = meilleure vente (HdV moins 5 % ou marchand, comme
+  `profit.raw_unit`) + or ; l'ancienne `gatherSession` est reprise comme session « approximative ». Le client envoie
+  les 50 dernières sessions terminées et celle en cours (`farm_sessions`) ; le site les garde par membre (table
+  `farm_sessions`, clé membre + id : pas de doublon, celle en cours mise à jour ; absente de l'envoi alors qu'elle était
+  en cours = terminée à son dernier gain), avec la valeur au relevé de l'HdV le plus proche de la fin (figée, `farm.py`)
+  et aux prix actuels (recalculée) ; objets sans prix listés à part. Page privée **Mes sessions** (`webfarm.py`,
+  `/sessions`, menu du compte ; pas pour l'accès invité) : liste triable, détail (avec la valeur affichée en jeu et la
+  date de ses prix), comparaison par zone (po/h = valeur totale ÷ durée totale ; peu fiable : session de moins de
+  15 minutes, zone de moins de 3 sessions) ; outil MCP `sessions_farm` (sessions du joueur connecté seulement).
   `Hub.lua` : fenêtre principale (`/wp`, clic sur le bouton de la minimap ; aide : `/wp aide`). Les fenêtres Quêtes,
   Métiers et Commerce, et deux nouvelles (Hôtel des ventes : le panneau de l'HdV avec ses listes, même HdV fermé ;
   Récolte : points notés, options, ressources de la zone) deviennent des onglets : une rangée d'onglets se colle sous
@@ -701,7 +723,9 @@ semaine, et heure par heure de la journée sur 7 jours : prix, ventes et stock m
 sorts appris : grimoire lu par l'addon, table `game_spellbook`), `inventaire` (filtre `categorie`, dont `equipement` : pièces des sacs et de la banque avec l'infobulle lue en jeu par l'addon 1.17, liée ou non, fin d'échange, et écart brut de stats avec la pièce portée, `gearcompare.py`, table `game_gear` ; pagination `decalage`), `metiers_rentables`, `butin_donjon`, `commerce_marchand` (réputation des persos et reste
 jusqu'à Exalté, voies les moins chères par point, commissions, caisses, Faveurs, règles), `recettes_guilde` (toutes les
 recettes connues de la guilde, fabricants, bénéfice), `ecarts_hdv` (principal ↔ neutre), `objets_par_type`,
-`tendances_marche` (plus fortes hausses et baisses sur 1 à 30 jours) et `recolte` (zones des points de récolte, prix) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+`tendances_marche` (plus fortes hausses et baisses sur 1 à 30 jours), `recolte` (zones des points de récolte, prix,
+butin moyen sur une période, avant / après le patch) et `sessions_farm` (sessions de farm du joueur : durée, butin,
+valeur et po/h figés et actuels, résumé par zone) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.
 
@@ -842,6 +866,8 @@ wowplanner/
   quests.py            quêtes de donjon : liste Blizzard et chasse au trésor relevée par l'addon
   assistant.py         Conseiller IA : outils du serveur MCP (prix, recettes, persos, butin), en lecture seule
   profit.py            rentabilité des métiers et calculatrice (recettes, récolte, prix des marchands)
+  gather.py            points de récolte, butin par récolte, récoltes datées, périodes et patchs (PATCHES)
+  farm.py              sessions de farm : lecture de l'envoi, valeur figée et actuelle, po/h, résumé par zone
   armory.py            client de l'API Blizzard (armurerie, hôtel des ventes, catalogue des objets)
   armory_probe.py      script de test de l'armurerie
   embeds.py            rendu du message de sortie sur Discord
@@ -858,6 +884,8 @@ wowplanner/
   webmember.py         Sorties, Mes persos, Atelier, Administration (formulaires des membres)
   webauction.py        Hôtel des ventes (liste, favoris, fiche avec courbe des prix et ventes estimées)
   webprofit.py         Rentabilité de mes métiers, Calculatrice HdV
+  webgather.py         Récolte (zones, cartes, butin par période, avant / après un patch)
+  webfarm.py           Mes sessions (sessions de farm, privées)
   commerce.py          réputation Commerce : commissions, caisses, calcul du moins cher, bloc de Data.lua
   webcommerce.py       page Commerce
   webhelp.py           page d'aide (chapitres, captures annotées, recherche)
