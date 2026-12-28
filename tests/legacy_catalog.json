@@ -1,0 +1,259 @@
+{
+ "_source": "API Blizzard, namespace static-forever-eu, fr_FR, décembre 2026 (réduit)",
+ "achievements": [
+  {
+   "id": 62046,
+   "category": {
+    "name": "Réputations",
+    "id": 15598
+   },
+   "name": "Maîtrise de la vallée d’Alterac",
+   "description": "Être exalté auprès du clan Loup-de-givre ou de la garde Foudrepique.",
+   "points": 0,
+   "is_account_wide": true,
+   "criteria": {
+    "id": 221565,
+    "description": "Exalté de la vallée d’Alterac",
+    "amount": 1,
+    "operator": {
+     "type": "COMPLETE_AT_LEAST",
+     "name": "Terminé au moins"
+    },
+    "child_criteria": [
+     {
+      "id": 221566,
+      "description": "Être exalté auprès du clan Loup-de-givre",
+      "amount": 42000,
+      "faction": {
+       "type": "HORDE",
+       "name": "Horde"
+      }
+     },
+     {
+      "id": 221567,
+      "description": "Être exalté auprès de la garde Foudrepique",
+      "amount": 42000,
+      "faction": {
+       "type": "ALLIANCE",
+       "name": "Alliance"
+      }
+     }
+    ]
+   },
+   "reward_description": "Vous gagnez 1 point d’héritage.",
+   "media": {
+    "id": 62046
+   },
+   "display_order": 1
+  },
+  {
+   "id": 62012,
+   "category": {
+    "name": "Alchimie",
+    "id": 15587
+   },
+   "name": "Alchimiste (compagnon)",
+   "description": "Atteindre 150 points de compétence en alchimie pour la première fois.",
+   "points": 0,
+   "is_account_wide": true,
+   "criteria": {
+    "id": 221503,
+    "description": "150 points de compétence en alchimie",
+    "amount": 0,
+    "operator": {
+     "type": "AND",
+     "name": "Tout terminer"
+    },
+    "child_criteria": [
+     {
+      "id": 221504,
+      "description": "150 points de compétence en alchimie",
+      "amount": 150,
+      "show_progress_bar": true
+     }
+    ]
+   },
+   "reward_description": "Vous gagnez 1 point d’héritage.",
+   "media": {
+    "id": 62012
+   },
+   "display_order": 1
+  },
+  {
+   "id": 857,
+   "category": {
+    "name": "Kalimdor",
+    "id": 14778
+   },
+   "name": "Exploration du Berceau-de-l'Hiver",
+   "description": "Explorer le Berceau-de-l'Hiver et révéler les zones voilées de la carte du monde.",
+   "points": 0,
+   "is_account_wide": false,
+   "criteria": {
+    "id": 121728,
+    "description": null,
+    "amount": 0,
+    "operator": {
+     "type": "AND",
+     "name": "Tout terminer"
+    },
+    "child_criteria": [
+     {
+      "id": 121729,
+      "description": "Pluie-d’Étoiles",
+      "amount": 1
+     },
+     {
+      "id": 121730,
+      "description": "Lac Kel’Theril",
+      "amount": 1
+     },
+     {
+      "id": 121731,
+      "description": "Collines des Chardons de glace",
+      "amount": 1
+     },
+     {
+      "id": 121732,
+      "description": "Fourré de l’Aile de la chouette",
+      "amount": 1
+     }
+    ]
+   },
+   "media": {
+    "id": 857
+   },
+   "display_order": 20
+  },
+  {
+   "id": 62000,
+   "category": {
+    "name": "Prêtre",
+    "id": 15581
+   },
+   "name": "Prêtre novice",
+   "description": "Atteindre le niveau 25 pour la première fois avec un prêtre ou une prêtresse.",
+   "points": 0,
+   "is_account_wide": true,
+   "criteria": {
+    "id": 221479,
+    "description": "Personnage prêtre de niveau 25",
+    "amount": 0
+   },
+   "reward_description": "Vous gagnez 1 point d’héritage.",
+   "media": {
+    "id": 62000
+   },
+   "display_order": 1
+  },
+  {
+   "id": 63984,
+   "category": {
+    "name": "Prêtre",
+    "id": 15581
+   },
+   "name": "Prêtre novice",
+   "description": "Atteindre le niveau 25 pour la première fois avec un prêtre ou une prêtresse.",
+   "points": 0,
+   "is_account_wide": true,
+   "criteria": {
+    "id": 234066,
+    "description": "Personnage prêtre de niveau 25",
+    "amount": 0
+   },
+   "reward_description": "Vous gagnez 1 point d’héritage.",
+   "media": {
+    "id": 63984
+   },
+   "display_order": 2
+  },
+  {
+   "id": 62041,
+   "category": {
+    "name": "Rangs",
+    "id": 15597
+   },
+   "name": "Rang 3",
+   "description": "Atteindre le rang de sergent dans le système d’honneur JcJ.",
+   "points": 0,
+   "is_account_wide": true,
+   "criteria": {
+    "id": 230739,
+    "description": "Rang 3",
+    "amount": 0
+   },
+   "reward_description": "Vous gagnez 1 point d’héritage.",
+   "media": {
+    "id": 62041
+   },
+   "display_order": 1
+  }
+ ],
+ "categories": [
+  {
+   "id": 15568,
+   "name": "Classes",
+   "display_order": 3
+  },
+  {
+   "id": 15581,
+   "name": "Prêtre",
+   "parent_category": {
+    "name": "Classes",
+    "id": 15568
+   },
+   "display_order": 5
+  },
+  {
+   "id": 15586,
+   "name": "Artisanat",
+   "display_order": 4
+  },
+  {
+   "id": 15587,
+   "name": "Alchimie",
+   "parent_category": {
+    "name": "Artisanat",
+    "id": 15586
+   },
+   "display_order": 1
+  },
+  {
+   "id": 15595,
+   "name": "Joueur contre Joueur",
+   "display_order": 7
+  },
+  {
+   "id": 15597,
+   "name": "Rangs",
+   "parent_category": {
+    "name": "Joueur contre Joueur",
+    "id": 15595
+   },
+   "display_order": 1
+  },
+  {
+   "id": 15598,
+   "name": "Réputations",
+   "parent_category": {
+    "name": "Joueur contre Joueur",
+    "id": 15595
+   },
+   "display_order": 2
+  },
+  {
+   "id": 15596,
+   "name": "Aventure",
+   "display_order": 8
+  },
+  {
+   "id": 14778,
+   "name": "Kalimdor",
+   "parent_category": {
+    "name": "Aventure",
+    "id": 15596
+   },
+   "display_order": 3
+  }
+ ]
+}

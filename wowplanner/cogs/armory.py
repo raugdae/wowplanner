@@ -18,8 +18,8 @@ import aiohttp
 from discord.ext import commands
 
 from ..armory import (
-    CACHE_SECONDS, ArmoryClient, ArmoryError, ArmorySheet, parse_item, parse_recipe, parse_talent_index,
-    parse_talent_tree,
+    CACHE_SECONDS, ArmoryClient, ArmoryError, ArmorySheet, parse_achievement, parse_achievement_category, parse_item,
+    parse_recipe, parse_talent_index, parse_talent_tree,
 )
 from .. import combatlog
 from ..db import Character
@@ -41,6 +41,8 @@ COMBAT_PLAYERS_PAUSE = 0.3
 # Arbres de talents (données de jeu) : redemandés chaque semaine, au cas où un patch les change.
 TALENT_TREES_MAX_AGE = 7 * 24 * 3600
 TALENT_FETCH_PAUSE = 0.1
+# Catalogue des hauts faits (données de jeu) : relu chaque semaine aussi, ou s'il manque.
+ACHIEVEMENTS_MAX_AGE = 7 * 24 * 3600
 
 NOT_FOUND_HELP_SHORT = "il faut être niveau 10 et s'être déconnecté depuis"
 NOT_FOUND_HELP = (
@@ -93,6 +95,9 @@ class ArmoryCog(commands.Cog):
         self.db = bot.db
         self.client: ArmoryClient | None = None
         self._talents_lock = asyncio.Lock()
+        self._achievements_lock = asyncio.Lock()
+        self._catalog_task: asyncio.Task | None = None
+        self._catalog_tried = float("-inf")
         self._combat_players_busy = False
 
     @property
@@ -124,6 +129,12 @@ class ArmoryCog(commands.Cog):
         known = sheet.known_recipes()
         if known is not None:
             self.db.replace_character_recipes(character.id, known)
+        try:  # hauts faits d'héritage : une réponse inattendue ne doit pas gâcher le reste de la synchro
+            achievements = sheet.achievement_list
+            if achievements is not None:
+                self.db.replace_character_achievements(character.id, achievements)
+        except Exception:
+            log.exception("Hauts faits de %s illisibles", character.name)
         if sheet.class_key and sheet.class_key != character.wow_class:
             result.warnings.append(
                 f"L'armurerie indique **{class_label(sheet.class_key)}**, tu as déclaré "
@@ -159,6 +170,12 @@ class ArmoryCog(commands.Cog):
             return SyncResult(found=found)
         result = self.apply(character, sheet)
         await self.fetch_item_icons({i["id"] for i in parse_equipment(sheet.equipment) or []})
+        if (sheet.achievements is not None and self.db.achievement_catalog_age() is None
+                and time.monotonic() - self._catalog_tried > 3600):
+            # Pas encore de catalogue (base neuve) : lu en tâche de fond, sans attendre la synchro de nuit
+            # (au plus une tentative par heure).
+            self._catalog_tried = time.monotonic()
+            self._catalog_task = asyncio.create_task(self.fetch_achievement_catalog())
         return result
 
     async def fetch_item_icons(self, item_ids: set[int]) -> None:
@@ -333,6 +350,52 @@ class ArmoryCog(commands.Cog):
                 self.db.replace_talent_trees(trees)
                 log.info("Talents : %d arbre(s), %d icône(s)", len(trees), sum(1 for v in icons.values() if v))
             return len(trees)
+
+    async def fetch_achievement_catalog(self, force: bool = False) -> int:
+        """Catalogue des hauts faits de Forever (catégories, critères, icônes), pour l'onglet Héritage de la fiche
+        perso. Ne refait rien s'il a moins d'une semaine. Renvoie le nombre de hauts faits lus (0 : rien fait)."""
+        if self.client is None:
+            return 0
+        age = self.db.achievement_catalog_age()
+        if not force and age is not None and age < ACHIEVEMENTS_MAX_AGE:
+            return 0
+        if self._achievements_lock.locked() and not force:
+            return 0  # déjà en cours de lecture
+        async with self._achievements_lock:
+            client = self.client
+            semaphore = asyncio.Semaphore(RECIPE_FETCH_CONCURRENCY)
+
+            async def guarded(coro):
+                async with semaphore:
+                    try:
+                        result = await coro
+                        await asyncio.sleep(TALENT_FETCH_PAUSE)
+                        return result
+                    except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                        log.info("Hauts faits : %s", exc)
+                        return None
+
+            index, category_index = await asyncio.gather(
+                guarded(client.achievement_index()), guarded(client.achievement_category_index()))
+            if not index:
+                return 0
+            ids = sorted({a["id"] for a in index.get("achievements") or [] if isinstance(a.get("id"), int)})
+            category_ids = sorted({c["id"] for c in (category_index or {}).get("categories") or []
+                                   if isinstance(c.get("id"), int)})
+            raw = await asyncio.gather(*(guarded(client.achievement(i)) for i in ids))
+            achievements = [a for a in (parse_achievement(d) for d in raw if d) if a]
+            if len(achievements) < len(ids) // 2:  # panne en cours de route : on garde l'ancien catalogue
+                log.warning("Hauts faits : %d/%d lus seulement, ancien catalogue gardé", len(achievements), len(ids))
+                return 0
+            raw_categories = await asyncio.gather(*(guarded(client.achievement_category(c)) for c in category_ids))
+            categories = [c for c in (parse_achievement_category(d) for d in raw_categories if d) if c]
+            icons = await asyncio.gather(*(guarded(client.icon("achievement", a["id"])) for a in achievements))
+            for a, icon in zip(achievements, icons):
+                a["icon"] = icon
+            self.db.replace_achievement_catalog(categories, achievements)
+            log.info("Hauts faits : %d, %d catégorie(s), %d icône(s)", len(achievements), len(categories),
+                     sum(1 for i in icons if i))
+            return len(achievements)
 
 
 async def setup(bot: WowPlannerBot) -> None:

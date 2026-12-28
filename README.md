@@ -100,23 +100,25 @@ Intégrations → WoW Planner → `/admin`*. Le bot revérifie la permission à 
 
 ### Synchro des données (nuit et `/admin sync`)
 
-Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 13 étapes :
+Tout ce qui vient de l'extérieur est mis à jour au même endroit (`cogs/sync.py`), en 14 étapes :
 1. la liste des donjons et raids (wiki) ;
 2. les priorités de stats (guide stillsixty) ;
 3. les arbres de talents (Blizzard) ;
-4. tous les persos déclarés : métiers, recettes, équipement, stats, talents, réputations, images (armurerie) ;
-5. le **nettoyage** des persos ajoutés depuis Discord et toujours introuvables dans l'armurerie (voir plus bas) ;
-6. les détails des recettes : noms français, composants, objets fabriqués (Blizzard) ;
-7. les quêtes de donjon (Blizzard) ;
-8. les **commissions d'artisan** de la réputation Commerce : rang, réputation, objet demandé (Blizzard ; les nouvelles
+4. le catalogue des **hauts faits d'héritage** : noms, descriptions, critères, catégories et icônes
+   (Blizzard, relu chaque semaine) ;
+5. tous les persos déclarés : métiers, recettes, équipement, stats, talents, réputations, hauts faits, images (armurerie) ;
+6. le **nettoyage** des persos ajoutés depuis Discord et toujours introuvables dans l'armurerie (voir plus bas) ;
+7. les détails des recettes : noms français, composants, objets fabriqués (Blizzard) ;
+8. les quêtes de donjon (Blizzard) ;
+9. les **commissions d'artisan** de la réputation Commerce : rang, réputation, objet demandé (Blizzard ; les nouvelles
    la nuit, toutes avec `/admin sync`) ;
-9. le butin des boss (journal des rencontres Blizzard) ;
-10. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
-11. les **icônes des sorts** vus dans les journaux de combat (Blizzard : par identifiant dans les données du jeu actuel,
+10. le butin des boss (journal des rencontres Blizzard) ;
+11. la suppression des **journaux de combat** bruts de plus de 90 jours (les runs restent) ;
+12. les **icônes des sorts** vus dans les journaux de combat (Blizzard : par identifiant dans les données du jeu actuel,
     sinon par nom exact ; demandées une fois) ;
-12. les **joueurs des journaux de combat** : classe, spé, talents et niveau d'objet lus dans l'armurerie (sans fiche ou
+13. les **joueurs des journaux de combat** : classe, spé, talents et niveau d'objet lus dans l'armurerie (sans fiche ou
     fiche de plus de 3 jours, introuvables redemandés le lendemain ; aussi juste après chaque analyse) ;
-13. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
+14. la **sauvegarde de la base** dans `data/backups` (voir [Sauvegarde](#sauvegarde)).
 
 **Nettoyage des persos introuvables** : un perso déclaré sur Discord (`/ajouter perso` ou `/admin ajouter perso`)
 que l'armurerie ne connaît toujours pas **2 jours après son ajout** est retiré, et son joueur est prévenu en MP.
@@ -124,12 +126,12 @@ Les persos ajoutés depuis le site ne sont jamais retirés : ils ont été véri
 Garde-fou : si l'armurerie ne trouve aucun perso du tout (panne ?), rien n'est retiré.
 Seule une réponse « introuvable » compte : une armurerie qui ne répond pas ne retire rien.
 
-- **Chaque nuit à 4 h** (fuseau `TIMEZONE`), tout seul. Les talents ne sont redemandés que s'ils ont plus d'une semaine, et seules les recettes nouvelles sont demandées. Si le bot était éteint à 4 h (ou au premier lancement), la synchro est rattrapée au démarrage dès que la dernière a plus de 20 h. Le bilan est dans les logs.
-- **`/admin sync`** : la même chose tout de suite, mais en forçant les talents et **toutes** les recettes. L'avancement s'affiche étape par étape. Si ça dépasse 15 minutes, Discord ne permet plus de mettre à jour la réponse : le bilan arrive en MP.
+- **Chaque nuit à 4 h** (fuseau `TIMEZONE`), tout seul. Les talents et le catalogue des hauts faits ne sont redemandés que s'ils ont plus d'une semaine, et seules les recettes nouvelles sont demandées. Si le bot était éteint à 4 h (ou au premier lancement), la synchro est rattrapée au démarrage dès que la dernière a plus de 20 h. Le bilan est dans les logs.
+- **`/admin sync`** : la même chose tout de suite, mais en forçant les talents, le catalogue des hauts faits et **toutes** les recettes. L'avancement s'affiche étape par étape. Si ça dépasse 15 minutes, Discord ne permet plus de mettre à jour la réponse : le bilan arrive en MP.
 
-Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 8 et 10 sont sautées. Une seule synchro à la fois.
+Une étape en échec n'empêche pas les suivantes, et on garde alors les anciennes données. Sans clés Blizzard, les étapes 3 à 5, 7 à 10, 12 et 13 sont sautées. Une seule synchro à la fois.
 
-**Quotas Blizzard** : 100 requêtes par seconde et 36 000 par heure. Le bot fait au plus 5 requêtes en parallèle et marque une pause d'une seconde entre deux persos ; s'il reçoit malgré tout un refus pour excès de requêtes, il patiente puis réessaie. Ordre de grandeur pour un `/admin sync` : environ 550 requêtes pour les talents, 6 par perso, 2 par recette. Avec 50 persos et 1 000 recettes, ça fait environ 3 000 requêtes, moins de 10 % du quota horaire. La synchro de nuit en fait beaucoup moins (persos et recettes nouvelles seulement).
+**Quotas Blizzard** : 100 requêtes par seconde et 36 000 par heure. Le bot fait au plus 5 requêtes en parallèle et marque une pause d'une seconde entre deux persos ; s'il reçoit malgré tout un refus pour excès de requêtes, il patiente puis réessaie. Ordre de grandeur pour un `/admin sync` : environ 550 requêtes pour les talents, 380 pour le catalogue des hauts faits, 7 par perso, 2 par recette. Avec 50 persos et 1 000 recettes, ça fait environ 3 000 requêtes, moins de 10 % du quota horaire. La synchro de nuit en fait beaucoup moins (persos et recettes nouvelles seulement).
 
 Pour voir les persos d'un membre : le site web.
 
@@ -284,8 +286,17 @@ versionné).
 **Ce que ça apporte**
 
 - **Persos synchronisés** : quand un perso est trouvé, ses métiers (avec niveau), recettes connues, équipement,
-  stats, talents et images sont repris de l'armurerie, pour le site. Synchro à `/ajouter perso`,
+  stats, talents, réputations, hauts faits et images sont repris de l'armurerie, pour le site. Synchro à `/ajouter perso`,
   chaque nuit pour tous les persos, et à la demande avec `/admin sync`.
+- **Hauts faits d'héritage** (nouveauté de Forever, 1 point d'héritage chacun, valables pour tout le compte de jeu) :
+  `/profile/wow/character/{perso}/achievements` donne ceux de chaque perso (obtenu ou non, date, avancement de chaque
+  critère, noms en anglais) ; le catalogue (`/data/wow/achievement/…`, namespace `static-forever`) donne les noms
+  français, les critères et les catégories. L'onglet **Héritage** de la fiche réunit tous les persos du même membre,
+  chaque haut fait compté une fois. L'API ne donne aucun total de points : le site compte les hauts faits obtenus dont
+  la récompense est un point d'héritage (65 possibles ; les explorations de zone ne sont que des étapes). Le catalogue
+  contient deux séries aux mêmes noms (ids 61499… et 63969…) : la seconde est très probablement celle du mode
+  Hardcore (« - Hardcore » dans un critère), tous les persos lus ont la première. Une seule est affichée et comptée :
+  la seconde seulement pour un membre qui n'a rien dans la première.
 - **Recettes** : les recettes connues sont relues à chaque synchro. Leurs détails (nom français, composants, objet
   fabriqué) sont demandés une seule fois puis gardés en base ; `/admin sync` les redemande tous.
 - **Vérification à l'ajout** : `/ajouter perso` dit si le perso existe dans l'armurerie, et prévient si la classe ou
@@ -389,12 +400,17 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   spé). Les arbres sont récupérés une fois par semaine auprès de Blizzard, les talents du perso à chaque synchro ;
   et, en dépliant **« Équipement fabricable par la guilde »**, les objets que les persos du serveur savent fabriquer
   et que ce perso peut porter : type d'armure et d'arme de sa classe, niveau requis (jusqu'à 5 niveaux au-dessus du
-  sien, marqués « bientôt »), par emplacement, avec l'objet porté pour comparer (▲ quand le niveau d'objet est
-  meilleur, case « seulement les améliorations »), les stats prioritaires de sa spé, qui sait le fabriquer et un lien
-  pour le commander. Les règles par classe sont dans `wowplanner/proficiency.py` : armes d'après les maîtres d'armes
+  sien, marqués « bientôt »), par emplacement, avec l'objet porté pour comparer : ▲ quand le niveau d'objet est
+  meilleur (celui de la pièce portée vient du catalogue des objets, l'armurerie de Forever ne le donne pas ; inconnu :
+  pas de ▲), « emplacement vide » pour une bague, un bijou ou une main gauche manquants, écart de stats avec la pièce
+  portée sur les stats prioritaires de sa spé ; les améliorations d'abord, les pièces plus faibles estompées, case
+  « seulement les améliorations » ; qui sait le fabriquer et un lien pour le commander. Les règles par classe sont dans `wowplanner/proficiency.py` : armes d'après les maîtres d'armes
   de Forever (nouveau : haches à une main pour le Voleur, armes d'hast pour le Druide) ; armures comme dans Classic
   (mailles au niveau 40 pour Chasseur et Chaman, plaques au niveau 40 pour Guerrier et Paladin), rien d'autre
   n'ayant été annoncé pour Forever ;
+  et l'onglet **Héritage** : les hauts faits d'héritage de Forever de tous les persos du membre (voir
+  [Armurerie WoW Forever](#armurerie-wow-forever)), par catégorie, obtenus (perso et date), en cours (barre de
+  progression) ou pas commencés, avec le total de points d'héritage ;
 - **Métiers** : qui a chaque métier et à quel niveau, et toutes les recettes connues sur le serveur, avec recherche
   (nom de recette, composant ou effet, ex. *agilité*) et liens vers les persos qui savent les faire. Chaque recette
   montre ce que fait l'objet, comme l'infobulle du jeu : emplacement, armure, dégâts, stats, effets « Utiliser » /
@@ -809,6 +825,7 @@ wowplanner/
   static/site.css      feuille de style (mise en cache par le navigateur)
   webpages.py          Guilde, fiche d'un perso, Métiers, Donjons (consultation)
   webcharacter.py      blocs de la fiche perso : équipement, stats, talents, équipement fabricable
+  weblegacy.py         onglet Héritage de la fiche perso (hauts faits de tous les persos du membre)
   webrecipes.py        cartes de recettes (Métiers, fiche perso, atelier)
   webmember.py         Sorties, Mes persos, Atelier, Administration (formulaires des membres)
   webauction.py        Hôtel des ventes (liste, favoris, fiche avec courbe des prix et ventes estimées)

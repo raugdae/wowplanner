@@ -1392,14 +1392,14 @@ def test_sync_steps_without_armory(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="wowplanner.cogs.sync"):
         lines = asyncio.run(cog._run_steps(full=True, name="Synchro complète (site)"))
     logged = [r.getMessage() for r in caplog.records]
-    assert logged[0] == "Synchro complète (site) lancée (13 étapes)"
-    assert any(m.startswith("Synchro complète (site) 1/13 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
-    assert any("2/13 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
+    assert logged[0] == "Synchro complète (site) lancée (14 étapes)"
+    assert any(m.startswith("Synchro complète (site) 1/14 : ✅ Donjons et raids (wiki) : 37 donjons et raids (") for m in logged)
+    assert any("2/14 : ⚠️ Priorités de stats" in m for m in logged)  # en avertissement
     assert any(r.levelno == logging.WARNING and "Priorités de stats" in r.getMessage() for r in caplog.records)
     assert logged[-1].startswith("Synchro complète (site) terminée en 0 min") and "1 étape(s) à vérifier" in logged[-1]
     assert lines[0] == "✅ **Donjons et raids (wiki)** : 37 donjons et raids"
     assert lines[1].startswith("⚠️") and "anciennes priorités gardées" in lines[1]
-    assert len(lines) == 13 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
+    assert len(lines) == 14 and all(line.startswith("⏭️") for line in lines[2:])  # pas de clés Blizzard, pas de base
     assert cog._last_run() is not None  # la synchro de nuit ne sera pas rattrapée au prochain démarrage
 
 
@@ -2151,6 +2151,95 @@ def test_crafted_gear_on_character_page(tmp_path):
     assert "Robe de soirée" in mage_html and "Baguette magique" in mage_html and "Cotte" not in mage_html
     assert "Commander" not in mage_html  # visiteur non connecté
     assert crafted_gear_html(mage, recipes[:3], crafters, None, []) == ""
+
+
+def test_crafted_gear_compares_with_catalog_ilvl():
+    """« À lui fabriquer » : niveau d'objet porté tiré du catalogue (l'armurerie de Forever ne le donne pas),
+    emplacement vide, niveau inconnu (pas de ▲), écart sur les stats prioritaires, tri et limite par emplacement."""
+    import html
+    import re
+    from wowplanner.db import Character, Crafter, GuildRecipe
+    from wowplanner import webcharacter
+    from wowplanner.webcharacter import crafted_gear_html
+
+    def recipe(rid, name, slot, ilvl, stats=(), req=None, sub=1):
+        item = {"class": 4, "subclass": sub, "slot": slot, "req_level": req or (max(1, ilvl - 5) if ilvl else 1), "ilvl": ilvl,
+                "quality": "RARE", "lines": [["stat", s] for s in stats]}
+        return GuildRecipe(rid, name, [], ["Couturière"], item=item)
+
+    def card(html_text, name):
+        """La carte (div.gear-item) d'une recette."""
+        start = html_text.rindex('<div class="gear-item', 0, html_text.index(f">{html.escape(name)}</b>"))
+        ends = [i for i in (html_text.find('<div class="gear-item', start + 1), html_text.find("</div></div></div>", start))
+                if i > 0]
+        return html_text[start:min(ends)]
+
+    recipes = [
+        recipe(1, "Capuche de tisse-ombre", "HEAD", 63, ["+20 Puissance des sorts", "+14 Score de crit."]),
+        recipe(2, "Chapeau de lin", "HEAD", 22, ["+3 Intelligence"]),
+        recipe(3, "Coiffe sans niveau", "HEAD", None, req=30),
+        recipe(4, "Anneau de sorcier", "FINGER", 50, ["+8 Puissance des sorts"]),
+        recipe(5, "Brassards runiques", "WRIST", 58, ["+12 Puissance des sorts"]),
+        recipe(6, "Épaulières d'apprenti", "SHOULDER", 30, ["+5 Toucher"]),
+    ]
+    priest = Character(1, 10, "Ombrelune", "pretre", "mortvivant", "dps", level=60, equipment=[
+        {"slot": "HEAD", "id": 19886, "name": "Voile hakkari", "ilvl": None,
+         "lines": [["armor", "Armure : 54"], ["stat", "+15 Endurance"], ["stat", "+17 Puissance des sorts"],
+                   ["enchant", "+8 Puissance des sorts"]]},
+        {"slot": "SHOULDER", "id": 111, "name": "Épaules mystères", "ilvl": None,
+         "lines": [["armor", "Armure : 49"], ["stat", "+6 Intelligence"], ["stat", "+10 Toucher"]]},
+        {"slot": "WRIST", "id": 222, "name": "Poignets", "ilvl": None,
+         "lines": [["stat", "+3 Régénération de mana toutes les 5 s"], ["stat", "+9 Puissance des sorts"]]},
+        {"slot": "FINGER_1", "id": 333, "name": "Bague", "ilvl": 55, "lines": []},
+    ])
+    crafters = {r.id: [Crafter(50 + r.id, "Couturière", 99, "mage")] for r in recipes}
+    top = ["hit", "spell_power", "crit"]
+    levels = {19886: 61, 111: 45}  # Poignets (222) absents du catalogue : niveau inconnu
+    html_text = crafted_gear_html(priest, recipes, crafters, None, top, levels)
+
+    head = card(html_text, "Capuche de tisse-ombre")
+    assert 'data-up="1"' in head and "▲ mieux que l'objet porté (61 → 63)" in head
+    assert "+3 Puissance des sorts · +14 Critique" in head  # enchantement de la pièce portée ignoré
+    linen = card(html_text, "Chapeau de lin")
+    assert 'data-up="0"' in linen and "gear-item low" in linen and "▲" not in linen  # niveau 22 pour un 60
+    unknown = card(html_text, "Coiffe sans niveau")
+    assert "▲" not in unknown and "low" not in unknown
+    assert "Voile hakkari (61)" in html_text  # niveau du catalogue affiché pour la pièce portée
+    assert html_text.index("Capuche de tisse-ombre") < html_text.index("Chapeau de lin") < html_text.index(
+        "Coiffe sans niveau")  # améliorations d'abord, puis par niveau d'objet
+    ring = card(html_text, "Anneau de sorcier")  # 2e bague absente
+    assert "emplacement vide" in ring and 'data-up="1"' in ring and "▲" not in ring and "+8 Puissance" in ring
+    wrist = card(html_text, "Brassards runiques")  # niveau porté inconnu : pas d'amélioration supposée
+    assert "▲" not in wrist and 'data-up="0"' in wrist and "low" not in wrist
+    assert "vs porté : +3 Puissance des sorts" in wrist
+    shoulder = card(html_text, "Épaulières d'apprenti")
+    assert "low" in shoulder and "−5 Toucher" in shoulder
+
+    # Sans aucun ilvl (ni armurerie ni catalogue) : rien n'est marqué comme amélioration (avant : tout l'était).
+    bare = crafted_gear_html(priest, recipes[:3], crafters, None, top)
+    assert 'data-up="1"' not in bare
+
+    # Limite par emplacement : les améliorations passent toutes, même au-delà de GEAR_PER_SLOT.
+    many = [recipe(100 + i, f"Capuche n°{i}", "HEAD", 62 + i % 3) for i in range(webcharacter.GEAR_PER_SLOT + 3)]
+    many += [recipe(200 + i, f"Vieux chapeau n°{i}", "HEAD", 30) for i in range(3)]
+    crafters.update({r.id: [Crafter(1, "Couturière", 99, "mage")] for r in many})
+    html_many = crafted_gear_html(priest, many, crafters, None, top, levels)
+    assert len(re.findall('data-up="1"', html_many)) == webcharacter.GEAR_PER_SLOT + 3
+    assert "Vieux chapeau" not in html_many and "… et 3 autre(s)" in html_many
+
+
+def test_priority_values_forever_lines():
+    """Stats de Forever chiffrées par jeton de priorité (écart affiché sur « À lui fabriquer »)."""
+    from wowplanner.gearcompare import priority_values
+
+    values = priority_values([
+        "Armure : 54", "+15 Endurance", "+17 Puissance des sorts", "+10 Toucher", "+14 Score de crit.",
+        "+2 Pénétration des sorts", "+11 Dégâts d’ombre", "+7 Régénération de mana toutes les 5 s", "-5 Esprit",
+        "Équipé : Augmente de 1 % vos chances de toucher avec les sorts.",
+        "Équipé : Augmente les dégâts et les soins prodigués par les sorts et effets magiques de 12 au maximum.",
+    ])
+    assert values == {"armor": 54, "stamina": 15, "spell_power": 29, "hit": 10, "crit": 14, "mp5": 7, "spirit": -5,
+                      "hit%": 1, "healing": 12}
 
 
 def test_orders_shared_with_site(tmp_path):

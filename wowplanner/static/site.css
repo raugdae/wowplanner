@@ -441,13 +441,15 @@ tr[data-href] { cursor:pointer; }
 .gear-item { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:8px 10px; font-size:13px; }
 .gear-item[data-up="1"] { border-color:#3ee05a; }
 .gear-item.later { opacity:.7; }
+.gear-item.low { opacity:.5; } .gear-item.low:hover { opacity:1; }
+.gear-item .gi-gap { font-size:12px; margin:0 0 4px; color:var(--text); }
 .gear-item .gi-head b { font-size:14px; }
 .gear-item .gi-meta { color:var(--muted); font-size:12px; margin:2px 0 4px; }
 .gear-item .tip { border-bottom:none; margin:0 0 4px; padding:0; }
 .gear-item .prio { color:#fff; font-weight:700; } .gear-item .prio::after { content:" ★"; color:#f2c75c; }
 .gear-item .gi-who { color:var(--muted); font-size:12px; } .gear-item .gi-who a { color:var(--text); }
 .gbadge { display:inline-block; margin-left:6px; font-size:11px; border-radius:999px; padding:0 7px; vertical-align:1px; }
-.gbadge.up { background:#1f5a2c; color:#9ff0b0; } .gbadge.later { background:var(--panel2); color:var(--muted); }
+.gbadge.up { background:#1f5a2c; color:#9ff0b0; } .gbadge.empty { background:#5a4a1f; color:#f2d98f; } .gbadge.later { background:var(--panel2); color:var(--muted); }
 .only-up .gear-item:not([data-up="1"]) { display:none; }
 .only-up .gear-group:not(:has(.gear-item[data-up="1"])) { display:none; }
 .order-link { color:var(--accent) !important; font-weight:600; }
@@ -818,3 +820,26 @@ body:has(.combat) .stip { border-radius:0; }  /* pages des journaux : design car
   border-right:1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
   border-bottom:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .wp-tip.below::after { bottom:auto; top:-7px; transform:rotate(225deg); background:var(--accent); border-color:var(--accent); }
+/* Onglet Héritage de la fiche perso (weblegacy.py) : hauts faits par catégorie, obtenus / en cours / pas commencés. */
+.lg-head { margin-bottom:10px; }
+.lg-total { font-size:18px; margin-bottom:4px; }
+.lg-total b { font-size:28px; color:var(--accent); font-variant-numeric:tabular-nums; }
+.lg-root { margin:18px 0 8px; }
+.lg-root h3 { margin:0 0 8px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+.lg-root h3 .n, .lg-cat .n { margin-left:6px; font-size:12px; font-weight:600; color:var(--muted); font-variant-numeric:tabular-nums; }
+.lg-cat { margin:0 0 12px; }
+.lg-cat h4, .lg-cat summary { margin:0 0 6px; font-size:14px; color:var(--accent); cursor:default; }
+details.lg-cat summary { cursor:pointer; }
+.lg-list { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(320px, 1fr)); gap:6px; }
+.lg-list li { display:flex; gap:8px; align-items:flex-start; background:var(--panel2); border:1px solid var(--line);
+  border-radius:8px; padding:6px 8px; }
+.lg-list li.lg-done { border-color:color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.lg-list li.lg-todo { opacity:.6; }
+.lg-icon { width:32px; height:32px; border-radius:6px; flex:none; display:inline-flex; align-items:center; justify-content:center; }
+.lg-list li.lg-todo .lg-icon { filter:grayscale(1); }
+.lg-main { flex:1; min-width:0; }
+.lg-main .chip { font-size:11px; padding:0 6px; }
+.lg-desc { color:var(--muted); font-size:12px; }
+.lg-status { flex:none; width:130px; font-size:12px; text-align:right; }
+.lg-status .bar { margin:4px 0 2px; height:6px; }
+.lg-status small { color:var(--muted); font-size:11px; }

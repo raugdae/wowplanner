@@ -11,7 +11,8 @@ import re
 from typing import Any
 
 from . import proficiency
-from .gear import SLOT_LABELS
+from .gear import SLOT_LABELS, line_tokens
+from .recipes import normalize
 
 QUALITIES = ("POOR", "COMMON", "UNCOMMON", "RARE", "EPIC", "LEGENDARY", "ARTIFACT", "HEIRLOOM")
 # Emplacement porté du jeu (GetInventoryItemLink, 1 à 19) → emplacement de la fiche (gear.SLOT_LABELS).
@@ -157,6 +158,40 @@ def compare(candidate: tuple[dict[str, float], list[str]], worn: tuple[dict[str,
     return {"ecarts": gaps or None,
             "effets_en_plus": [e for e in ce if e not in we] or None,
             "effets_en_moins": [e for e in we if e not in ce] or None}
+
+
+def priority_values(lines: list[str]) -> dict[str, float]:
+    """Valeur apportée par une pièce pour chaque jeton de priorité de gear.TOKENS (« +17 Puissance des sorts » →
+    spell_power 17, « +14 Score de crit. » → crit 14). Les pourcentages (« Augmente de 1 % vos chances de
+    toucher… ») vont sous une clé à part, suffixée par « % » (ex. « hit% »), pour ne pas les additionner aux scores.
+    Les lignes sans jeton (« +11 Dégâts d’ombre », « +2 Pénétration des sorts ») sont ignorées."""
+
+    out: dict[str, float] = {}
+    for text in lines:
+        line = _clean(text)
+        found = line_stats(line) or {}
+        m = re.match(r"^([+-])" + _NUM + r" ", line)
+        pct = any(k.endswith("(%)") for k in found)
+        if m:
+            value = _number(m.group(2)) * (-1 if m.group(1) == "-" else 1)
+        elif found:
+            value = next(iter(found.values()))
+        else:
+            continue
+        tokens = set(line_tokens(line))
+        norm = normalize(line)
+        if re.search(r"\bcrit\b", norm):  # « Score de crit. » de Forever
+            tokens.add("crit")
+        if "Dégâts et soins des sorts" in found:
+            tokens |= {"spell_power", "healing"}
+        if "DPS de l'arme" in found:
+            tokens, value = {"weapon_dps"}, found["DPS de l'arme"]
+        if "Armure" in found:
+            tokens = {"armor"}
+        for token in tokens:
+            key = token + ("%" if pct else "")
+            out[key] = out.get(key, 0) + value
+    return out
 
 
 def worn_slots(slot_type: str | None) -> tuple[str, ...]:

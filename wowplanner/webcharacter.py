@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from . import gear, proficiency, statsource
+from . import gear, gearcompare, proficiency, statsource
 from .armory import icon_url
 from .db import Character, Crafter, GuildRecipe
 from .gamedata import (
@@ -403,18 +403,44 @@ def armory_html(c: Character, spec: str | None, icons: dict[int, str], below: st
     )
 
 
-# Équipement fabricable : objets jusqu'à N niveaux au-dessus du perso (« bientôt »), au plus N par emplacement.
+# Équipement fabricable : objets jusqu'à N niveaux au-dessus du perso (« bientôt »), au plus N par emplacement
+# (les améliorations ne sont jamais coupées).
 GEAR_LEVEL_AHEAD = 5
 GEAR_PER_SLOT = 12
 GEAR_GROUP_LABELS = {"FINGER_1": "Anneaux", "TRINKET_1": "Bijoux", "MAIN_HAND": "Armes", "OFF_HAND": "Main gauche"}
+# Lignes d'infobulle comparées (pas l'enchantement ni le bonus d'ensemble de la pièce portée).
+GEAR_COMPARED_KINDS = ("stat", "effect", "armor", "weapon")
+# Emplacements cosmétiques : vides, ils ne font pas une « amélioration ».
+GEAR_COSMETIC_SLOTS = ("SHIRT", "TABARD")
+
+
+def _signed(value: float) -> str:
+    text = f"{abs(value):g}".replace(".", ",")
+    return ("+" if value > 0 else "−") + text
+
+
+def stat_gap_text(candidate: dict[str, float], worn: dict[str, float], top: list[str]) -> str:
+    """Écart brut candidat − porté sur les stats prioritaires de la spé, ex. « +12 Puissance des sorts · −10 Toucher »."""
+    parts = []
+    for token in top:
+        for key, unit in ((token, ""), (token + "%", " %")):
+            delta = candidate.get(key, 0) - worn.get(key, 0)
+            if delta:
+                parts.append(f"{_signed(round(delta, 2))}{unit} {gear.TOKENS[token][0] if token in gear.TOKENS else token}")
+    return " · ".join(parts)
 
 
 def crafted_gear_html(
     c: Character, recipes: list[GuildRecipe], crafters: dict[int, list[Crafter]], viewer_id: int | None,
-    top: list[str],
+    top: list[str], item_levels: dict[int, int] | None = None,
 ) -> str:
     """Objets que les persos du serveur savent fabriquer et que ce perso peut porter (classe, niveau), par
-    emplacement, avec l'objet porté pour comparer et qui sait le faire. Vide s'il n'y en a aucun."""
+    emplacement, comparés à l'objet porté (niveau d'objet, écart sur les stats prioritaires) avec qui sait le faire.
+
+    item_levels : niveau d'objet du catalogue local par id ; l'armurerie de Forever ne le donne pas pour l'équipement
+    porté. Niveau de la pièce portée inconnu : pas de badge ▲ (inconnu n'est pas une amélioration). Vide s'il n'y a
+    aucune pièce."""
+    item_levels = item_levels or {}
     equipped = {i["slot"]: i for i in c.equipment or []}
     groups: dict[str, list[tuple[GuildRecipe, int]]] = {}
     for recipe in recipes:
@@ -428,27 +454,59 @@ def crafted_gear_html(
     if not groups:
         return ""
 
-    def worn_ilvl(slot: str) -> int | None:
-        """Niveau d'objet le plus faible porté sur ces emplacements (0 : un emplacement est vide)."""
-        levels = [(equipped.get(s) or {}).get("ilvl") for s in proficiency.EQUIP_SLOTS_OF_GROUP.get(slot, (slot,))]
+    def ilvl_of(piece: dict) -> int | None:
+        """Niveau d'objet d'une pièce portée : celui de l'armurerie, sinon celui du catalogue local."""
+        level = piece.get("ilvl")
+        if isinstance(level, int) and level > 0:
+            return level
+        level = item_levels.get(piece.get("id"))
+        return level if isinstance(level, int) and level > 0 else None
+
+    def worn_state(slot: str) -> tuple[str, int | None, dict | None]:
+        """(état, niveau d'objet le plus faible porté, pièce la plus faible) du groupe d'emplacements.
+        États : unknown (équipement jamais lu), empty (un emplacement vide), known, ou partial (niveau inconnu)."""
         if not equipped:
-            return None
-        return min((lv or 0) for lv in levels)
+            return "unknown", None, None
+        pieces = [equipped.get(s) for s in proficiency.EQUIP_SLOTS_OF_GROUP.get(slot, (slot,))]
+        if any(p is None for p in pieces):
+            two_hand = (equipped.get("MAIN_HAND") or {}).get("two_hand")
+            if (slot == "OFF_HAND" and two_hand) or slot in GEAR_COSMETIC_SLOTS:
+                return "unknown", None, None  # main gauche prise par une arme à deux mains, chemise, tabard
+            return "empty", None, None
+        levels = [ilvl_of(p) for p in pieces]
+        if any(lv is None for lv in levels):
+            return "partial", None, pieces[levels.index(None)]
+        weakest = min(range(len(pieces)), key=lambda i: levels[i])
+        return "known", levels[weakest], pieces[weakest]
+
+    def line_tokens(text: str) -> set[str]:
+        """Jetons de priorité d'une ligne, « Score de crit. » de Forever compris (gear.line_tokens ne le voit pas)."""
+        return {k.rstrip("%") for k in gearcompare.priority_values([text])} | set(gear.line_tokens(text))
+
+    def values(lines: list) -> dict[str, float]:
+        return gearcompare.priority_values([t for k, t in lines or [] if k in GEAR_COMPARED_KINDS])
 
     html_groups, total = [], 0
     for slot in sorted(groups, key=lambda s: proficiency.SLOT_ORDER.index(s) if s in proficiency.SLOT_ORDER else 99):
-        worn = worn_ilvl(slot)
+        state, worn, weakest = worn_state(slot)
+        worn_values = values(weakest.get("lines")) if weakest else {}
         entries = []
         for recipe, from_level in groups[slot]:
             item = recipe.item or {}
-            tokens = {t for k, text in item.get("lines", []) if k == "stat" for t in gear.line_tokens(text)}
-            ilvl = item.get("ilvl")
-            up = worn is not None and isinstance(ilvl, int) and ilvl > worn
+            tokens = {t for k, text in item.get("lines", []) if k == "stat" for t in line_tokens(text)}
+            ilvl = item.get("ilvl") if isinstance(item.get("ilvl"), int) else None
+            up = state == "known" and ilvl is not None and ilvl > worn
+            empty = state == "empty"
+            low = state == "known" and ilvl is not None and ilvl <= worn
             later = bool(c.level and from_level > c.level)
-            entries.append((later, -(ilvl or 0), -len(tokens & set(top)), recipe, from_level, up))
-        entries.sort(key=lambda e: e[:3])
+            improve = up or empty
+            key = (not improve, later, not up, -(ilvl or 0), -len(tokens & set(top)))
+            entries.append((key, recipe, from_level, up, empty, low, later))
+        entries.sort(key=lambda e: e[0])
+        improvements = sum(1 for e in entries if e[3] or e[4])
+        shown = entries[:max(GEAR_PER_SLOT, improvements)]
         cards = []
-        for later, _, _, recipe, from_level, up in entries[:GEAR_PER_SLOT]:
+        for _, recipe, from_level, up, empty, low, later in shown:
             item = recipe.item or {}
             kind = proficiency.item_kind(item)
             color = QUALITY_COLORS.get(item.get("quality") or "", "inherit")
@@ -457,10 +515,15 @@ def crafted_gear_html(
                 meta.append(f"niv. d'objet {item['ilvl']}")
             meta.append(f"à partir du niveau {from_level}" if later else f"niv. {from_level}+")
             lines = "".join(
-                f'<div class="{esc(k)}{" prio" if k == "stat" and set(gear.line_tokens(text)) & set(top) else ""}">'
+                f'<div class="{esc(k)}{" prio" if k == "stat" and set(line_tokens(text)) & set(top) else ""}">'
                 f"{esc(text)}</div>"
                 for k, text in item.get("lines", []) if k in ("stat", "effect", "armor", "weapon")
             )
+            gap = ""
+            if state in ("known", "partial", "empty") and top:
+                gap_text = stat_gap_text(values(item.get("lines")), worn_values, top)
+                if gap_text:
+                    gap = f'<div class="gi-gap">{"apporte : " if empty else "vs porté : "}{esc(gap_text)}</div>'
             makers = crafters.get(recipe.id, [])
             mine = viewer_id is not None and any(m.user_id == viewer_id for m in makers)
             others = [m for m in makers if m.user_id != viewer_id]
@@ -470,22 +533,27 @@ def crafted_gear_html(
                 action = f' · <a class="order-link" href="/atelier?recette={recipe.id}">🛒 Commander</a>'
             elif mine:
                 action = " · tu sais le fabriquer"
-            badges = ('<span class="gbadge up">▲ mieux que l\'objet porté</span>' if up else "") + (
-                '<span class="gbadge later">bientôt</span>' if later else ""
+            badges = (
+                (f'<span class="gbadge up">▲ mieux que l\'objet porté ({worn} → {item.get("ilvl")})</span>' if up else "")
+                + ('<span class="gbadge empty">emplacement vide</span>' if empty else "")
+                + ('<span class="gbadge later">bientôt</span>' if later else "")
             )
+            classes = "gear-item" + (" later" if later else "") + (" low" if low else "")
             cards.append(
-                f'<div class="gear-item{" later" if later else ""}" data-up="{int(up)}">'
+                f'<div class="{classes}" data-up="{int(up or empty)}">'
                 f'<div class="gi-head"><b style="color:{color}">{esc(recipe.name)}</b>{badges}</div>'
                 f'<div class="gi-meta">{esc(" · ".join(m for m in meta if m))}</div>'
-                f'<div class="tip">{lines}</div><div class="gi-who">🔨 {who}{action}</div></div>'
+                f'<div class="tip">{lines}</div>{gap}<div class="gi-who">🔨 {who}{action}</div></div>'
             )
         total += len(cards)
         label = GEAR_GROUP_LABELS.get(slot) or gear.SLOT_LABELS.get(slot, slot)
         current = [equipped[s] for s in proficiency.EQUIP_SLOTS_OF_GROUP.get(slot, (slot,)) if s in equipped]
         worn_text = ", ".join(
-            f'{esc(i["name"])}' + (f' ({i["ilvl"]})' if i.get("ilvl") else "") for i in current
+            esc(i["name"]) + (f" ({ilvl_of(i)})" if ilvl_of(i) else "") for i in current
         ) or "rien"
-        more = len(entries) - GEAR_PER_SLOT
+        if state == "empty" and current:
+            worn_text += ", un emplacement vide"
+        more = len(entries) - len(shown)
         more_text = f'<p class="muted">… et {more} autre(s), de plus bas niveau.</p>' if more > 0 else ""
         html_groups.append(
             f'<div class="gear-group"><h4>{esc(label)} <small class="muted">· porté : {worn_text}</small></h4>'
@@ -496,13 +564,13 @@ def crafted_gear_html(
     return f"""<details class="fold big" data-keep id="equipement-fabricable"><summary><span>🛠️ Équipement fabricable par
 la guilde</span><span class="n">{total}</span></summary><div class="fold-body">
 <p class="muted">Objets que les persos du serveur savent fabriquer et qu'un {esc(class_label(c.wow_class))} peut porter
-{level}(armure, armes, bijoux), triés par niveau d'objet ; ★ les stats prioritaires de la spé. Les mailles et plaques
+{level}(armure, armes, bijoux). Par emplacement, d'abord ce qui améliore l'équipement porté (▲ niveau d'objet plus
+haut, ou emplacement vide), puis le reste par niveau d'objet ; les pièces pas meilleures que celle portée sont
+estompées. Bagues et bijoux : comparés à la plus faible des deux pièces portées. « vs porté » : écart brut sur les
+stats prioritaires de la spé (★), à juger soi-même (le niveau d'objet ne dit pas tout). Les mailles et plaques
 s'apprennent au niveau 40 ; certaines armes chez un maître d'armes.</p>
 <label class="gear-only"><input type="checkbox" id="gear-only-up"> Seulement ce qui améliore l'équipement porté</label>
 <div class="gear-groups">{"".join(html_groups)}</div></div></details>"""
-
-
-
 
 
 def reputations_html(c: Character) -> str:

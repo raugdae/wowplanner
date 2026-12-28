@@ -34,6 +34,7 @@ from .webcharacter import (
     roles_html,
     talents_html,
 )
+from .weblegacy import legacy_html
 from .webquests import hunt_banner, quests_section
 from .webrecipes import (
     recipes_by_family_html,
@@ -114,7 +115,8 @@ class GuildPages:
             character_id = int(request.match_info["id"])
         except ValueError:
             raise web.HTTPNotFound(text="Perso introuvable.") from None
-        character = next((c for c in self.site.db.guild_characters(gid) if c.id == character_id), None)
+        guild_characters = self.site.db.guild_characters(gid)
+        character = next((c for c in guild_characters if c.id == character_id), None)
         if character is None:
             raise web.HTTPNotFound(text="Perso introuvable.")
 
@@ -172,7 +174,10 @@ class GuildPages:
         viewer = _VIEWER.get()
         viewer_id = int(viewer.user["id"]) if viewer is not None and viewer.user else None
         top_stats = list(gear.PRIORITIES[spec_key][2][:3]) if spec_key in gear.PRIORITIES else []
-        gear_block = crafted_gear_html(character, all_recipes, self.site.db.recipe_crafters(gid), viewer_id, top_stats)
+        worn_catalog = self.site.db.ah_items_map({i.get("id") for i in character.equipment or []})
+        item_levels = {i: r["level"] for i, r in worn_catalog.items() if r["level"]}
+        gear_block = crafted_gear_html(character, all_recipes, self.site.db.recipe_crafters(gid), viewer_id, top_stats,
+                                       item_levels)
         tabs = []
         if armory:
             tabs.append(("equipement", "⚔️ Équipement et talents", armory))
@@ -187,6 +192,13 @@ class GuildPages:
         if reputations:
             tabs.append(("reputation", f'🏅 Réputation<span class="n">{len(character.reputations or [])}</span>',
                          reputations))
+        # Hauts faits d'héritage : tous les persos du même membre (même id Discord), comptés une fois.
+        legacy_points, legacy = legacy_html(
+            [c for c in guild_characters if c.user_id == character.user_id],
+            self.site.db.member_achievements(character.user_id), *self.site.db.achievement_catalog(),
+        )
+        if legacy:
+            tabs.append(("heritage", f'🏆 Héritage<span class="n">{legacy_points}</span>', legacy))
         body = f"""
 {top}
 {page_tabs(tabs, "Fiche du perso")}"""

@@ -44,6 +44,7 @@ CHARACTER_ENDPOINTS = (
     "/specializations",
     "/character-media",
     "/reputations",
+    "/achievements",
 )
 
 
@@ -206,6 +207,21 @@ class ArmoryClient:
         """Arbre d'une spé : talents, positions dans la grille, rangs et descriptions."""
         return await self.get(f"/data/wow/talent-tree/{tree_id}/playable-specialization/{spec_id}", "static-forever")
 
+    async def achievement_index(self) -> dict[str, Any]:
+        """Liste des hauts faits de Forever (id et nom), voir parse_achievement."""
+        return await self.get("/data/wow/achievement/index", "static-forever")
+
+    async def achievement(self, achievement_id: int) -> dict[str, Any]:
+        """Détail d'un haut fait : catégorie, description, critères (avec leurs montants visés), récompense."""
+        return await self.get(f"/data/wow/achievement/{achievement_id}", "static-forever")
+
+    async def achievement_category_index(self) -> dict[str, Any]:
+        return await self.get("/data/wow/achievement-category/index", "static-forever")
+
+    async def achievement_category(self, category_id: int) -> dict[str, Any]:
+        """Catégorie de hauts faits : nom, catégorie parente, ordre d'affichage, hauts faits."""
+        return await self.get(f"/data/wow/achievement-category/{category_id}", "static-forever")
+
     async def spell_icon(self, spell_id: int, name: str = "") -> str | None:
         return (await self.spell_media(spell_id, name))[0]
 
@@ -279,11 +295,14 @@ class ArmoryClient:
             except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError):
                 return None
 
-        profile, statistics, equipment, professions, specializations, media, reputations = await asyncio.gather(
+        (profile, statistics, equipment, professions, specializations, media, reputations,
+         achievements) = await asyncio.gather(
             self.character(name), part("/statistics"), part("/equipment"),
             part("/professions"), part("/specializations"), part("/character-media"), part("/reputations"),
+            part("/achievements"),
         )
-        result = ArmorySheet(profile, statistics, equipment, professions, specializations, media, reputations)
+        result = ArmorySheet(profile, statistics, equipment, professions, specializations, media, reputations,
+                             achievements)
         self._cache[slug] = (time.monotonic(), result)
         return result
 
@@ -299,6 +318,12 @@ class ArmorySheet:
     specializations: dict[str, Any] | None = None
     media: dict[str, Any] | None = None
     reputations: dict[str, Any] | None = None
+    achievements: dict[str, Any] | None = None
+
+    @property
+    def achievement_list(self) -> list[dict[str, Any]] | None:
+        """Hauts faits du perso, voir parse_character_achievements. None si la ressource n'a pas pu être lue."""
+        return None if self.achievements is None else parse_character_achievements(self.achievements)
 
     @property
     def full_name(self) -> str:
@@ -617,3 +642,95 @@ def parse_item(data: dict[str, Any]) -> dict[str, Any]:
         "req_level": required,
         "ilvl": number(data.get("level"), p.get("level")),
     }
+
+
+# ------------------------------------------------------------------ hauts faits d'héritage
+#
+# Forever n'a que ses propres hauts faits (176 en décembre 2026), presque tous « Vous gagnez 1 point d'héritage » et
+# partagés sur le compte de jeu. L'API ne donne aucun total de points (points et total_points valent 0) : un point
+# par haut fait obtenu dont la récompense parle d'héritage. Les explorations de zone (sans récompense) ne sont que
+# des étapes des hauts faits d'exploration.
+# Deux séries presque identiques (mêmes noms, critères différents) : la seconde (ids 63969 et plus) est très
+# probablement celle du mode Hardcore (voir weblegacy).
+SECOND_SERIES_FIRST_ID = 63969
+
+
+def _text(value: Any) -> str | None:
+    return value.strip() or None if isinstance(value, str) else None
+
+
+def parse_achievement_category(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Catégorie depuis /data/wow/achievement-category/{id} : {"id", "name", "parent_id", "position"}."""
+    if not isinstance(data.get("id"), int):
+        return None
+    parent = (data.get("parent_category") or {}).get("id")
+    order = data.get("display_order")
+    return {
+        "id": data["id"], "name": _text(data.get("name")), "parent_id": parent if isinstance(parent, int) else None,
+        "position": order if isinstance(order, int) else 0,
+    }
+
+
+def parse_achievement(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Haut fait depuis /data/wow/achievement/{id}, réduit à ce qu'affiche le site :
+    {"id", "name", "category_id", "description", "reward", "legacy" (rapporte un point d'héritage), "series"
+    (1 ou 2 pour ceux qui rapportent un point, 0 sinon), "position", "criteria": {"id", "description", "amount",
+    "operator" (AND, COMPLETE_AT_LEAST… ou None), "children": [{"id", "description", "amount", "achievement_id",
+    "faction" (HORDE / ALLIANCE ou None)}]}}."""
+    if not isinstance(data.get("id"), int) or not _text(data.get("name")):
+        return None
+    reward = _text(data.get("reward_description"))
+    legacy = bool(reward and "héritage" in reward.lower())
+    criteria = data.get("criteria") or {}
+    children = []
+    for c in criteria.get("child_criteria") or []:
+        if not isinstance(c.get("id"), int):
+            continue
+        sub = (c.get("achievement") or {}).get("id")
+        children.append({
+            "id": c["id"], "description": _text(c.get("description")),
+            "amount": c.get("amount") if isinstance(c.get("amount"), int) else 0,
+            "achievement_id": sub if isinstance(sub, int) else None,
+            "faction": (c.get("faction") or {}).get("type"),
+        })
+    category = (data.get("category") or {}).get("id")
+    order = data.get("display_order")
+    return {
+        "id": data["id"], "name": _text(data["name"]),
+        "category_id": category if isinstance(category, int) else None,
+        "description": _text(data.get("description")), "reward": reward, "legacy": legacy,
+        "series": (2 if data["id"] >= SECOND_SERIES_FIRST_ID else 1) if legacy else 0,
+        "position": order if isinstance(order, int) else 0,
+        "criteria": {
+            "id": criteria.get("id"), "description": _text(criteria.get("description")),
+            "amount": criteria.get("amount") if isinstance(criteria.get("amount"), int) else 0,
+            "operator": (criteria.get("operator") or {}).get("type"), "children": children,
+        },
+    }
+
+
+def parse_character_achievements(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """Hauts faits d'un perso depuis /profile/wow/character/{slug}/achievements : obtenus et en cours.
+    [{"id", "completed_at" (timestamp unix en secondes, ou None), "done" (critères du perso remplis),
+    "amount", "children": [[id critère, montant, rempli], …]}]. Les noms (en anglais ici) viennent du catalogue."""
+    out = []
+    for a in data.get("achievements") or []:
+        aid = a.get("id") if isinstance(a.get("id"), int) else (a.get("achievement") or {}).get("id")
+        if not isinstance(aid, int):
+            continue
+        stamp = a.get("completed_timestamp")
+        criteria = a.get("criteria") or {}
+        children = []
+        for c in criteria.get("child_criteria") or []:
+            if isinstance(c.get("id"), int):
+                amount = c.get("amount")
+                children.append([c["id"], amount if isinstance(amount, (int, float)) else 0, bool(c.get("is_completed"))])
+        amount = criteria.get("amount")
+        out.append({
+            "id": aid,
+            "completed_at": int(stamp // 1000) if isinstance(stamp, (int, float)) and stamp > 0 else None,
+            "done": bool(criteria.get("is_completed")),
+            "amount": amount if isinstance(amount, (int, float)) else 0,
+            "children": children,
+        })
+    return out

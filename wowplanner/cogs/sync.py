@@ -116,6 +116,17 @@ class SyncCog(commands.Cog):
         # La nuit, rien à faire tant que les arbres ont moins d'une semaine.
         return (WARN, "aucun arbre reçu, anciens gardés") if full else (OK, "déjà à jour (relus chaque semaine)")
 
+    async def _achievements(self, full: bool) -> StepResult:
+        armory = self._armory
+        if armory is None:
+            return SKIP, NO_ARMORY
+        count = await armory.fetch_achievement_catalog(force=full)
+        if count:
+            return OK, f"{count} haut(s) fait(s)"
+        if full or self.bot.db.achievement_catalog_age() is None:
+            return WARN, "catalogue non reçu, ancien gardé"
+        return OK, "déjà à jour (relu chaque semaine)"
+
     async def _characters(self, full: bool) -> StepResult:
         self._char_report = None
         armory = self._armory
@@ -407,6 +418,7 @@ class SyncCog(commands.Cog):
             ("Donjons et raids (wiki)", self._instances),
             ("Priorités de stats (stillsixty)", self._stats),
             ("Arbres de talents (Blizzard)", self._talents),
+            ("Hauts faits d'héritage : catalogue (Blizzard)", self._achievements),
             ("Persos : métiers, recettes, équipement, talents (armurerie)", self._characters),
             ("Nettoyage des persos Discord introuvables", self._cleanup),
             ("Détails des recettes (Blizzard)", self._recipes),

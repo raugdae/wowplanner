@@ -453,6 +453,38 @@ CREATE TABLE IF NOT EXISTS combat_run_levels (
 ) WITHOUT ROWID;
 -- Commissions d'artisan (réputation Administration commerciale d'Azeroth, voir commerce.py) : API Blizzard, objet
 -- demandé retrouvé par son nom ; quantité (et objet exact) relevés en jeu par l'addon (target_seen = 1).
+-- Hauts faits de Forever (données de jeu, voir armory.parse_achievement), relus chaque semaine comme les talents.
+CREATE TABLE IF NOT EXISTS achievement_categories (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT,
+    parent_id  INTEGER,
+    position   INTEGER NOT NULL DEFAULT 0,
+    fetched_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS achievements (
+    id          INTEGER PRIMARY KEY,
+    category_id INTEGER,
+    name        TEXT    NOT NULL,
+    description TEXT,
+    reward      TEXT,
+    legacy      INTEGER NOT NULL DEFAULT 0,  -- rapporte un point d'héritage
+    series      INTEGER NOT NULL DEFAULT 0,  -- 1 ou 2 (deux séries presque identiques), 0 : sans point
+    position    INTEGER NOT NULL DEFAULT 0,
+    icon        TEXT,
+    criteria    TEXT,                        -- JSON : critères et montants visés
+    fetched_at  INTEGER NOT NULL
+);
+-- Hauts faits d'un perso (armurerie, /achievements) : obtenus (date) et en cours (critères, JSON), remplacés à
+-- chaque lecture.
+CREATE TABLE IF NOT EXISTS character_achievements (
+    character_id   INTEGER NOT NULL REFERENCES characters (id) ON DELETE CASCADE,
+    achievement_id INTEGER NOT NULL,
+    completed_at   INTEGER,
+    done           INTEGER NOT NULL DEFAULT 0,  -- critères remplis par ce perso (le haut fait vaut pour le compte)
+    progress       TEXT,                        -- JSON : {"amount", "children": [[critère, montant, rempli], …]}
+    PRIMARY KEY (character_id, achievement_id)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS commerce_writs (
     item_id     INTEGER PRIMARY KEY,
     quest_id    INTEGER,
@@ -1054,6 +1086,81 @@ class Database:
         """Secondes depuis la dernière récupération des arbres, None s'il n'y en a pas."""
         row = self.conn.execute("SELECT MIN(fetched_at) AS t FROM talent_trees").fetchone()
         return time.time() - row["t"] if row and row["t"] else None
+
+    # ------------------------------------------------------------ hauts faits
+
+    def replace_achievement_catalog(self, categories: list[dict], achievements: list[dict]) -> None:
+        """Remplace le catalogue des hauts faits, voir armory.parse_achievement_category / parse_achievement
+        (champ "icon" en plus)."""
+        now = int(time.time())
+        with self.conn:
+            self.conn.execute("DELETE FROM achievement_categories")
+            self.conn.execute("DELETE FROM achievements")
+            self.conn.executemany(
+                "INSERT OR REPLACE INTO achievement_categories (id, name, parent_id, position, fetched_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                [(c["id"], c.get("name"), c.get("parent_id"), c.get("position") or 0, now) for c in categories],
+            )
+            self.conn.executemany(
+                """INSERT OR REPLACE INTO achievements (id, category_id, name, description, reward, legacy, series,
+                                                       position, icon, criteria, fetched_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                [(a["id"], a.get("category_id"), a["name"], a.get("description"), a.get("reward"),
+                  int(bool(a.get("legacy"))), a.get("series") or 0, a.get("position") or 0, a.get("icon"),
+                  json.dumps(a.get("criteria"), ensure_ascii=False) if a.get("criteria") is not None else None, now)
+                 for a in achievements],
+            )
+
+    def achievement_catalog_age(self) -> float | None:
+        """Secondes depuis la dernière lecture du catalogue des hauts faits, None s'il est vide."""
+        row = self.conn.execute("SELECT MIN(fetched_at) AS t FROM achievements").fetchone()
+        return time.time() - row["t"] if row and row["t"] else None
+
+    def achievement_catalog(self) -> tuple[list[dict], list[dict]]:
+        """(catégories, hauts faits), dans l'ordre du jeu ; mêmes champs que replace_achievement_catalog."""
+        categories = [dict(r) for r in self.conn.execute(
+            "SELECT id, name, parent_id, position FROM achievement_categories ORDER BY position, id")]
+        achievements = []
+        for r in self.conn.execute(
+            """SELECT id, category_id, name, description, reward, legacy, series, position, icon, criteria
+               FROM achievements ORDER BY position, id"""
+        ):
+            a = dict(r)
+            a["legacy"] = bool(a["legacy"])
+            a["criteria"] = json.loads(a["criteria"]) if a["criteria"] else None
+            achievements.append(a)
+        return categories, achievements
+
+    def replace_character_achievements(self, character_id: int, achievements: list[dict]) -> None:
+        """Remplace les hauts faits du perso, voir armory.parse_character_achievements."""
+        with self.conn:
+            self.conn.execute("DELETE FROM character_achievements WHERE character_id = ?", (character_id,))
+            self.conn.executemany(
+                """INSERT OR REPLACE INTO character_achievements (character_id, achievement_id, completed_at, done,
+                                                                 progress) VALUES (?, ?, ?, ?, ?)""",
+                [(character_id, a["id"], a.get("completed_at"), int(bool(a.get("done"))),
+                  json.dumps({"amount": a.get("amount") or 0, "children": a.get("children") or []}))
+                 for a in achievements],
+            )
+
+    def member_achievements(self, user_id: int) -> list[dict]:
+        """Hauts faits de tous les persos d'un membre (lien par l'id Discord) : une ligne par perso et haut fait,
+        {"character_id", "character_name", "wow_class", "achievement_id", "completed_at", "done", "progress"}.
+        Le regroupement (un haut fait compté une fois) se fait dans weblegacy.merge_member_achievements."""
+        rows = self.conn.execute(
+            """SELECT c.id AS character_id, c.name AS character_name, c.wow_class, a.achievement_id, a.completed_at,
+                      a.done, a.progress
+               FROM character_achievements a JOIN characters c ON c.id = a.character_id
+               WHERE c.user_id = ? ORDER BY c.id""",
+            (user_id,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["done"] = bool(d["done"])
+            d["progress"] = json.loads(d["progress"]) if d["progress"] else {}
+            out.append(d)
+        return out
 
     def all_characters(self) -> list[Character]:
         return self._load_characters(self.conn.execute("SELECT * FROM characters ORDER BY id").fetchall())
@@ -2476,3 +2583,4 @@ class Database:
             if url:
                 found[spell_id] = url
         return found
+
