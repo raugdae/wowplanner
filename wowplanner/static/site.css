@@ -824,9 +824,8 @@ body:has(.combat) .stip { border-radius:0; }  /* pages des journaux : design car
 .lg-head { margin-bottom:10px; }
 .lg-total { font-size:18px; margin-bottom:4px; }
 .lg-total b { font-size:28px; color:var(--accent); font-variant-numeric:tabular-nums; }
-.lg-root { margin:18px 0 8px; }
-.lg-root h3 { margin:0 0 8px; border-bottom:1px solid var(--line); padding-bottom:4px; }
-.lg-root h3 .n, .lg-cat .n { margin-left:6px; font-size:12px; font-weight:600; color:var(--muted); font-variant-numeric:tabular-nums; }
+.lg-root { margin:12px 0 4px; }
+.lg-cat .n { margin-left:6px; font-size:12px; font-weight:600; color:var(--muted); font-variant-numeric:tabular-nums; }
 .lg-cat { margin:0 0 12px; }
 .lg-cat h4, .lg-cat summary { margin:0 0 6px; font-size:14px; color:var(--accent); cursor:default; }
 details.lg-cat summary { cursor:pointer; }

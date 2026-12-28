@@ -139,15 +139,18 @@ def _tile(a: dict[str, Any], m: dict[str, Any] | None, nested: bool = False) -> 
 def _criteria_list(a: dict[str, Any], m: dict[str, Any] | None, mine: dict[int, tuple[float, bool]]) -> str:
     """Critères d'un haut fait (sous-zones, donjons, boss, réputations…), cochés ou non pour le membre."""
     finished = bool(m and "completed_at" in m)
-    items = []
+    entries = []
     for k in (a.get("criteria") or {}).get("children") or []:
         amount, done = mine.get(k["id"], (0.0, False))
         done = done or finished
         target = k.get("amount") or 0
+        ratio = 1.0 if done else (min(amount, target) / target if target > 1 else 0.0)
         count = (f' <small class="muted">{int(min(amount, target)) if not done else int(target)} / {int(target)}'
                  '</small>' if target > 1 else "")
-        items.append(f'<li class="{"ok" if done else "no"}">{"✓" if done else "○"} '
-                     f'{esc(k.get("description") or "?")}{count}</li>')
+        entries.append(((done, ratio), f'<li class="{"ok" if done else "no"}">{"✓" if done else "○"} '
+                                       f'{esc(k.get("description") or "?")}{count}</li>'))
+    entries.sort(key=lambda e: e[0])  # tri stable : à égalité, l'ordre du jeu
+    items = [html for _, html in entries]
     return f'<ul class="lg-crit">{"".join(items)}</ul>' if items else ""
 
 
@@ -186,6 +189,19 @@ def _state(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[i
     return {**(m or {}), "progress": (float(done), float(total))}
 
 
+def sort_by_progress(items: list[dict[str, Any]], catalog: dict[int, dict[str, Any]],
+                     merged: dict[int, dict]) -> list[dict[str, Any]]:
+    """Le moins avancé d'abord (pas commencés, puis par avancement croissant), terminés à la fin ; à égalité, l'ordre
+    du jeu (tri stable)."""
+    def key(a: dict[str, Any]) -> tuple[bool, float]:
+        m = _state(a, catalog, merged)
+        if m and "completed_at" in m:
+            return True, 1.0
+        done, target = (m or {}).get("progress") or (0.0, 0.0)
+        return False, (done / target if target else 0.0)
+    return sorted(items, key=key)
+
+
 def _row(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[int, dict],
          criteria: dict[int, dict[int, tuple[float, bool]]], depth: int = 0) -> str:
     """Tuile d'un haut fait. S'il a des étapes (autres hauts faits) ou plusieurs critères, un clic la déplie : les
@@ -196,13 +212,20 @@ def _row(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[int
     linked = _linked(a, catalog)
     inner = ""
     if linked and depth < 5:
-        inner = '<ul class="lg-list">' + "".join(_row(c, catalog, merged, criteria, depth + 1) for c in linked) + "</ul>"
+        inner = '<ul class="lg-list">' + "".join(_row(c, catalog, merged, criteria, depth + 1)
+                                              for c in sort_by_progress(linked, catalog, merged)) + "</ul>"
     elif len(kids) > 1:
         inner = _criteria_list(a, m, criteria.get(a["id"]) or {})
     if not inner:
         return f'<li class="lg-{state}"><div class="lg-tile">{tile}</div></li>'
     return (f'<li class="lg-{state}"><details class="lg-more"><summary class="lg-tile">{tile}</summary>'
             f'<div class="lg-kids">{inner}</div></details></li>')
+
+
+def _section(title: str, counter: str, body: str) -> str:
+    """Grande section (Classes, Artisanat, Aventure…) repliée par défaut, pour ne pas noyer la page."""
+    return (f'<details class="fold big lg-root" data-keep><summary><span>{esc(title)}</span>'
+            f'<span class="n">{esc(counter)}</span></summary><div class="fold-body">{body}</div></details>')
 
 
 def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
@@ -248,7 +271,7 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
         if not items:
             return ""
         got, total = count(items)
-        rows_html = "".join(_row(a, catalog, merged, criteria) for a in items)
+        rows_html = "".join(_row(a, catalog, merged, criteria) for a in sort_by_progress(items, catalog, merged))
         head = f'{esc(title)} <span class="n">{got}/{total}</span>'
         if not any(a.get("legacy") for a in items):  # sans point d'héritage : replié
             return f'<details class="lg-cat"><summary>{head}</summary><ul class="lg-list">{rows_html}</ul></details>'
@@ -268,11 +291,11 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
         everything = [a for cid in [root["id"], *(s["id"] for s in children.get(root["id"], []))]
                       for a in by_category.get(cid, [])]
         got, total = count(everything)
-        sections.append(f'<section class="lg-root"><h3>{esc(root.get("name") or "Divers")} '
-                        f'<span class="n">{got}/{total}</span></h3>{"".join(parts)}</section>')
+        sections.append(_section(root.get("name") or "Divers", f"{got}/{total}", "".join(parts)))
     rest = [a for cid, items in by_category.items() if cid not in placed for a in items]
     if rest:
-        sections.append(f'<section class="lg-root">{block("Autres", rest)}</section>')
+        got, total = count(rest)
+        sections.append(_section("Autres", f"{got}/{total}", block("Autres", rest)))
 
     possible = sum(1 for a in achievements if a.get("legacy") and visible(a))
     counted = sorted({(r["character_id"], r["character_name"], r["wow_class"]) for r in rows}, key=lambda t: t[0])

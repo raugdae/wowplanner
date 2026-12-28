@@ -212,3 +212,18 @@ def test_nested_tiles(tmp_path):
     parent_tile = html[start:html.index('<div class="lg-kids">', start)]
     assert "0 / 1" in parent_tile and "pas commencé" not in parent_tile
     db.close()
+
+
+def test_sort_by_progress():
+    """Le moins avancé d'abord, terminés à la fin, l'ordre du jeu à égalité ; critères non remplis avant les remplis."""
+    from wowplanner.weblegacy import _criteria_list, sort_by_progress
+
+    items = [{"id": i, "criteria": {}} for i in (1, 2, 3, 4, 5)]
+    merged = {1: {"completed_at": 1}, 2: {"progress": (13.0, 15.0)}, 3: {"progress": (1.0, 3.0)},
+              5: {"progress": (6.0, 16.0)}}
+    assert [a["id"] for a in sort_by_progress(items, {}, merged)] == [4, 3, 5, 2, 1]
+    a = {"criteria": {"children": [{"id": 1, "description": "Fait", "amount": 1},
+                                   {"id": 2, "description": "Rep", "amount": 100},
+                                   {"id": 3, "description": "Rien", "amount": 1}]}}
+    html = _criteria_list(a, None, {1: (1.0, True), 2: (50.0, False)})
+    assert html.index("Rien") < html.index("Rep") < html.index("Fait")
