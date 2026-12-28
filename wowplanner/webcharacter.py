@@ -419,15 +419,42 @@ def _signed(value: float) -> str:
     return ("+" if value > 0 else "−") + text
 
 
-def stat_gap_text(candidate: dict[str, float], worn: dict[str, float], top: list[str]) -> str:
-    """Écart brut candidat − porté sur les stats prioritaires de la spé, ex. « +12 Puissance des sorts · −10 Toucher »."""
-    parts = []
+def stat_gaps(candidate: dict[str, float], worn: dict[str, float], top: list[str]) -> list[tuple[float, str, bool]]:
+    """Écart brut candidat − porté, stat par stat (gains et pertes) : [(écart, texte, prioritaire)], d'abord les stats
+    prioritaires de la spé dans leur ordre, puis les autres, gains d'abord. Ex. (12.0, "+12 Puissance des sorts", True)."""
+    def label(token: str) -> str:
+        return gear.TOKENS[token][0] if token in gear.TOKENS else token
+
+    def gap(token: str, pct: bool) -> float:
+        key = token + ("%" if pct else "")
+        return round(candidate.get(key, 0) - worn.get(key, 0), 2)
+
+    prio, others = [], []
     for token in top:
-        for key, unit in ((token, ""), (token + "%", " %")):
-            delta = candidate.get(key, 0) - worn.get(key, 0)
+        for pct in (False, True):
+            delta = gap(token, pct)
             if delta:
-                parts.append(f"{_signed(round(delta, 2))}{unit} {gear.TOKENS[token][0] if token in gear.TOKENS else token}")
-    return " · ".join(parts)
+                prio.append((delta, f"{_signed(delta)}{' %' if pct else ''} {label(token)}", True))
+    seen = {k.rstrip("%") for k in (*candidate, *worn)} - set(top)
+    for token in sorted(seen, key=lambda t: list(gear.TOKENS).index(t) if t in gear.TOKENS else 99):
+        for pct in (False, True):
+            delta = gap(token, pct)
+            if delta:
+                others.append((delta, f"{_signed(delta)}{' %' if pct else ''} {label(token)}", False))
+    others.sort(key=lambda g: g[0] < 0)  # gains d'abord, ordre des stats gardé à l'intérieur
+    return prio + others
+
+
+def stat_gap_text(candidate: dict[str, float], worn: dict[str, float], top: list[str]) -> str:
+    """Écart en texte, ex. « ★ +12 Puissance des sorts · ★ −10 Toucher · +8 Endurance · −6 Esprit »."""
+    return " · ".join(("★ " if p else "") + text for _, text, p in stat_gaps(candidate, worn, top))
+
+
+def stat_gap_html(candidate: dict[str, float], worn: dict[str, float], top: list[str]) -> str:
+    """Écart en HTML : gains en vert, pertes en rouge, stats prioritaires de la spé marquées ★ et en tête."""
+    return " · ".join(
+        f'<span class="{"plus" if delta > 0 else "minus"}{" prio" if p else ""}">{"★ " if p else ""}{esc(text)}</span>'
+        for delta, text, p in stat_gaps(candidate, worn, top))
 
 
 def crafted_gear_html(
@@ -442,11 +469,19 @@ def crafted_gear_html(
     aucune pièce."""
     item_levels = item_levels or {}
     equipped = {i["slot"]: i for i in c.equipment or []}
+    # Son type d'armure (et celui qu'il portera bientôt : mailles ou plaques au niveau 40), pas les plus légers qu'il
+    # peut aussi porter (du tissu pour un voleur) ; les capes sont du tissu pour tout le monde.
+    armors = {proficiency.main_armor(c.wow_class, c.level),
+              proficiency.main_armor(c.wow_class, c.level + GEAR_LEVEL_AHEAD if c.level else None)}
     groups: dict[str, list[tuple[GuildRecipe, int]]] = {}
     for recipe in recipes:
         item = recipe.item
         from_level = proficiency.usable_from(c.wow_class, item)
         if from_level is None or (c.level and from_level > c.level + GEAR_LEVEL_AHEAD):
+            continue
+        kind = proficiency.item_kind(item)
+        if kind and kind[0] == proficiency.ARMOR_CLASS and kind[1] in proficiency.ARMOR_TIERS \
+                and (item or {}).get("slot") != "CLOAK" and kind[1] not in armors:
             continue
         slots = proficiency.EQUIP_SLOTS.get((item or {}).get("slot") or "")
         if slots:
@@ -520,10 +555,10 @@ def crafted_gear_html(
                 for k, text in item.get("lines", []) if k in ("stat", "effect", "armor", "weapon")
             )
             gap = ""
-            if state in ("known", "partial", "empty") and top:
-                gap_text = stat_gap_text(values(item.get("lines")), worn_values, top)
-                if gap_text:
-                    gap = f'<div class="gi-gap">{"apporte : " if empty else "vs porté : "}{esc(gap_text)}</div>'
+            if state in ("known", "partial", "empty"):
+                gap_html = stat_gap_html(values(item.get("lines")), worn_values, top)
+                if gap_html:
+                    gap = f'<div class="gi-gap">{"apporte : " if empty else "vs porté : "}{gap_html}</div>'
             makers = crafters.get(recipe.id, [])
             mine = viewer_id is not None and any(m.user_id == viewer_id for m in makers)
             others = [m for m in makers if m.user_id != viewer_id]
@@ -561,13 +596,15 @@ def crafted_gear_html(
         )
 
     level = f"jusqu'au niveau {c.level + GEAR_LEVEL_AHEAD} " if c.level else ""
+    armor_text = ", ".join(proficiency.ARMOR_LABELS[a].lower() for a in proficiency.ARMOR_TIERS if a in armors) or "?"
     return f"""<details class="fold big" data-keep id="equipement-fabricable"><summary><span>🛠️ Équipement fabricable par
 la guilde</span><span class="n">{total}</span></summary><div class="fold-body">
 <p class="muted">Objets que les persos du serveur savent fabriquer et qu'un {esc(class_label(c.wow_class))} peut porter
-{level}(armure, armes, bijoux). Par emplacement, d'abord ce qui améliore l'équipement porté (▲ niveau d'objet plus
+{level}(armes, bijoux, et armure de son type : {esc(armor_text)}). Par emplacement, d'abord ce qui améliore l'équipement porté (▲ niveau d'objet plus
 haut, ou emplacement vide), puis le reste par niveau d'objet ; les pièces pas meilleures que celle portée sont
 estompées. Bagues et bijoux : comparés à la plus faible des deux pièces portées. « vs porté » : écart brut sur les
-stats prioritaires de la spé (★), à juger soi-même (le niveau d'objet ne dit pas tout). Les mailles et plaques
+stats, gains en vert et pertes en rouge, celles prioritaires pour la spé d'abord (★), à juger soi-même (le niveau
+d'objet ne dit pas tout). Les mailles et plaques
 s'apprennent au niveau 40 ; certaines armes chez un maître d'armes.</p>
 <label class="gear-only"><input type="checkbox" id="gear-only-up"> Seulement ce qui améliore l'équipement porté</label>
 <div class="gear-groups">{"".join(html_groups)}</div></div></details>"""

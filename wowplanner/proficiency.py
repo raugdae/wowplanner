@@ -127,6 +127,18 @@ def usable_from(wow_class: str, item: dict[str, Any] | None) -> int | None:
     return max(level, required) if isinstance(required, int) else level
 
 
+# Types d'armure du plus léger au plus lourd ; une classe porte en principe le plus lourd qu'elle sait porter.
+ARMOR_TIERS = (CLOTH, LEATHER, MAIL, PLATE)
+
+
+def main_armor(wow_class: str, level: int | None) -> int | None:
+    """Type d'armure le plus lourd que la classe porte à ce niveau (sans niveau : au niveau maximum), None si
+    classe inconnue. Les mailles et plaques s'apprennent au niveau 40."""
+    known = CLASS_ARMOR.get(wow_class, {})
+    tiers = [t for t in ARMOR_TIERS if t in known and (level is None or known[t] <= level)]
+    return tiers[-1] if tiers else None
+
+
 # Emplacement d'objet (inventory_type de Blizzard) → emplacements du perso (voir gear.parse_equipment).
 EQUIP_SLOTS: dict[str, tuple[str, ...]] = {
     "HEAD": ("HEAD",), "NECK": ("NECK",), "SHOULDER": ("SHOULDER",), "CLOAK": ("BACK",), "CHEST": ("CHEST",),

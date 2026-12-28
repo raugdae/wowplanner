@@ -399,11 +399,14 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   ses **talents** comme dans le jeu (les trois arbres, icônes, rangs, infobulle au survol ou au toucher, double
   spé). Les arbres sont récupérés une fois par semaine auprès de Blizzard, les talents du perso à chaque synchro ;
   et, en dépliant **« Équipement fabricable par la guilde »**, les objets que les persos du serveur savent fabriquer
-  et que ce perso peut porter : type d'armure et d'arme de sa classe, niveau requis (jusqu'à 5 niveaux au-dessus du
+  et que ce perso peut porter : armes de sa classe, armure de son type seulement (le plus lourd qu'il porte à son
+  niveau, et celui qu'il portera bientôt : pas de tissu pour un voleur, mais les capes, en tissu pour tous,
+  `proficiency.main_armor`), niveau requis (jusqu'à 5 niveaux au-dessus du
   sien, marqués « bientôt »), par emplacement, avec l'objet porté pour comparer : ▲ quand le niveau d'objet est
   meilleur (celui de la pièce portée vient du catalogue des objets, l'armurerie de Forever ne le donne pas ; inconnu :
   pas de ▲), « emplacement vide » pour une bague, un bijou ou une main gauche manquants, écart de stats avec la pièce
-  portée sur les stats prioritaires de sa spé ; les améliorations d'abord, les pièces plus faibles estompées, case
+  portée, gains en vert et pertes en rouge, les stats prioritaires de sa spé d'abord (★) puis les autres
+  (`webcharacter.stat_gaps`) ; les améliorations d'abord, les pièces plus faibles estompées, case
   « seulement les améliorations » ; qui sait le fabriquer et un lien pour le commander. Les règles par classe sont dans `wowplanner/proficiency.py` : armes d'après les maîtres d'armes
   de Forever (nouveau : haches à une main pour le Voleur, armes d'hast pour le Druide) ; armures comme dans Classic
   (mailles au niveau 40 pour Chasseur et Chaman, plaques au niveau 40 pour Guerrier et Paladin), rien d'autre

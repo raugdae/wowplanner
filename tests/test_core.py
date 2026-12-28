@@ -2133,6 +2133,8 @@ def test_crafted_gear_on_character_page(tmp_path):
         recipe(5, "Dague de cuivre", 2, 15, "WEAPON", 8, 11),
         recipe(6, "Baguette magique", 2, 19, "RANGEDRIGHT", 10, 15),
         GuildRecipe(7, "Élixir de mangouste", [], ["Alice"], item={"class": 0, "slot": "NON_EQUIP", "lines": []}),
+        recipe(8, "Cape de laine", 4, 1, "CLOAK", 15, 20, ["+3 Endurance"]),
+        recipe(9, "Gilet en cuir", 4, 2, "CHEST", 20, 25, ["+4 Agilité"]),
     ]
     warrior = Character(1, 10, "Grom", "guerrier", "orc", "dps", level=38,
                         equipment=[{"slot": "CHEST", "name": "Vieille cotte", "ilvl": 20, "lines": []}])
@@ -2141,7 +2143,10 @@ def test_crafted_gear_on_character_page(tmp_path):
     assert "Cotte en mailles lourdes" in html_text and "Plastron en thorium" in html_text  # plaques : bientôt (40)
     assert "Jambières lointaines" not in html_text  # niveau 55 : trop loin
     assert "Baguette magique" not in html_text and "Élixir" not in html_text  # pas pour un guerrier / pas équipable
-    assert "Robe de soirée" in html_text and "Dague de cuivre" in html_text
+    # Son type d'armure seulement (mailles, plaques bientôt) : ni tissu ni cuir, mais les capes (tissu pour tous).
+    assert "Robe de soirée" not in html_text and "Gilet en cuir" not in html_text
+    assert "Cape de laine" in html_text and "Dague de cuivre" in html_text
+    assert "armure de son type : mailles, plaques" in html_text
     assert 'data-up="1"' in html_text and "Vieille cotte (20)" in html_text  # mieux que l'objet porté
     assert "à partir du niveau 40" in html_text and "/atelier?recette=1" in html_text
     assert 'class="stat prio"' in html_text  # Force : stat prioritaire de la spé
@@ -2149,6 +2154,11 @@ def test_crafted_gear_on_character_page(tmp_path):
     mage = Character(2, 11, "Gnomy", "mage", "gnome", level=38)
     mage_html = crafted_gear_html(mage, recipes, crafters, None, [])
     assert "Robe de soirée" in mage_html and "Baguette magique" in mage_html and "Cotte" not in mage_html
+    assert "Gilet en cuir" not in mage_html
+    rogue = Character(3, 12, "Lame", "voleur", "humain", level=60,
+                      equipment=[{"slot": "CHEST", "name": "Tunique", "ilvl": 50, "lines": [["stat", "+6 Agilité"]]}])
+    rogue_html = crafted_gear_html(rogue, recipes, crafters, None, ["agility"])
+    assert "Gilet en cuir" in rogue_html and "Robe de soirée" not in rogue_html and "Cotte" not in rogue_html
     assert "Commander" not in mage_html  # visiteur non connecté
     assert crafted_gear_html(mage, recipes[:3], crafters, None, []) == ""
 
@@ -2199,7 +2209,9 @@ def test_crafted_gear_compares_with_catalog_ilvl():
 
     head = card(html_text, "Capuche de tisse-ombre")
     assert 'data-up="1"' in head and "▲ mieux que l'objet porté (61 → 63)" in head
-    assert "+3 Puissance des sorts · +14 Critique" in head  # enchantement de la pièce portée ignoré
+    # Toutes les stats, gains et pertes : prioritaires d'abord (★), puis les autres ; enchantement porté ignoré.
+    assert ('<span class="plus prio">★ +3 Puissance des sorts</span> · <span class="plus prio">★ +14 Critique</span>'
+            ' · <span class="minus">−15 Endurance</span> · <span class="minus">−54 Armure</span>') in head
     linen = card(html_text, "Chapeau de lin")
     assert 'data-up="0"' in linen and "gear-item low" in linen and "▲" not in linen  # niveau 22 pour un 60
     unknown = card(html_text, "Coiffe sans niveau")
@@ -2211,7 +2223,8 @@ def test_crafted_gear_compares_with_catalog_ilvl():
     assert "emplacement vide" in ring and 'data-up="1"' in ring and "▲" not in ring and "+8 Puissance" in ring
     wrist = card(html_text, "Brassards runiques")  # niveau porté inconnu : pas d'amélioration supposée
     assert "▲" not in wrist and 'data-up="0"' in wrist and "low" not in wrist
-    assert "vs porté : +3 Puissance des sorts" in wrist
+    assert ('vs porté : <span class="plus prio">★ +3 Puissance des sorts</span> · '
+            '<span class="minus">−3 Mana toutes les 5 s</span>') in wrist
     shoulder = card(html_text, "Épaulières d'apprenti")
     assert "low" in shoulder and "−5 Toucher" in shoulder
 
@@ -2226,6 +2239,20 @@ def test_crafted_gear_compares_with_catalog_ilvl():
     html_many = crafted_gear_html(priest, many, crafters, None, top, levels)
     assert len(re.findall('data-up="1"', html_many)) == webcharacter.GEAR_PER_SLOT + 3
     assert "Vieux chapeau" not in html_many and "… et 3 autre(s)" in html_many
+
+
+def test_stat_gaps_show_gains_and_losses():
+    """Écart avec la pièce portée : les gains aussi (avant : seulement les stats prioritaires, donc souvent que des
+    pertes), prioritaires d'abord, puis les autres gains, puis les autres pertes."""
+    from wowplanner.gearcompare import priority_values
+    from wowplanner.webcharacter import stat_gap_text, stat_gaps
+
+    candidate = priority_values(["+10 Agilité", "+12 Endurance", "+4 Force", "Armure : 80",
+                                 "Équipé : Augmente de 1 % vos chances de toucher."])
+    worn = priority_values(["+14 Agilité", "+5 Endurance", "+6 Esprit", "Armure : 60"])
+    assert stat_gap_text(candidate, worn, ["hit", "agility", "crit"]) == (
+        "★ +1 % Toucher · ★ −4 Agilité · +7 Endurance · +4 Force · +20 Armure · −6 Esprit")
+    assert stat_gaps(worn, worn, ["agility"]) == []
 
 
 def test_priority_values_forever_lines():

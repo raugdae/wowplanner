@@ -443,6 +443,9 @@ tr[data-href] { cursor:pointer; }
 .gear-item.later { opacity:.7; }
 .gear-item.low { opacity:.5; } .gear-item.low:hover { opacity:1; }
 .gear-item .gi-gap { font-size:12px; margin:0 0 4px; color:var(--text); }
+.gear-item .gi-gap .plus { color:#5fd38d; }
+.gear-item .gi-gap .minus { color:#ff8a8a; }
+.gear-item .gi-gap .prio { font-weight:600; }
 .gear-item .gi-head b { font-size:14px; }
 .gear-item .gi-meta { color:var(--muted); font-size:12px; margin:2px 0 4px; }
 .gear-item .tip { border-bottom:none; margin:0 0 4px; padding:0; }
