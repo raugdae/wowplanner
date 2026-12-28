@@ -410,7 +410,9 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   n'ayant été annoncé pour Forever ;
   et l'onglet **Héritage** : les hauts faits d'héritage de Forever de tous les persos du membre (voir
   [Armurerie WoW Forever](#armurerie-wow-forever)), par catégorie, obtenus (perso et date), en cours (barre de
-  progression) ou pas commencés, avec le total de points d'héritage ;
+  progression) ou pas commencés, avec le total de points d'héritage ; un clic sur une tuile la déplie : hauts faits
+  dont elle est faite (Exploration → Exploration d'Azeroth → royaumes de l'Est et Kalimdor → chaque zone, avec les
+  zones explorées comptées sur toute la chaîne), ou ses critères cochés (sous-zones, donjons, boss, réputations) ;
 - **Métiers** : qui a chaque métier et à quel niveau, et toutes les recettes connues sur le serveur, avec recherche
   (nom de recette, composant ou effet, ex. *agilité*) et liens vers les persos qui savent les faire. Chaque recette
   montre ce que fait l'objet, comme l'infobulle du jeu : emplacement, armure, dégâts, stats, effets « Utiliser » /

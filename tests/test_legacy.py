@@ -181,3 +181,34 @@ def test_character_page_tab(tmp_path):
     assert '🏆 Héritage<span class="n">2</span>' in pages["alt"] and "Pas encore lus" in pages["alt"]
     assert "🏆 Héritage" not in pages["lonely"]
     db.close()
+
+
+def test_nested_tiles(tmp_path):
+    """Un haut fait fait d'autres hauts faits (Exploration de Kalimdor → chaque zone) : la zone est dans la tuile
+    dépliable du parent, plus dans sa catégorie ; une zone se déplie sur ses sous-zones cochées."""
+    from wowplanner.db import Database
+    from wowplanner.weblegacy import legacy_html, nested_ids
+
+    db = Database(tmp_path / "t.db")
+    categories, achievements = catalog()
+    zone = next(a for a in achievements if a["id"] == 857)
+    parent = {"id": 62355, "category_id": 15596, "name": "Exploration de Kalimdor", "description": "", "reward": "",
+              "legacy": False, "series": 0, "position": 0, "icon": None,
+              "criteria": {"id": 1, "description": "", "amount": 0, "operator": "AND",
+                           "children": [{"id": 2, "description": "Berceau", "amount": 1, "achievement_id": 857,
+                                         "faction": None}]}}
+    assert nested_ids([parent, zone]) == {857}
+    db.replace_achievement_catalog(categories, [*achievements, parent])
+    hollie = db.add_character(1, "Hollie Tétine", "pretre", "humain")
+    db.replace_character_achievements(hollie.id, parse_character_achievements(HOLLIE))
+    _, html = legacy_html([hollie], db.member_achievements(1), *db.achievement_catalog())
+    assert html.count("Exploration du Berceau-de-l") == 1  # seulement dans la tuile du parent
+    start = html.index("Exploration de Kalimdor")
+    assert html.index("Exploration du Berceau-de-l") > start and 'class="lg-more"' in html[start - 200:start]
+    sub = [k["description"] for k in zone["criteria"]["children"]]
+    crit = html[html.index('<ul class="lg-crit">', start):]
+    assert all(s in crit for s in sub) and crit.count("✓") == 2 and crit.count("○") == len(sub) - 2
+    # Le parent, dont l'armurerie ne dit rien, prend la progression de ses étapes (zone commencée : 0 / 1).
+    parent_tile = html[start:html.index('<div class="lg-kids">', start)]
+    assert "0 / 1" in parent_tile and "pas commencé" not in parent_tile
+    db.close()

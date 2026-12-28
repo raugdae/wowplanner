@@ -78,6 +78,27 @@ def merge_member_achievements(rows: list[dict[str, Any]], catalog: dict[int, dic
     return merged
 
 
+def member_criteria(rows: list[dict[str, Any]]) -> dict[int, dict[int, tuple[float, bool]]]:
+    """Critères d'un membre, réunis sur tous ses persos : {haut fait: {critère: (meilleur montant, rempli)}} ; un
+    critère rempli par un perso l'est pour le compte (hauts faits partagés)."""
+    out: dict[int, dict[int, tuple[float, bool]]] = {}
+    for r in rows:
+        mine = out.setdefault(r["achievement_id"], {})
+        for c in (r.get("progress") or {}).get("children") or []:
+            if not (isinstance(c, (list, tuple)) and len(c) >= 3):
+                continue
+            amount, done = mine.get(c[0], (0.0, False))
+            mine[c[0]] = (max(amount, float(c[1] or 0)), done or bool(c[2]))
+    return out
+
+
+def nested_ids(achievements: list[dict[str, Any]]) -> set[int]:
+    """Hauts faits qui sont l'étape d'un autre (Exploration d'Azeroth → royaumes de l'Est → chaque zone) : montrés
+    dans la tuile de leur parent, pas dans leur catégorie."""
+    return {k["achievement_id"] for a in achievements for k in (a.get("criteria") or {}).get("children") or []
+            if k.get("achievement_id")}
+
+
 def legacy_points(merged: dict[int, dict], catalog: dict[int, dict[str, Any]]) -> int:
     """Points d'héritage : hauts faits obtenus qui en rapportent un."""
     return sum(1 for aid, m in merged.items() if "completed_at" in m and (catalog.get(aid) or {}).get("legacy"))
@@ -88,13 +109,12 @@ def _who(m: dict[str, Any]) -> str:
     return (f'<a href="/perso/{int(m["character_id"])}" style="color:{color}">{esc(m["character_name"])}</a>')
 
 
-def _row(a: dict[str, Any], m: dict[str, Any] | None, mark_series: bool) -> str:
+def _tile(a: dict[str, Any], m: dict[str, Any] | None, nested: bool = False) -> tuple[str, str]:
+    """(classe d'état, contenu de la tuile : icône, nom, description, statut)."""
     icon = (f'<img class="lg-icon" src="{esc(a["icon"])}" alt="" loading="lazy" referrerpolicy="no-referrer">'
             if (a.get("icon") or "").startswith("https://") else '<span class="lg-icon none">🏆</span>')
     tags = ""
-    if mark_series and a.get("series") == 2:
-        tags += ' <span class="chip">série 2</span>'
-    if not a.get("legacy"):
+    if not a.get("legacy") and not nested:
         tags += ' <span class="chip" title="Ne rapporte pas de point : étape d\'un autre haut fait">étape</span>'
     if m and "completed_at" in m:
         when = datetime.fromtimestamp(m["completed_at"]).strftime("%d/%m/%Y")
@@ -104,15 +124,85 @@ def _row(a: dict[str, Any], m: dict[str, Any] | None, mark_series: bool) -> str:
         pct = round(100 * done / target) if target else 0
         numbers = f"{int(done)} / {int(target)}"
         state = "doing"
+        who = f" · {_who(m)}" if "character_id" in m else ""
         status = (f'<div class="bar"><span style="width:{pct}%"></span></div>'
-                  f'<small>{esc(numbers)} · {_who(m)}</small>')
+                  f'<small>{esc(numbers)}{who}</small>')
     elif m:
         state, status = "doing", f'<small>commencé · {_who(m)}</small>'
     else:
         state, status = "todo", '<small class="muted">pas commencé</small>'
     desc = f'<div class="lg-desc">{esc(a["description"])}</div>' if a.get("description") else ""
-    return (f'<li class="lg-{state}">{icon}<div class="lg-main"><b>{esc(a["name"])}</b>{tags}{desc}</div>'
-            f'<div class="lg-status">{status}</div></li>')
+    return state, (f'{icon}<div class="lg-main"><b>{esc(a["name"])}</b>{tags}{desc}</div>'
+                   f'<div class="lg-status">{status}</div>')
+
+
+def _criteria_list(a: dict[str, Any], m: dict[str, Any] | None, mine: dict[int, tuple[float, bool]]) -> str:
+    """Critères d'un haut fait (sous-zones, donjons, boss, réputations…), cochés ou non pour le membre."""
+    finished = bool(m and "completed_at" in m)
+    items = []
+    for k in (a.get("criteria") or {}).get("children") or []:
+        amount, done = mine.get(k["id"], (0.0, False))
+        done = done or finished
+        target = k.get("amount") or 0
+        count = (f' <small class="muted">{int(min(amount, target)) if not done else int(target)} / {int(target)}'
+                 '</small>' if target > 1 else "")
+        items.append(f'<li class="{"ok" if done else "no"}">{"✓" if done else "○"} '
+                     f'{esc(k.get("description") or "?")}{count}</li>')
+    return f'<ul class="lg-crit">{"".join(items)}</ul>' if items else ""
+
+
+def _linked(a: dict[str, Any], catalog: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Hauts faits dont celui-ci est fait (ses étapes), dans l'ordre de ses critères."""
+    kids = (a.get("criteria") or {}).get("children") or []
+    return [catalog[k["achievement_id"]] for k in kids if k.get("achievement_id") in catalog]
+
+
+def _leaves(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[int, dict],
+            depth: int = 0) -> tuple[int, int, bool]:
+    """(étapes du bout de la chaîne finies, toutes, une au moins commencée) : pour Exploration d'Azeroth, les zones
+    des deux continents."""
+    linked = _linked(a, catalog)
+    if not linked or depth > 5:
+        m = merged.get(a["id"])
+        return (1 if m and "completed_at" in m else 0), 1, bool(m)
+    done = total = 0
+    started = False
+    for c in linked:
+        d, n, s = _leaves(c, catalog, merged, depth + 1)
+        done, total, started = done + d, total + n, started or s
+    return done, total, started
+
+
+def _state(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[int, dict]) -> dict[str, Any] | None:
+    """Ce que le membre a d'un haut fait ; pour un haut fait fait d'autres hauts faits dont l'armurerie ne dit rien
+    tant qu'aucune étape n'est finie (Exploration d'Azeroth), progression déduite : étapes du bout de la chaîne
+    finies / toutes (zones explorées), dès qu'une est commencée."""
+    m = merged.get(a["id"])
+    if (m and ("completed_at" in m or m.get("progress"))) or not _linked(a, catalog):
+        return m
+    done, total, started = _leaves(a, catalog, merged)
+    if not started:
+        return m
+    return {**(m or {}), "progress": (float(done), float(total))}
+
+
+def _row(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[int, dict],
+         criteria: dict[int, dict[int, tuple[float, bool]]], depth: int = 0) -> str:
+    """Tuile d'un haut fait. S'il a des étapes (autres hauts faits) ou plusieurs critères, un clic la déplie : les
+    hauts faits enfants en tuiles (dépliables à leur tour), sinon la liste des critères cochés."""
+    m = _state(a, catalog, merged)
+    state, tile = _tile(a, m, nested=depth > 0)
+    kids = (a.get("criteria") or {}).get("children") or []
+    linked = _linked(a, catalog)
+    inner = ""
+    if linked and depth < 5:
+        inner = '<ul class="lg-list">' + "".join(_row(c, catalog, merged, criteria, depth + 1) for c in linked) + "</ul>"
+    elif len(kids) > 1:
+        inner = _criteria_list(a, m, criteria.get(a["id"]) or {})
+    if not inner:
+        return f'<li class="lg-{state}"><div class="lg-tile">{tile}</div></li>'
+    return (f'<li class="lg-{state}"><details class="lg-more"><summary class="lg-tile">{tile}</summary>'
+            f'<div class="lg-kids">{inner}</div></details></li>')
 
 
 def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
@@ -125,16 +215,18 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
     merged = merge_member_achievements(rows, catalog)
     present = {catalog[aid]["series"] for aid in merged if aid in catalog and catalog[aid].get("series")}
     shown_series = {2} if present == {2} else {1}
-    both = False  # une seule série à la fois (voir plus haut)
+    criteria = member_criteria(rows)
 
     def visible(a: dict[str, Any]) -> bool:
         return not a.get("series") or a["series"] in shown_series
+
+    inside = nested_ids([a for a in achievements if visible(a)])
 
     points = legacy_points({aid: m for aid, m in merged.items() if visible(catalog.get(aid) or {})}, catalog)
 
     by_category: dict[int | None, list[dict]] = {}
     for a in achievements:
-        if visible(a):
+        if visible(a) and a["id"] not in inside:
             by_category.setdefault(a.get("category_id"), []).append(a)
     for items in by_category.values():
         items.sort(key=lambda a: (a.get("position") or 0, a["id"]))
@@ -156,7 +248,7 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
         if not items:
             return ""
         got, total = count(items)
-        rows_html = "".join(_row(a, merged.get(a["id"]), both) for a in items)
+        rows_html = "".join(_row(a, catalog, merged, criteria) for a in items)
         head = f'{esc(title)} <span class="n">{got}/{total}</span>'
         if not any(a.get("legacy") for a in items):  # sans point d'héritage : replié
             return f'<details class="lg-cat"><summary>{head}</summary><ul class="lg-list">{rows_html}</ul></details>'
