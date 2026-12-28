@@ -840,6 +840,11 @@ details.lg-more > summary::-webkit-details-marker { display:none; }
 details.lg-more > summary .lg-main b::after { content:" ▸"; color:var(--muted); font-weight:400; }
 details.lg-more[open] > summary .lg-main b::after { content:" ▾"; }
 .lg-kids { margin:8px 0 2px 40px; }
+/* Un fond par niveau d'imbrication, sombre et clair en alternance, pour distinguer une tuile de celle qui la contient. */
+.lg-kids .lg-list li { background:color-mix(in srgb, var(--panel2) 45%, var(--bg)); }
+.lg-kids .lg-kids .lg-list li { background:color-mix(in srgb, var(--panel2) 88%, var(--text) 6%); }
+.lg-kids .lg-kids .lg-kids .lg-list li { background:color-mix(in srgb, var(--panel2) 45%, var(--bg)); }
+.lg-kids .lg-kids .lg-kids .lg-kids .lg-list li { background:color-mix(in srgb, var(--panel2) 88%, var(--text) 6%); }
 .lg-kids .lg-list { grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); }
 .lg-crit { list-style:none; margin:0; padding:0; columns:3 200px; column-gap:16px; font-size:12px; }
 .lg-crit li { background:none; border:0; padding:1px 0; break-inside:avoid; }
