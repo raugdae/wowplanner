@@ -402,12 +402,18 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   et que ce perso peut porter : armes de sa classe, armure de son type seulement (le plus lourd qu'il porte à son
   niveau, et celui qu'il portera bientôt : pas de tissu pour un voleur, mais les capes, en tissu pour tous,
   `proficiency.main_armor`), niveau requis (jusqu'à 5 niveaux au-dessus du
-  sien, marqués « bientôt »), par emplacement, avec l'objet porté pour comparer : ▲ quand le niveau d'objet est
-  meilleur (celui de la pièce portée vient du catalogue des objets, l'armurerie de Forever ne le donne pas ; inconnu :
-  pas de ▲), « emplacement vide » pour une bague, un bijou ou une main gauche manquants, écart de stats avec la pièce
-  portée, gains en vert et pertes en rouge, les stats prioritaires de sa spé d'abord (★) puis les autres
-  (`webcharacter.stat_gaps`) ; les améliorations d'abord, les pièces plus faibles estompées, case
-  « seulement les améliorations » ; qui sait le fabriquer et un lien pour le commander. Les règles par classe sont dans `wowplanner/proficiency.py` : armes d'après les maîtres d'armes
+  sien, marqués « bientôt »), par emplacement, avec l'objet porté pour comparer : ▲ meilleur, ≈ équivalent (à 3 % près) ou ▼ moins bon
+  (estompé, en fin de liste), d'après un score de la spé (`wowplanner/gearscore.py`) : chaque stat pèse selon son rang
+  dans les priorités de la spé × ce qu'elle coûte sur un objet (1 Agilité = 2 Puissance d'attaque…), pourcentages
+  convertis au niveau 60 (10 de toucher = 1 %, 14 de critique = 1 %, guide stillsixty), toucher à 0 au-delà du cap,
+  dégâts d'une école comptés comme puissance des sorts pour la spé qui la lance (Ombre : prêtre ombre et démoniste ;
+  Feu, Givre, Arcanes : mage selon la spé ; Nature : élémentaire, à moitié avec les Arcanes pour l'équilibre), un tiers
+  des soins en dégâts (règle de Forever) ; effets « Équipé » non chiffrés. Sans spé connue : moins bon seulement s'il
+  ne gagne rien et perd quelque chose, sinon jugé au niveau d'objet (celui de la pièce portée vient du catalogue,
+  l'armurerie de Forever ne le donne pas ; inconnu : pas de ▲) ; « emplacement vide » pour une bague, un bijou ou une
+  main gauche manquants ; écart de stats avec la pièce portée, gains en vert et pertes en rouge, les stats
+  prioritaires de sa spé d'abord (★) puis les autres (`webcharacter.stat_gaps`) ; case « seulement ce qui est
+  meilleur ou équivalent » ; qui sait le fabriquer et un lien pour le commander. Les règles par classe sont dans `wowplanner/proficiency.py` : armes d'après les maîtres d'armes
   de Forever (nouveau : haches à une main pour le Voleur, armes d'hast pour le Druide) ; armures comme dans Classic
   (mailles au niveau 40 pour Chasseur et Chaman, plaques au niveau 40 pour Guerrier et Paladin), rien d'autre
   n'ayant été annoncé pour Forever ;
@@ -823,6 +829,7 @@ wowplanner/
   gamedata.py          classes, races, rôles et métiers de WoW Forever
   proficiency.py       armures et armes portables par classe (équipement conseillé)
   gear.py              équipement, caractéristiques, priorités de stats par spé
+  gearscore.py         score d'une pièce pour une spé (meilleure, équivalente ou moins bonne que celle portée)
   statsource.py        lecture du guide des priorités de stats
   roles.py             rôles, compositions par défaut, émotes
   timeparse.py         lecture des dates et heures

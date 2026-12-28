@@ -9,7 +9,7 @@ from urllib.parse import urlencode
 
 from aiohttp import web
 
-from . import dungeon_guides, dungeons, gear
+from . import dungeon_guides, dungeons, gear, gearscore
 from .gamedata import (
     CLASSES,
     PROFESSIONS,
@@ -176,8 +176,10 @@ class GuildPages:
         top_stats = list(gear.PRIORITIES[spec_key][2][:3]) if spec_key in gear.PRIORITIES else []
         worn_catalog = self.site.db.ah_items_map({i.get("id") for i in character.equipment or []})
         item_levels = {i: r["level"] for i, r in worn_catalog.items() if r["level"]}
+        capped = bool(spec_key in gear.PRIORITIES and gear.spec_view(spec_key, character.stats)["capped"])
+        weights = gearscore.spec_weights(spec_key, hit_capped=capped)
         gear_block = crafted_gear_html(character, all_recipes, self.site.db.recipe_crafters(gid), viewer_id, top_stats,
-                                       item_levels)
+                                       item_levels, weights)
         tabs = []
         if armory:
             tabs.append(("equipement", "⚔️ Équipement et talents", armory))

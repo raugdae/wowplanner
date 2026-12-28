@@ -452,7 +452,7 @@ tr[data-href] { cursor:pointer; }
 .gear-item .prio { color:#fff; font-weight:700; } .gear-item .prio::after { content:" ★"; color:#f2c75c; }
 .gear-item .gi-who { color:var(--muted); font-size:12px; } .gear-item .gi-who a { color:var(--text); }
 .gbadge { display:inline-block; margin-left:6px; font-size:11px; border-radius:999px; padding:0 7px; vertical-align:1px; }
-.gbadge.up { background:#1f5a2c; color:#9ff0b0; } .gbadge.empty { background:#5a4a1f; color:#f2d98f; } .gbadge.later { background:var(--panel2); color:var(--muted); }
+.gbadge.up { background:#1f5a2c; color:#9ff0b0; } .gbadge.equal { background:#2a4a5a; color:#a9dcf2; } .gbadge.low { background:#5a2a2a; color:#f2a9a9; } .gbadge.empty { background:#5a4a1f; color:#f2d98f; } .gbadge.later { background:var(--panel2); color:var(--muted); }
 .only-up .gear-item:not([data-up="1"]) { display:none; }
 .only-up .gear-group:not(:has(.gear-item[data-up="1"])) { display:none; }
 .order-link { color:var(--accent) !important; font-weight:600; }

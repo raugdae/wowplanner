@@ -33,6 +33,9 @@ _BASE = {"endurance": "Endurance", "intelligence": "Intelligence", "esprit": "Es
          "agilité": "Agilité", "agilite": "Agilité", "armure": "Armure",
          "stamina": "Endurance", "intellect": "Intelligence", "spirit": "Esprit", "strength": "Force",
          "agility": "Agilité", "armor": "Armure"}
+# Ligne de dégâts d'une école (line_stats) → jeton de gear.TOKENS.
+SCHOOL_TOKENS = {"Dégâts Ombre": "dmg_shadow", "Dégâts Feu": "dmg_fire", "Dégâts Givre": "dmg_frost",
+                 "Dégâts Arcanes": "dmg_arcane", "Dégâts Nature": "dmg_nature", "Dégâts Sacré": "dmg_holy"}
 _SCHOOLS = {"feu": "Feu", "givre": "Givre", "ombre": "Ombre", "nature": "Nature", "arcanes": "Arcanes",
             "sacré": "Sacré", "sacre": "Sacré"}
 # Stats de C_Item.GetItemStats (secours quand l'infobulle n'a rien donné).
@@ -94,6 +97,9 @@ def line_stats(text: str) -> dict[str, float] | None:
             return {f"Résistance {s}": value for s in ("Feu", "Givre", "Ombre", "Nature", "Arcanes")}
         if what.startswith("puissance d'attaque"):
             return {"Puissance d'attaque": value}
+        d = re.match(r"^dégâts (?:d'|de |du |des )(\w+)$", what.replace("’", "'"))
+        if d and d.group(1) in _SCHOOLS:  # Forever : « +11 Dégâts d’ombre »
+            return {f"Dégâts {_SCHOOLS[d.group(1)]}": value}
         return None
     m = re.match(r"^(?:armure ?: ?(\d+)|(\d+) armure)$", low)
     if m:
@@ -183,7 +189,11 @@ def priority_values(lines: list[str]) -> dict[str, float]:
         if re.search(r"\bcrit\b", norm):  # « Score de crit. » de Forever
             tokens.add("crit")
         if "Dégâts et soins des sorts" in found:
-            tokens |= {"spell_power", "healing"}
+            # Ancienne ligne de Classic : la puissance des sorts de Forever (soigne autant, voir gearscore).
+            tokens = (tokens - {"healing"}) | {"spell_power"}
+        school = next((SCHOOL_TOKENS[k] for k in found if k in SCHOOL_TOKENS), None)
+        if school:
+            tokens, value = {school}, next(v for k, v in found.items() if k in SCHOOL_TOKENS)
         if "DPS de l'arme" in found:
             tokens, value = {"weapon_dps"}, found["DPS de l'arme"]
         if "Armure" in found:

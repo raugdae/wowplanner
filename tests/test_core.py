@@ -2208,7 +2208,7 @@ def test_crafted_gear_compares_with_catalog_ilvl():
     html_text = crafted_gear_html(priest, recipes, crafters, None, top, levels)
 
     head = card(html_text, "Capuche de tisse-ombre")
-    assert 'data-up="1"' in head and "▲ mieux que l'objet porté (61 → 63)" in head
+    assert 'data-up="1"' in head and "▲ mieux que l'objet porté</span>" in head  # sans poids : niveau d'objet
     # Toutes les stats, gains et pertes : prioritaires d'abord (★), puis les autres ; enchantement porté ignoré.
     assert ('<span class="plus prio">★ +3 Puissance des sorts</span> · <span class="plus prio">★ +14 Critique</span>'
             ' · <span class="minus">−15 Endurance</span> · <span class="minus">−54 Armure</span>') in head
@@ -2217,8 +2217,8 @@ def test_crafted_gear_compares_with_catalog_ilvl():
     unknown = card(html_text, "Coiffe sans niveau")
     assert "▲" not in unknown and "low" not in unknown
     assert "Voile hakkari (61)" in html_text  # niveau du catalogue affiché pour la pièce portée
-    assert html_text.index("Capuche de tisse-ombre") < html_text.index("Chapeau de lin") < html_text.index(
-        "Coiffe sans niveau")  # améliorations d'abord, puis par niveau d'objet
+    assert html_text.index("Capuche de tisse-ombre") < html_text.index("Coiffe sans niveau") < html_text.index(
+        "Chapeau de lin")  # améliorations d'abord, les moins bonnes à la fin
     ring = card(html_text, "Anneau de sorcier")  # 2e bague absente
     assert "emplacement vide" in ring and 'data-up="1"' in ring and "▲" not in ring and "+8 Puissance" in ring
     wrist = card(html_text, "Brassards runiques")  # niveau porté inconnu : pas d'amélioration supposée
@@ -2265,8 +2265,9 @@ def test_priority_values_forever_lines():
         "Équipé : Augmente de 1 % vos chances de toucher avec les sorts.",
         "Équipé : Augmente les dégâts et les soins prodigués par les sorts et effets magiques de 12 au maximum.",
     ])
+    # « Dégâts et soins » de Classic = puissance des sorts de Forever (pas comptée deux fois) ; dégâts d'une école à part.
     assert values == {"armor": 54, "stamina": 15, "spell_power": 29, "hit": 10, "crit": 14, "mp5": 7, "spirit": -5,
-                      "hit%": 1, "healing": 12}
+                      "hit%": 1, "dmg_shadow": 11}
 
 
 def test_orders_shared_with_site(tmp_path):

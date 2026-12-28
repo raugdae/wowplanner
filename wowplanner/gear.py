@@ -104,6 +104,13 @@ TOKENS = {
     "armor": ("Armure", "armure"),
     "avoidance": ("Esquive / parade / blocage", None),
     "block_value": ("Valeur de blocage", "valeur de blocage"),
+    # Dégâts d'une seule école (« +11 Dégâts d'ombre ») : lus par gearcompare.priority_values, pesés par gearscore.
+    "dmg_shadow": ("Dégâts d'ombre", None),
+    "dmg_fire": ("Dégâts de feu", None),
+    "dmg_frost": ("Dégâts de givre", None),
+    "dmg_arcane": ("Dégâts des arcanes", None),
+    "dmg_nature": ("Dégâts de nature", None),
+    "dmg_holy": ("Dégâts du sacré", None),
 }
 
 # (nom affiché, type de toucher, priorités) ; type : spell, melee, ranged ou none (soigneurs, tanks).

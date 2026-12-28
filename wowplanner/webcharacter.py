@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
-from . import gear, gearcompare, proficiency, statsource
+from . import gear, gearcompare, gearscore, proficiency, statsource
 from .armory import icon_url
 from .db import Character, Crafter, GuildRecipe
 from .gamedata import (
@@ -459,14 +459,15 @@ def stat_gap_html(candidate: dict[str, float], worn: dict[str, float], top: list
 
 def crafted_gear_html(
     c: Character, recipes: list[GuildRecipe], crafters: dict[int, list[Crafter]], viewer_id: int | None,
-    top: list[str], item_levels: dict[int, int] | None = None,
+    top: list[str], item_levels: dict[int, int] | None = None, weights: dict[str, float] | None = None,
 ) -> str:
     """Objets que les persos du serveur savent fabriquer et que ce perso peut porter (classe, niveau), par
     emplacement, comparés à l'objet porté (niveau d'objet, écart sur les stats prioritaires) avec qui sait le faire.
 
     item_levels : niveau d'objet du catalogue local par id ; l'armurerie de Forever ne le donne pas pour l'équipement
-    porté. Niveau de la pièce portée inconnu : pas de badge ▲ (inconnu n'est pas une amélioration). Vide s'il n'y a
-    aucune pièce."""
+    porté. weights : poids des stats pour la spé (gearscore.spec_weights) : verdict meilleure / équivalente / moins
+    bonne que la pièce portée, d'après ses stats ; sans poids, une pièce qui ne gagne rien et perd quelque chose est
+    moins bonne, et le reste se juge au niveau d'objet (inconnu : pas de ▲). Vide s'il n'y a aucune pièce."""
     item_levels = item_levels or {}
     equipped = {i["slot"]: i for i in c.equipment or []}
     # Son type d'armure (et celui qu'il portera bientôt : mailles ou plaques au niveau 40), pas les plus légers qu'il
@@ -530,18 +531,23 @@ def crafted_gear_html(
             item = recipe.item or {}
             tokens = {t for k, text in item.get("lines", []) if k == "stat" for t in line_tokens(text)}
             ilvl = item.get("ilvl") if isinstance(item.get("ilvl"), int) else None
-            up = state == "known" and ilvl is not None and ilvl > worn
             empty = state == "empty"
-            low = state == "known" and ilvl is not None and ilvl <= worn
+            # Verdict d'après les stats (pièce portée lue, même sans son niveau d'objet), sinon le niveau d'objet.
+            judged, delta = ("unknown", 0.0)
+            if state in ("known", "partial") and item.get("lines"):  # sans aucune ligne : données manquantes
+                judged, delta = gearscore.verdict(values(item.get("lines")), worn_values, weights or {})
+            if judged == "unknown" and state == "known" and ilvl is not None:
+                judged = "better" if ilvl > worn else "worse"
+            up, equal, low = judged == "better", judged == "equal", judged == "worse"
             later = bool(c.level and from_level > c.level)
-            improve = up or empty
-            key = (not improve, later, not up, -(ilvl or 0), -len(tokens & set(top)))
-            entries.append((key, recipe, from_level, up, empty, low, later))
+            rank = 0 if up or empty else 1 if equal else 3 if low else 2
+            key = (rank, later, -delta, -(ilvl or 0), -len(tokens & set(top)))
+            entries.append((key, recipe, from_level, up, empty, low, later, equal, delta))
         entries.sort(key=lambda e: e[0])
-        improvements = sum(1 for e in entries if e[3] or e[4])
+        improvements = sum(1 for e in entries if e[3] or e[4] or e[7])
         shown = entries[:max(GEAR_PER_SLOT, improvements)]
         cards = []
-        for _, recipe, from_level, up, empty, low, later in shown:
+        for _, recipe, from_level, up, empty, low, later, equal, delta in shown:
             item = recipe.item or {}
             kind = proficiency.item_kind(item)
             color = QUALITY_COLORS.get(item.get("quality") or "", "inherit")
@@ -568,14 +574,17 @@ def crafted_gear_html(
                 action = f' · <a class="order-link" href="/atelier?recette={recipe.id}">🛒 Commander</a>'
             elif mine:
                 action = " · tu sais le fabriquer"
+            score = f" ({_signed(delta)})" if weights and delta else ""
             badges = (
-                (f'<span class="gbadge up">▲ mieux que l\'objet porté ({worn} → {item.get("ilvl")})</span>' if up else "")
+                (f'<span class="gbadge up">▲ mieux que l\'objet porté{score}</span>' if up else "")
+                + (f'<span class="gbadge equal">≈ équivalent{score}</span>' if equal else "")
+                + (f'<span class="gbadge low">▼ moins bon{score}</span>' if low else "")
                 + ('<span class="gbadge empty">emplacement vide</span>' if empty else "")
                 + ('<span class="gbadge later">bientôt</span>' if later else "")
             )
             classes = "gear-item" + (" later" if later else "") + (" low" if low else "")
             cards.append(
-                f'<div class="{classes}" data-up="{int(up or empty)}">'
+                f'<div class="{classes}" data-up="{int(up or empty or equal)}">'
                 f'<div class="gi-head"><b style="color:{color}">{esc(recipe.name)}</b>{badges}</div>'
                 f'<div class="gi-meta">{esc(" · ".join(m for m in meta if m))}</div>'
                 f'<div class="tip">{lines}</div>{gap}<div class="gi-who">🔨 {who}{action}</div></div>'
@@ -589,7 +598,7 @@ def crafted_gear_html(
         if state == "empty" and current:
             worn_text += ", un emplacement vide"
         more = len(entries) - len(shown)
-        more_text = f'<p class="muted">… et {more} autre(s), de plus bas niveau.</p>' if more > 0 else ""
+        more_text = f'<p class="muted">… et {more} autre(s), moins bonne(s) ou de plus bas niveau.</p>' if more > 0 else ""
         html_groups.append(
             f'<div class="gear-group"><h4>{esc(label)} <small class="muted">· porté : {worn_text}</small></h4>'
             f'<div class="gear-list">{"".join(cards)}</div>{more_text}</div>'
@@ -600,13 +609,17 @@ def crafted_gear_html(
     return f"""<details class="fold big" data-keep id="equipement-fabricable"><summary><span>🛠️ Équipement fabricable par
 la guilde</span><span class="n">{total}</span></summary><div class="fold-body">
 <p class="muted">Objets que les persos du serveur savent fabriquer et qu'un {esc(class_label(c.wow_class))} peut porter
-{level}(armes, bijoux, et armure de son type : {esc(armor_text)}). Par emplacement, d'abord ce qui améliore l'équipement porté (▲ niveau d'objet plus
-haut, ou emplacement vide), puis le reste par niveau d'objet ; les pièces pas meilleures que celle portée sont
-estompées. Bagues et bijoux : comparés à la plus faible des deux pièces portées. « vs porté » : écart brut sur les
-stats, gains en vert et pertes en rouge, celles prioritaires pour la spé d'abord (★), à juger soi-même (le niveau
-d'objet ne dit pas tout). Les mailles et plaques
-s'apprennent au niveau 40 ; certaines armes chez un maître d'armes.</p>
-<label class="gear-only"><input type="checkbox" id="gear-only-up"> Seulement ce qui améliore l'équipement porté</label>
+{level}(armes, bijoux, et armure de son type : {esc(armor_text)}). Par emplacement, d'abord ce qui est meilleur que la pièce portée (▲) ou équivalent (≈), et les
+emplacements vides ; les pièces moins bonnes (▼) sont estompées, en fin de liste. Le verdict vient d'un score de la
+spé : chaque stat pèse selon son rang dans les priorités de la spé et ce qu'elle coûte sur un objet, le toucher ne
+compte plus au-delà du cap, les dégâts d'une école comptent comme de la puissance des sorts pour la spé qui la lance
+(Ombre pour le prêtre ombre et le démoniste, Feu, Givre ou Arcanes pour le mage…), un tiers des soins en dégâts ; à
+moins de 3 % près, c'est équivalent. Un ordre de grandeur, pas une simulation : les effets (Équipé, Utiliser) ne sont
+pas chiffrés. Sans pièce portée lue, on compare le niveau d'objet. Bagues et bijoux : comparés à la plus faible des
+deux pièces portées. « vs porté » : écart brut sur les stats, gains en vert et pertes en rouge, celles prioritaires
+pour la spé d'abord (★). Les mailles et plaques s'apprennent au niveau 40 ; certaines armes chez un maître
+d'armes.</p>
+<label class="gear-only"><input type="checkbox" id="gear-only-up"> Seulement ce qui est meilleur ou équivalent</label>
 <div class="gear-groups">{"".join(html_groups)}</div></div></details>"""
 
 
