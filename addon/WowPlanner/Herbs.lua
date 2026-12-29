@@ -128,9 +128,15 @@ end
 
 -- ------------------------------------------------------------------ infobulle du monde
 
-local adding = false
-local function onShow(tip)
-  if adding then return end
+-- L'infobulle d'un objet du monde ne se ferme pas tout de suite : elle s'estompe, et le jeu la réutilise si l'on
+-- survole autre chose entre-temps (sans nouvel OnShow). On regarde donc aussi, quelques fois par seconde tant qu'elle
+-- est affichée, si son titre a changé ou si nos lignes ont été effacées (moins de lignes qu'après notre ajout).
+local CHECK_EVERY = 0.1
+local adding, done, doneLines, elapsed = false, nil, 0, 0
+
+local function numLines(tip) return tip.NumLines and tip:NumLines() or 0 end
+
+local function annotate(tip)
   -- Seulement une chose survolée dans le monde : pas un perso, pas un objet, pas un bouton de l'interface.
   if tip.GetUnit and tip:GetUnit() then return end
   if tip.GetItem and select(2, tip:GetItem()) then return end
@@ -138,16 +144,31 @@ local function onShow(tip)
   if owner and owner ~= UIParent then return end
   local first = _G[(tip.GetName and tip:GetName() or "GameTooltip") .. "TextLeft1"]
   local name = first and first.GetText and first:GetText()
-  local ok, lines, title = pcall(ns.herbRareLines, name)
-  if not ok or not lines then return end
-  adding = true
+  if not name or (name == done and numLines(tip) >= doneLines) then return end
+  done, doneLines = name, numLines(tip)
+  local lines, title = ns.herbRareLines(name)
+  if not lines then return end
   tip:AddLine(title, 1, 0.82, 0)
   for _, l in ipairs(lines) do tip:AddDoubleLine(l[1], l[2], 1, 1, 1, l[3], l[4], l[5]) end
-  if tip.Show then tip:Show() end
+  if tip.Show then tip:Show() end  -- redimensionne l'infobulle
+  doneLines = numLines(tip)
+end
+
+local function check(tip)
+  if adding then return end
+  adding = true
+  pcall(annotate, tip)  -- une erreur ne doit jamais laisser « adding » bloqué
   adding = false
 end
-ns.herbTooltip = onShow
+ns.herbTooltip = check
 
 if GameTooltip and GameTooltip.HookScript then
-  GameTooltip:HookScript("OnShow", onShow)
+  GameTooltip:HookScript("OnShow", check)
+  pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipCleared", function() done, doneLines = nil, 0 end)
+  GameTooltip:HookScript("OnUpdate", function(tip, dt)
+    elapsed = elapsed + (dt or 0)
+    if elapsed < CHECK_EVERY then return end
+    elapsed = 0
+    check(tip)
+  end)
 end

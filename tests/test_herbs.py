@@ -18,11 +18,20 @@ function GetItemInfo(id) return NAMES[id], nil, nil, nil, nil, nil, nil, nil, ni
 GameTooltipTextLeft1 = { GetText = function() return SHOWN end }
 function GameTooltip:GetName() return "GameTooltip" end
 function GameTooltip:Show() end
+function GameTooltip:NumLines() return 1 + #self.lines end  -- le titre (nom de l'objet) + les lignes ajoutées
 function worldHover(name, owner, unit)
   SHOWN = name
   GameTooltip.lines, GameTooltip.link, GameTooltip.owner = {}, nil, owner or UIParent
   GameTooltip.GetUnit = function() return unit end
   GameTooltip.scripts.OnShow(GameTooltip)
+  return GameTooltip.lines
+end
+-- Infobulle encore affichée (elle s'estompe) et réutilisée pour un autre objet : pas d'OnShow, seulement OnUpdate.
+function reuse(name, cleared)
+  SHOWN = name
+  GameTooltip.lines = {}
+  if cleared then GameTooltip.scripts.OnTooltipCleared(GameTooltip) end
+  GameTooltip.scripts.OnUpdate(GameTooltip, 0.2)
   return GameTooltip.lines
 end
 """
@@ -46,6 +55,22 @@ def test_wiki_only():
     assert hover(lua, "Filon de cuivre") == []          # pas une herbe connue
     assert hover(lua, "Sang-royal", unit="target") == []  # un perso ou un monstre
     assert hover(lua, "Sang-royal", owner=lua.globals().Minimap) == []  # infobulle d'un bouton de l'interface
+
+
+def test_tooltip_reused_while_fading():
+    """Deuxième plante survolée pendant que l'infobulle s'estompe : pas d'OnShow, les lignes viennent quand même."""
+    lua = run_addon(None, NAMES, data_lua())
+    g = lua.globals()
+    assert hover(lua, "Sang-royal")[1] == "Lichen à volants = possible (wiki)"
+    assert list(g.reuse("Pâlerette").values())[1] == "Chaperose = possible (wiki)"       # autre plante
+    assert list(g.reuse("Pâlerette", True).values())[1] == "Chaperose = possible (wiki)"  # même plante, effacée
+    g.GameTooltip.scripts.OnUpdate(g.GameTooltip, 0.2)
+    assert len(g.GameTooltip.lines) == 2  # déjà ajoutées : pas de doublon
+    # Une erreur pendant l'ajout ne bloque pas les suivantes.
+    lua.execute("REAL = NS.herbRareLines; NS.herbRareLines = function() error('boum') end")
+    assert hover(lua, "Sang-royal") == []
+    lua.execute("NS.herbRareLines = REAL")
+    assert hover(lua, "Dorépine") == [] and hover(lua, "Sang-royal")[1] == "Lichen à volants = possible (wiki)"
 
 
 def test_guild_rates_complete_the_wiki():

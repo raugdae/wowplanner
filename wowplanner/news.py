@@ -34,6 +34,9 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 29), "1.21.1", "1.16.0", (
+        "Herbes : les composants rares s'affichent sur chaque plante survolée, plus seulement sur la première.",
+    )),
     News(date(2026, 12, 29), "1.21.0", "1.16.0", (
         "Herbes : en survolant une plante, son infobulle dit quels composants rares elle peut donner (Lichen à "
         "volants, Chaperose, Stranglevigne, Lotus noir…) avec leur taux d'après les récoltes de la guilde, sinon "
