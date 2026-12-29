@@ -325,6 +325,15 @@ CREATE TABLE IF NOT EXISTS game_spellbook (
     read_at      INTEGER NOT NULL,
     data         TEXT    NOT NULL
 );
+-- Addon WoW : hauts faits d'exploration lus en jeu (addon.parse_exploration, JSON), remplacés à chaque envoi, et
+-- vitesse mesurée sur sa monture (mètres par seconde).
+CREATE TABLE IF NOT EXISTS game_exploration (
+    character_id INTEGER PRIMARY KEY REFERENCES characters (id) ON DELETE CASCADE,
+    read_at      INTEGER,
+    data         TEXT,
+    mount_speed  REAL,
+    mount_at     INTEGER
+);
 -- Addon WoW : équipement d'un perso (addon.parse_gear, JSON) : pièces portées, dans les sacs et à la banque, avec le
 -- texte de leur infobulle. La banque est gardée tant qu'elle n'est pas relue.
 CREATE TABLE IF NOT EXISTS game_gear (
@@ -2178,6 +2187,38 @@ class Database:
                 "INSERT OR REPLACE INTO game_spellbook (character_id, read_at, data) VALUES (?, ?, ?)",
                 (character_id, int(spellbook.get("ts") or time.time()),
                  json.dumps(spellbook["tabs"], ensure_ascii=False, separators=(",", ":"))))
+
+    def store_game_exploration(self, character_id: int, exploration: dict[str, Any] | None,
+                               mount_speed: tuple[float, int] | None) -> None:
+        """Relevé d'exploration et vitesse de monture lus en jeu ; ce qui manque à l'envoi est gardé. Un relevé plus
+        ancien que celui déjà connu est ignoré (renvoi du même fichier, autre client)."""
+        old = self.conn.execute("SELECT read_at FROM game_exploration WHERE character_id = ?",
+                                (character_id,)).fetchone()
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO game_exploration (character_id) VALUES (?)", (character_id,))
+            if exploration is not None and (old is None or (old["read_at"] or 0) <= exploration["ts"]):
+                self.conn.execute(
+                    "UPDATE game_exploration SET read_at = ?, data = ? WHERE character_id = ?",
+                    (exploration["ts"] or int(time.time()),
+                     json.dumps(exploration["achievements"], ensure_ascii=False, separators=(",", ":")),
+                     character_id))
+            if mount_speed is not None:
+                self.conn.execute("UPDATE game_exploration SET mount_speed = ?, mount_at = ? WHERE character_id = ?",
+                                  (mount_speed[0], mount_speed[1] or int(time.time()), character_id))
+
+    def game_exploration(self, character_id: int) -> dict[str, Any]:
+        """{"read_at", "achievements" (ou None), "mount_speed", "mount_at"} ; valeurs None si rien n'a été lu."""
+        row = self.conn.execute("SELECT read_at, data, mount_speed, mount_at FROM game_exploration "
+                                "WHERE character_id = ?", (character_id,)).fetchone()
+        out: dict[str, Any] = {"read_at": None, "achievements": None, "mount_speed": None, "mount_at": None}
+        if row is None:
+            return out
+        out.update(read_at=row["read_at"], mount_speed=row["mount_speed"], mount_at=row["mount_at"])
+        try:
+            out["achievements"] = json.loads(row["data"]) if row["data"] else None
+        except ValueError:
+            pass
+        return out
 
     def store_game_gear(self, character_id: int, gear: dict[str, Any], bank_at: int | None = None) -> None:
         """Équipement lu en jeu ; sans "bank" (banque pas relue), celle déjà connue est gardée."""

@@ -876,7 +876,7 @@ autocomplete="off">
         if not snapshot:
             body = (f'<p class="crumb"><a href="/hdv">← Hôtel des ventes</a></p><h1 class="title">⚖️ {title}</h1>'
                     '<p class="empty">Pas encore de relevé de l\'hôtel des ventes neutre de Baie-du-Butin : il arrive '
-                    'avec le prochain relevé (toutes les 20 minutes).</p>')
+                    'avec le prochain relevé (le site vérifie toutes les 20 minutes, Blizzard publie environ toutes les heures).</p>')
             return self._render(request, title, "hdv", body)
         q = request.query
         min_gain = {"1pa": 100, "10pa": 1000, "1po": 10000, "10po": 100000}.get(q.get("min", "10pa"), 1000)

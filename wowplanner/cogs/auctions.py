@@ -124,6 +124,7 @@ class AuctionCog(commands.Cog):
         dates = [d for d in (items_date, goods_date) if d]
         stamp = max(dates) if dates else time.time()  # date des données chez Blizzard
         key = f"{int(items_date or 0)}:{int(goods_date or 0)}"
+        self.db.set_setting("ah_checked_at", str(int(time.time())))  # dernière vérification chez Blizzard
         fresh = not (items_date and goods_date and self.db.get_setting("ah_data_version") == key)
         if not fresh and self._listing is not None:
             return "pas de nouvelles données"
@@ -138,6 +139,7 @@ class AuctionCog(commands.Cog):
         ts = int(stamp) // 3600 * 3600  # un relevé par heure au plus
         self.db.store_ah_snapshot(ts, points)
         self.db.set_setting("ah_data_version", key)
+        self.db.set_setting("ah_data_stamp", str(int(stamp)))  # date exacte des données chez Blizzard
         log.info("Hôtel des ventes %s : %d objets relevés%s", house, len(points), sales)
         return f"{len(points)} objets relevés{sales}"
 

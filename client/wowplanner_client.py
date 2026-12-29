@@ -39,7 +39,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 
-VERSION = "1.15.0"
+VERSION = "1.16.0"
 SITE_URL = "https://wow.raug-info.ch"
 REPO_URL = "https://github.com/raugdae/wowplanner"
 TERMS_VERSION = "6"  # à changer si les conditions ci-dessous changent : elles sont alors redemandées
@@ -456,6 +456,8 @@ def inventory_payload(saved: dict[str, Any]) -> dict[str, Any]:
             "bank_at": entry.get("bankAt"), "professions": entry.get("professions") or None, "recipes": recipes,
             "spellbook": spellbook_payload(entry.get("spellbook")),
             "gear": gear_payload(entry.get("gear")),
+            "exploration": exploration_payload(entry.get("explore")),
+            "mount_speed": mount_payload(entry.get("mount")),
         })
     return {"client": VERSION, "characters": out, "hunt": hunt_payload(db), "scans": scans_payload(db),
             "nodes": nodes_payload(db), "gather_loot": gather_loot_payload(db), "gather_log": gather_log_payload(db),
@@ -513,6 +515,44 @@ def gear_payload(raw: Any) -> dict[str, Any] | None:
         return None
     return {"ts": int(raw.get("ts") or 0), "worn": items(raw.get("worn")), "bags": items(raw.get("bags")),
             "bank": items(raw.get("bank")) if "bank" in raw else None}
+
+
+def exploration_payload(raw: Any) -> dict[str, Any] | None:
+    """Hauts faits d'exploration d'un perso (me.explore = {t, a = {[haut fait] = {c, d, k = {{id, a, n, f}}}}}) :
+    {"ts", "achievements": [{"id", "done", "date", "criteria": [{"id", "asset", "name", "done"}]}]} ; None si
+    l'addon ne les a pas lus (pas d'API des hauts faits) ou si c'est illisible."""
+    if not isinstance(raw, dict):
+        return None
+    table = raw.get("a")
+    if isinstance(table, list):  # numéros 1, 2, 3… relus comme une liste
+        table = dict(enumerate(table, 1))
+    if not isinstance(table, dict):
+        return None
+    ints = lambda v: int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
+    out = []
+    for key, ach in table.items():
+        ach_id = ints(key) if not isinstance(key, str) else (int(key) if key.isdigit() else None)
+        if not ach_id or not isinstance(ach, dict):
+            continue
+        criteria = [{"id": ints(c.get("id")), "asset": ints(c.get("a")) or 0, "name": str(c.get("n") or ""),
+                     "done": bool(c.get("f"))}
+                    for c in _lua_list(ach.get("k")) if isinstance(c, dict) and ints(c.get("id"))]
+        if criteria:
+            out.append({"id": ach_id, "done": bool(ach.get("c")), "date": ints(ach.get("d")), "criteria": criteria})
+    if not out:
+        return None
+    out.sort(key=lambda a: a["id"])
+    return {"ts": ints(raw.get("t")) or 0, "achievements": out}
+
+
+def mount_payload(raw: Any) -> dict[str, Any] | None:
+    """Vitesse de monture lue en jeu (me.mount = {s = m/s, t}) : {"speed", "ts"} ; None si jamais lue."""
+    if not isinstance(raw, dict):
+        return None
+    speed, ts = raw.get("s"), raw.get("t")
+    if not isinstance(speed, (int, float)) or isinstance(speed, bool) or speed <= 0:
+        return None
+    return {"speed": float(speed), "ts": int(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0}
 
 
 def scans_payload(db: Any) -> list[dict[str, Any]]:

@@ -129,7 +129,8 @@ def test_exploration_tool(tmp_path):
     total = out["total"]
     assert total["zones"] == 2 and total["zones_terminees"] == 1
     assert total["sous_zones_decouvertes"] == len(areas_of(ALTERAC)) + 2
-    assert out["armurerie"]["il_y_a"] == "0 min" and out["faction"] == "Alliance"
+    assert out["sources"]["armurerie"]["il_y_a"] == "0 min" and out["faction"] == "Alliance"
+    assert out["sources"]["addon"].startswith("pas encore")
     # Manquants seulement (défaut) : la zone terminée n'est pas listée.
     assert [z["zone"] for z in out["zones"]] == ["Berceau-de-l'Hiver"]
     zone = out["zones"][0]
@@ -141,7 +142,7 @@ def test_exploration_tool(tmp_path):
     names = [s["nom"] for leg in route["etapes"] for s in leg["sous_zones"]]
     assert sorted(names) == sorted(s["nom"] for s in zone["manquantes"])
     alliance = {m["name"] for m in exploration.data()["flight_masters"] if m["faction"] & 1}
-    assert route["depart"] in alliance and route["a_monture"]
+    assert route["depart"] in alliance and route["vitesse"] == "monture 60 %"  # niveau 50, rien de mesuré
     # Tout montrer : la zone terminée aussi, avec ses sous-zones découvertes.
     full = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "manquants_seulement": False,
                                                    "itineraire": False})
@@ -163,7 +164,7 @@ def test_exploration_tool(tmp_path):
 def test_exploration_without_data(tmp_path):
     db, _, _ = seeded(tmp_path)
     out = assistant.call(ctx(db), "exploration", {"perso": "Sansdonnee", "itineraire": False})
-    assert "note_donnees" in out and out["armurerie"] == "jamais synchronisé avec l'armurerie"
+    assert "note_donnees" in out and out["sources"]["armurerie"] == "jamais synchronisé avec l'armurerie"
     assert out["total"]["sous_zones_decouvertes"] == 0 and out["total"]["zones_terminees"] == 0
     assert len(out["zones"]) == 2
 
@@ -217,3 +218,157 @@ def test_achievements_tool(tmp_path):
     with pytest.raises(assistant.ToolError):
         assistant.call(ctx(db), "hauts_faits", {"etat": "bof"})
     assert json.dumps(out, ensure_ascii=False)  # sérialisable pour le protocole MCP
+
+
+# ------------------------------------------------------------------ relevé de l'addon (1.20) et sources réunies
+
+
+def addon_payload(winter: list[int], ts: int, **extra) -> dict:
+    """Envoi du client pour Elwyn : Berceau-de-l'Hiver vu en jeu, critères reconnus de trois façons."""
+    areas = exploration.data()["areas"]
+    third, fifth, sixth = (areas[str(c)] for c in (winter[2], winter[4], winter[5]))
+    criteria = [
+        {"id": winter[3], "asset": 0, "name": "", "done": True},             # numéro de l'armurerie
+        {"id": 7, "asset": fifth["ov"], "name": "", "done": True},            # index seul + calque de carte
+        {"id": 5, "asset": 0, "name": sixth["name"].upper(), "done": True},  # nom seul (casse différente)
+        {"id": third["cr"], "asset": 0, "name": "", "done": False},           # pas encore découverte
+        {"id": 1, "asset": 0, "name": "", "done": True},                      # index sans rien d'autre : ignoré
+    ]
+    return {"characters": [{"name": "Elwyn", "exploration": {"ts": ts, "achievements": [
+        {"id": ACH_WINTER, "done": False, "date": None, "criteria": criteria}]}, **extra}]}
+
+
+def store(db, payload) -> None:
+    from wowplanner.addon import parse_inventory
+
+    for game in parse_inventory(payload):
+        character = next(c for c in db.get_characters(UID) if c.name == game.name)
+        db.store_game_exploration(character.id, game.exploration, game.mount_speed)
+
+
+def test_parse_exploration_payload():
+    from wowplanner.addon import parse_exploration, parse_mount_speed
+
+    assert parse_exploration(None) is None and parse_exploration({"achievements": "x"}) is None
+    got = parse_exploration({"ts": 5, "achievements": [{"id": 9, "done": True, "date": 100, "criteria": [
+        {"id": 3, "asset": 4, "name": " Lac ", "done": True}, "x", {"done": True}]}, {"id": "?"}]})
+    assert got == {"ts": 5, "achievements": [{"id": 9, "done": True, "date": 100, "criteria": [
+        {"id": 3, "asset": 4, "name": "Lac", "done": True}]}]}
+    assert parse_mount_speed({"speed": 14.04, "ts": 3}) == (14.0, 3)
+    assert parse_mount_speed({"speed": 7.0}) is None and parse_mount_speed({"speed": True}) is None
+
+
+def test_sources_are_combined(tmp_path):
+    db, elwyn, winter = seeded(tmp_path)
+    now = int(time.time())
+    store(db, addon_payload(winter, now))
+    out = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "zone": "berceau", "manquants_seulement": False,
+                                                  "itineraire": False})
+    assert out["sources"]["addon"]["il_y_a"] == "0 min"
+    zone = out["zones"][0]
+    found = {d["nom"]: d["source"] for d in zone["decouvertes_liste"]}
+    names = {c: exploration.data()["areas"][str(c)]["name"] for c in winter}
+    # Deux sous-zones de l'armurerie, trois de l'addon (numéro, calque, nom) : cinq découvertes.
+    assert zone["decouvertes"] == f"5 / {len(winter)}"
+    assert found[names[winter[0]]] == found[names[winter[1]]] == "armurerie"
+    assert found[names[winter[3]]] == found[names[winter[4]]] == found[names[winter[5]]] == "addon"
+    assert names[winter[2]] not in found
+    # Une sous-zone découverte des deux côtés : « les deux ».
+    payload = addon_payload(winter, now + 60)
+    payload["characters"][0]["exploration"]["achievements"][0]["criteria"].append(
+        {"id": winter[0], "asset": 0, "name": "", "done": True})
+    store(db, payload)
+    again = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "zone": "berceau", "manquants_seulement": False,
+                                                    "itineraire": False})
+    assert {d["nom"]: d["source"] for d in again["zones"][0]["decouvertes_liste"]}[names[winter[0]]] == "les deux"
+    # Haut fait obtenu en jeu, pas encore dans l'armurerie : zone terminée selon l'addon.
+    done = addon_payload(winter, now + 120)
+    done["characters"][0]["exploration"]["achievements"][0].update(done=True, date=now)
+    store(db, done)
+    finished = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "itineraire": False})
+    assert finished["total"]["zones_terminees"] == 2 and finished["zones"] == []
+
+
+def test_addon_double_send_and_old_send(tmp_path):
+    db, elwyn, winter = seeded(tmp_path)
+    now = int(time.time())
+    store(db, addon_payload(winter, now))
+    first = assistant.call(ctx(db), "exploration", {"perso": "Elwyn"})
+    store(db, addon_payload(winter, now))  # même fichier renvoyé
+    assert assistant.call(ctx(db), "exploration", {"perso": "Elwyn"}) == first
+    old = addon_payload(winter, now - 3600)  # relevé plus ancien (autre client) : ignoré
+    old["characters"][0]["exploration"]["achievements"][0]["criteria"] = []
+    store(db, old)
+    assert assistant.call(ctx(db), "exploration", {"perso": "Elwyn"})["total"] == first["total"]
+    count = db.conn.execute("SELECT COUNT(*) FROM game_exploration").fetchone()[0]
+    assert count == 1
+
+
+def test_mount_speed(tmp_path):
+    assert exploration.travel_speed(50, 14.0) == (14.0, 100)
+    assert exploration.travel_speed(50, 14.4)[1] == 100        # carotte au bout d'un bâton : toujours 100 %
+    assert exploration.travel_speed(50, 11.2)[1] == 60
+    assert exploration.travel_speed(50, None) == (exploration.MOUNT, 60)
+    assert exploration.travel_speed(20, None) == (exploration.WALK, 0)
+    assert exploration.travel_speed(50, 14.0, forced_pct=0) == (exploration.WALK, 0)
+    db, elwyn, winter = seeded(tmp_path)
+    slow = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "zone": "berceau"})["itineraire"][0]
+    store(db, {"characters": [{"name": "Elwyn", "mount_speed": {"speed": 14.0, "ts": int(time.time())}}]})
+    fast = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "zone": "berceau"})["itineraire"][0]
+    assert fast["vitesse"] == "monture 100 %" and fast["duree_estimee_min"] < slow["duree_estimee_min"]
+    forced = assistant.call(ctx(db), "exploration", {"perso": "Elwyn", "zone": "berceau", "vitesse_monture": 60})
+    assert forced["itineraire"][0]["vitesse"] == "monture 60 %"
+
+
+def test_refresh_armory_tool(tmp_path):
+    import asyncio
+
+    db, elwyn, _ = seeded(tmp_path)
+    calls = []
+
+    async def refresh(user_id, character_id):
+        calls.append((user_id, character_id))
+        return True, "🔄 **Elwyn** relu."
+
+    out = asyncio.run(assistant.call_async(ctx(db), "relire_armurerie", {"perso": "Elwyn"}, refresh))
+    assert out["relu"] and out["message"] == "🔄 Elwyn relu." and calls == [(UID, elwyn.id)]
+    with pytest.raises(assistant.ToolError, match="introuvable parmi les tiens"):
+        asyncio.run(assistant.call_async(ctx(db), "relire_armurerie", {"perso": "Grom"}, refresh))
+    assert len(calls) == 1
+    with pytest.raises(assistant.ToolError):
+        assistant.call(ctx(db), "relire_armurerie", {"perso": "Elwyn"})  # pas de bot derrière
+    definition = assistant.TOOLS_BY_NAME["relire_armurerie"].definition()
+    assert definition["annotations"]["readOnlyHint"] is False
+    assert assistant.TOOLS_BY_NAME["exploration"].definition()["annotations"]["readOnlyHint"] is True
+
+
+def test_refresh_armory_cooldown(tmp_path):
+    """Pont site → bot : au plus une relecture par perso toutes les 10 minutes, seulement ses persos."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from wowplanner.cogs import webbridge
+    from wowplanner.webmember import ActionError
+
+    db, elwyn, _ = seeded(tmp_path)
+    grom = db.get_characters(OTHER)[0]
+    synced = []
+
+    class FakeArmory:
+        available = True
+
+        async def sync(self, character, max_age):
+            synced.append((character.id, max_age))
+            return SimpleNamespace(found=True)
+
+    bridge = webbridge.WebBridge.__new__(webbridge.WebBridge)
+    bridge.db, bridge._armory_refreshed = db, {}
+    bridge.bot = SimpleNamespace(get_cog=lambda name: FakeArmory() if name == "ArmoryCog" else None)
+    ok, _ = asyncio.run(bridge.refresh_armory(UID, elwyn.id))
+    assert ok and synced == [(elwyn.id, 0)]
+    ok, text = asyncio.run(bridge.refresh_armory(UID, elwyn.id))
+    assert not ok and "réessaie dans" in text and len(synced) == 1
+    with pytest.raises(ActionError):
+        asyncio.run(bridge.refresh_armory(UID, grom.id))
+    bridge._armory_refreshed[elwyn.id] -= webbridge.ARMORY_REFRESH_SECONDS
+    assert asyncio.run(bridge.refresh_armory(UID, elwyn.id))[0] and len(synced) == 2

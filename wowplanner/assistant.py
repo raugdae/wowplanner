@@ -14,7 +14,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
-from typing import Any, Callable
+from typing import Any, Awaitable, Callable
 
 from .auctions import money_text
 from .db import Character, Database
@@ -55,6 +55,8 @@ Règles :
 - hauts_faits donne l'état des hauts faits (critères manquants, les plus avancés d'abord) ; exploration donne les
   sous-zones à découvrir d'un perso et un itinéraire : suis l'ordre proposé, rappelle les sous-zones trop hautes pour
   son niveau et précise que l'état date de la dernière synchro avec l'armurerie.
+- relire_armurerie relit un perso dans l'armurerie tout de suite (au plus toutes les 10 min) : propose-le quand des
+  données de l'armurerie semblent en retard, en rappelant que Blizzard ne la met à jour qu'après une déconnexion.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -86,11 +88,14 @@ class Tool:
     description: str
     schema: dict[str, Any]
     run: Callable[[Context, dict[str, Any]], dict[str, Any]]
+    # Outil qui agit (relire_armurerie) : exécuté par call_async avec la fonction du bot qui relit l'armurerie.
+    run_async: Callable[[Context, dict[str, Any], Any], Awaitable[dict[str, Any]]] | None = None
 
     def definition(self) -> dict[str, Any]:
         return {
             "name": self.name, "title": self.title, "description": self.description, "inputSchema": self.schema,
-            "annotations": {"title": self.title, "readOnlyHint": True, "openWorldHint": False},
+            "annotations": {"title": self.title, "readOnlyHint": self.run_async is None,
+                            "openWorldHint": self.run_async is not None},
         }
 
 
@@ -178,9 +183,18 @@ def site_status(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
         meta, items = db.game_inventory(c.id)
         mine.append({"perso": c.name, "addon": _when(ctx, meta["updated_at"]) if meta else None,
                      "banque": _when(ctx, meta["bank_at"]) if meta else None})
+    def setting(key: str) -> int | None:
+        value = db.get_setting(key)
+        return int(value) if value and value.isdigit() else None
+
     return {
         "hdv": {"numero": ctx.house or None, "releve": _when(ctx, db.ah_snapshot_time()),
-                "frequence": "un relevé toutes les 20 minutes environ (quand l'API de Blizzard en publie un nouveau)",
+                "donnees_blizzard": _when(ctx, setting("ah_data_stamp")),
+                "derniere_verification": _when(ctx, setting("ah_checked_at")),
+                "frequence": "Blizzard publie de nouvelles données environ une fois par heure ; le site vérifie toutes "
+                             "les 20 minutes, donc un relevé arrive jusqu'à 20 min après sa publication. « releve » "
+                             "est rangé à l'heure pile (données de 12:14 : relevé de 12:00) ; donnees_blizzard donne "
+                             "l'heure exacte.",
                 "objets_en_vente": db.conn.execute("SELECT COUNT(*) FROM ah_latest").fetchone()[0],
                 "objets_sans_nom": _unnamed(db)},
         "tes_donnees_de_jeu": mine,
@@ -1446,7 +1460,8 @@ def _continent(value: str) -> str | None:
 
 
 def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
-    from .exploration import DANGER, MAX_ROUTE, nearest_master, plan_route, travel_minutes, zone_states, data
+    from .exploration import (ADDON, ARMORY, DANGER, MAX_ROUTE, data, nearest_master, plan_route, travel_minutes,
+                              travel_speed, zone_states)
     from .travel import faction_of
 
     character = _my_character(ctx, _text(args, "perso"))
@@ -1454,8 +1469,13 @@ def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     if not catalog_list:
         raise ToolError(NO_CATALOG)
     rows = [r for r in ctx.db.member_achievements(ctx.user_id) if r["character_id"] == character.id]
-    zones = zone_states(catalog_list, rows)
+    game = ctx.db.game_exploration(character.id)
+    zones = zone_states(catalog_list, rows, game["achievements"])
     level = character.level
+    forced = args.get("vitesse_monture")
+    if forced is not None:
+        forced = _int(args, "vitesse_monture", 60, 0, 310)
+    speed, mount_pct = travel_speed(level, game["mount_speed"], forced)
     faction = faction_of([character.race])
     missing_only = args.get("manquants_seulement", True) is not False
     continent = _continent(_text(args, "continent", required=False))
@@ -1481,14 +1501,17 @@ def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {
         "perso": character.name, "niveau": level,
         "faction": "Horde" if faction == 2 else "Alliance",
-        "armurerie": _when(ctx, character.armory_synced_at) or "jamais synchronisé avec l'armurerie",
+        "sources": {
+            ARMORY: _when(ctx, character.armory_synced_at) or "jamais synchronisé avec l'armurerie",
+            ADDON: _when(ctx, game["read_at"]) or "pas encore de relevé (addon 1.20 et client 1.16 ou plus)",
+        },
         "total": counts(zones),
         "par_continent": [{"continent": c, **counts([z for z in zones if z.continent == c])}
                           for c in sorted({z.continent for z in zones})],
     }
-    if not rows:
-        out["note_donnees"] = ("Aucun haut fait lu pour ce perso dans l'armurerie (jamais synchronisé, ou rien "
-                               "d'exploré qu'elle connaisse) : tout est compté comme à découvrir.")
+    if not rows and not game["achievements"]:
+        out["note_donnees"] = ("Aucun haut fait d'exploration lu pour ce perso, ni dans l'armurerie ni par l'addon : "
+                               "tout est compté comme à découvrir.")
     chosen = [z for z in zones if (not continent or z.continent == continent)
               and (not zone_key or zone_key in normalize(z.name) or zone_key in normalize(z.achievement))]
     if zone_key and not chosen:
@@ -1505,7 +1528,10 @@ def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
             "manquantes": [spot(s) for s in z.missing] or None,
         }
         if not missing_only:
-            entry["decouvertes_liste"] = [s.name for s in z.subzones if s.done] or None
+            entry["decouvertes_liste"] = [{"nom": s.name, "source": _source(s.sources)}
+                                          for s in z.subzones if s.done] or None
+        if z.complete:
+            entry["terminee_selon"] = _source(z.completed_by) if z.completed_by else "toutes les sous-zones"
         out["zones"].append({k: v for k, v in entry.items() if v is not None})
 
     want_route = args.get("itineraire", True) is not False
@@ -1541,8 +1567,8 @@ def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
                 routes.append({
                     "continent": c, "depart": route.start, "sous_zones": sum(len(leg.subzones) for leg in route.legs),
                     "distance_totale_m": round(route.yards),
-                    "duree_estimee_min": travel_minutes(route.yards, level),
-                    "a_monture": bool(level and level >= 40),
+                    "duree_estimee_min": travel_minutes(route.yards, speed),
+                    "vitesse": f"monture {mount_pct} %" if mount_pct else "à pied",
                     "maitre_de_vol_le_plus_proche_du_debut": near[0]["name"] if near else None,
                     "etapes": legs,
                 })
@@ -1552,14 +1578,21 @@ def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     if skipped:
         out["laissees_de_cote"] = [{"zone": s.zone, **spot(s)} for s in skipped]
     out["note"] = (
-        "État des sous-zones lu dans l'armurerie Blizzard à la dernière synchro du perso (date dans armurerie) : "
-        "une découverte récente peut manquer. coord : position approximative du centre de la sous-zone sur la "
+        "État des sous-zones : armurerie Blizzard (mise à jour par Blizzard après une déconnexion, parfois des "
+        "heures plus tard ; relire_armurerie la relit) et relevé de l'addon (envoyé par le client à chaque synchro), "
+        "réunis : une sous-zone découverte dans l'une est découverte ; dates dans sources, source de chaque "
+        "découverte dans decouvertes_liste (manquants_seulement faux). coord : position approximative du centre de la sous-zone sur la "
         "carte de sa zone (comme /way x y) ; une grande sous-zone se découvre souvent dès son bord. niveau : niveau "
         f"de la sous-zone ; trop_haut : plus de {DANGER} niveaux au-dessus du perso. Itinéraire : ordre conseillé "
         "(plus court chemin approché, à vol d'oiseau, sans le relief, les murs ni les monstres), par continent, une "
         "étape par zone traversée ; vol_conseille_jusqu_a : maître de vol à rejoindre avant une étape lointaine. "
-        "duree_estimee_min : trajet seul, à monture (60 %) dès le niveau 40, à pied avant.")
+        "duree_estimee_min : trajet seul, à la vitesse de la monture mesurée en jeu par l'addon (sinon 60 % dès le "
+        "niveau 40, à pied avant ; vitesse_monture pour l'imposer).")
     return out
+
+
+def _source(sources: set[str]) -> str:
+    return "les deux" if len(sources) > 1 else next(iter(sources), "")
 
 
 def _start_point(name: str, continent: str, faction: int, zones: list[Any],
@@ -1579,6 +1612,28 @@ def _start_point(name: str, continent: str, faction: int, zones: list[Any],
             return z.name, (sum(s.wx for s in z.subzones) / len(z.subzones),
                             sum(s.wy for s in z.subzones) / len(z.subzones))
     return None
+
+
+# Relecture de l'armurerie à la demande : (membre, perso) -> (relu ?, message), voir cogs/webbridge.refresh_armory.
+Refresher = Callable[[int, int], Awaitable[tuple[bool, str]]]
+
+
+def _refresh_unavailable(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    raise ToolError("Relecture de l'armurerie indisponible ici.")
+
+
+async def refresh_armory(ctx: Context, args: dict[str, Any], refresh: Refresher | None) -> dict[str, Any]:
+    character = _my_character(ctx, _text(args, "perso"))  # un perso du joueur connecté, seulement
+    if refresh is None:
+        raise ToolError("Relecture de l'armurerie indisponible pour l'instant (bot arrêté ou armurerie absente).")
+    ok, text = await refresh(ctx.user_id, character.id)
+    fresh = ctx.db.get_character(character.id) or character
+    return {"perso": character.name, "relu": ok, "message": text.replace("**", ""),
+            "armurerie": _when(ctx, fresh.armory_synced_at),
+            "note": "Blizzard ne met à jour l'armurerie qu'après une déconnexion du jeu, parfois avec des heures de "
+                    "retard : une relecture ne voit que ce que Blizzard a déjà publié. Pour l'exploration du jour, le "
+                    "relevé de l'addon (envoyé par le client) est plus frais. Au plus une relecture toutes les 10 min "
+                    "par perso."}
 
 
 def _schema(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
@@ -1748,8 +1803,8 @@ TOOLS: list[Tool] = [
                                                                                "(decalage_suivant)."}}),
          achievements),
     Tool("exploration", "Exploration des zones",
-         "Hauts faits d'exploration d'un perso du joueur : sous-zones découvertes et manquantes, par continent et "
-         "par zone (niveau de chaque sous-zone, coordonnées sur la carte comme /way), date de la synchro, et un "
+         "Hauts faits d'exploration d'un perso du joueur (armurerie et relevé de l'addon réunis, date de chaque "
+         "source) : sous-zones découvertes et manquantes, par continent et par zone (niveau de chaque sous-zone, coordonnées sur la carte comme /way), date de la synchro, et un "
          "itinéraire conseillé pour découvrir ce qui manque (ordre des sous-zones, étapes par zone, maîtres de vol "
          "à rejoindre, distance et durée estimées). Sans continent ni zone, l'itinéraire n'est calculé que s'il "
          "reste peu de sous-zones.",
@@ -1765,9 +1820,18 @@ TOOLS: list[Tool] = [
                                                               "de vol, zone ou sous-zone), sinon le maître de vol "
                                                               "qui donne le trajet le plus court."},
                   "niveau_max": {"type": "integer", "minimum": 1, "maximum": 70,
-                                 "description": "Optionnel : laisser de côté les sous-zones d'un niveau supérieur."}},
+                                 "description": "Optionnel : laisser de côté les sous-zones d'un niveau supérieur."},
+                  "vitesse_monture": {"type": "integer", "minimum": 0, "maximum": 310,
+                                      "description": "Optionnel : bonus de vitesse de la monture en % (0 à pied, 60, "
+                                                     "100) ; sinon celui mesuré en jeu par l'addon."}},
                  ["perso"]),
          exploration_tool),
+    Tool("relire_armurerie", "Relire un perso dans l'armurerie",
+         "Relit tout de suite un perso du joueur dans l'armurerie Blizzard (hauts faits, exploration, métiers, "
+         "équipement, talents), au lieu d'attendre la synchro de nuit. Au plus une fois toutes les 10 minutes par "
+         "perso. Blizzard ne met à jour l'armurerie qu'après une déconnexion du jeu, parfois avec des heures de "
+         "retard.",
+         _schema({"perso": PERSO}, ["perso"]), _refresh_unavailable, run_async=refresh_armory),
 ]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
@@ -1777,6 +1841,16 @@ def call(ctx: Context, name: str, args: dict[str, Any]) -> dict[str, Any]:
     tool = TOOLS_BY_NAME[name]
     if not isinstance(args, dict):
         raise ToolError("Paramètres invalides.")
+    return tool.run(ctx, args)
+
+
+async def call_async(ctx: Context, name: str, args: dict[str, Any], refresh: Refresher | None = None) -> dict[str, Any]:
+    """Comme call, et exécute aussi les outils qui agissent (run_async)."""
+    tool = TOOLS_BY_NAME[name]
+    if not isinstance(args, dict):
+        raise ToolError("Paramètres invalides.")
+    if tool.run_async is not None:
+        return await tool.run_async(ctx, args, refresh)
     return tool.run(ctx, args)
 
 

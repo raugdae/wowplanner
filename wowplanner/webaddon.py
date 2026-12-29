@@ -422,6 +422,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
             )
             if game.spellbook:
                 db.store_game_spellbook(character.id, game.spellbook)
+            if game.exploration or game.mount_speed:
+                db.store_game_exploration(character.id, game.exploration, game.mount_speed)
             if game.gear:
                 db.store_game_gear(character.id, game.gear, game.bank_at)
                 for piece in (p for part in game.gear.values() if isinstance(part, list) for p in part):

@@ -1,3 +1,3 @@
 """WoW Planner — bot Discord d'organisation de sorties donjon/raid pour WoW Forever."""
 
-__version__ = "1.67.0"
+__version__ = "1.68.0"

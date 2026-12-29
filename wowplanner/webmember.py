@@ -260,6 +260,7 @@ class MemberPages:
         router.add_post("/mes-persos/{id}/role", self.set_role)
         router.add_post("/mes-persos/{id}/supprimer", self.delete_character)
         router.add_post("/mes-persos/{id}/favori", self.set_favorite)
+        router.add_post("/mes-persos/{id}/armurerie", self.refresh_armory)
         router.add_get("/api/armurerie", self.armory_lookup)
         router.add_get("/atelier", self.atelier_page)
         router.add_post("/atelier/commander", self.place_order)
@@ -584,6 +585,7 @@ placeholder="Stuff requis, point de rendez-vous…"></textarea></label>
             return self._render(request, "Mes persos", "mes-persos", body)
         csrf = self._csrf_field()
         mine = self.site.db.get_characters(user.id)
+        strict_armory = backend.armory_enabled
         rows = []
         for c in mine:
             choices = [("", "Aucun")] + [(r, LABELS[r]) for r in roles_for(c.wow_class)]
@@ -601,6 +603,12 @@ placeholder="Stuff requis, point de rendez-vous…"></textarea></label>
                 f'data-confirm="Supprimer {esc(c.name)} (et ses métiers) ? Ses inscriptions aux sorties restent, sans le perso.">'
                 f'{csrf}<button class="act danger">Supprimer</button></form>'
             )
+            reread = (
+                f'<form method="post" action="/mes-persos/{c.id}/armurerie" class="inline">{csrf}'
+                '<button class="act" title="Relire tout de suite ce perso dans l\'armurerie Blizzard (hauts faits, '
+                'métiers, équipement). Au plus une fois toutes les 10 min.">🔄 Armurerie</button></form>'
+                if strict_armory and c.user_id == user.id else ""
+            )
             origin = source_tags(c)
             title = "Ne plus en faire mon perso préféré" if c.favorite else "En faire mon perso préféré"
             star = (
@@ -611,7 +619,7 @@ placeholder="Stuff requis, point de rendez-vous…"></textarea></label>
             rows.append(
                 f'<tr><td>{star}</td><td><a class="who-cell" href="/perso/{c.id}">{avatar_html(c)}<b>{esc(c.name)}</b></a></td>'
                 f'<td class="num">{c.level or ""}</td><td>{class_span(c)}</td><td>{esc(race_label(c.race))}</td>'
-                f"<td>{role_form}</td><td>{origin}</td><td>{delete}</td></tr>"
+                f"<td>{role_form}</td><td>{origin}</td><td>{reread} {delete}</td></tr>"
             )
         table = (
             '<div class="table-wrap"><table><thead><tr><th title="Perso préféré">★</th><th>Perso</th>'
@@ -811,6 +819,10 @@ l'artisan reçoit la commande en MP, et chacun peut répondre ici ou sur Discord
     async def set_favorite(self, request: web.Request) -> web.StreamResponse:
         cid = self._id(request)
         return await self._act(request, "/mes-persos", lambda user, form: self.backend.set_favorite(user, cid))
+
+    async def refresh_armory(self, request: web.Request) -> web.StreamResponse:
+        cid = self._id(request)
+        return await self._act(request, "/mes-persos", lambda user, form: self.backend.refresh_armory_web(user, cid))
 
     async def armory_lookup(self, request: web.Request) -> web.Response:
         user = self._web_user()

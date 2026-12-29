@@ -1,9 +1,15 @@
 """Hauts faits d'exploration d'un perso et itinéraire pour découvrir ce qui manque (outil « exploration » du
 Conseiller IA).
 
-L'état vient de l'armurerie Blizzard (hauts faits du perso, relus à chaque synchro : db.character_achievements) : pour
-chaque haut fait « Exploration de <zone> », chaque critère est une sous-zone, remplie ou non. La découverte des
-sous-zones est propre à chaque perso (contrairement aux hauts faits d'héritage, partagés sur le compte).
+L'état vient de deux sources, réunies (une sous-zone découverte dans l'une est découverte) :
+- l'armurerie Blizzard (hauts faits du perso, relus à chaque synchro : db.character_achievements) : pour chaque haut
+  fait « Exploration de <zone> », chaque critère est une sous-zone, remplie ou non. Blizzard ne la met à jour qu'après
+  une déconnexion du jeu, parfois avec des heures de retard ;
+- le relevé de l'addon (addon 1.20, db.game_exploration), envoyé par le client à chaque synchro : à jour en jeu. Ses
+  critères sont reconnus par le numéro de l'armurerie (CriteriaTree), celui de Criteria, celui du calque de carte
+  (assetID) ou, à défaut, par leur nom.
+La découverte des sous-zones est propre à chaque perso (contrairement aux hauts faits d'héritage, partagés sur le
+compte).
 
 La position des sous-zones vient des tables du jeu (static/exploration.json, généré par tools/exploration_map.py) :
 coordonnées sur la carte de la zone (comme /way) et dans le monde (en mètres, pour les distances). Les hauts faits
@@ -12,6 +18,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -21,6 +29,7 @@ DATA = Path(__file__).parent / "static" / "exploration.json"
 WALK, MOUNT = 7.0, 11.2       # vitesse à pied et sur une monture à 60 % (mètres par seconde)
 MOUNT_LEVEL = 40              # niveau de la première monture
 DANGER = 3                    # sous-zone signalée quand son niveau dépasse celui du perso d'autant
+ARMORY, ADDON = "armurerie", "addon"
 FLY_FROM = 1500               # au-delà de cette distance (m) jusqu'à l'étape suivante, on conseille le maître de vol
 MAX_ROUTE = 300               # sous-zones au plus dans un itinéraire (un continent entier en compte moins)
 
@@ -41,7 +50,11 @@ class SubZone:
     y: float
     wx: float
     wy: float
-    done: bool = False
+    sources: set[str] = field(default_factory=set)  # ARMORY, ADDON : qui la dit découverte
+
+    @property
+    def done(self) -> bool:
+        return bool(self.sources)
 
 
 @dataclass
@@ -53,6 +66,7 @@ class ZoneState:
     levels: tuple[int, int]
     completed_at: int | None
     subzones: list[SubZone] = field(default_factory=list)
+    completed_by: set[str] = field(default_factory=set)
 
     @property
     def found(self) -> int:
@@ -64,34 +78,83 @@ class ZoneState:
 
     @property
     def complete(self) -> bool:
-        return self.completed_at is not None or not self.missing
+        return bool(self.completed_by) or not self.missing
 
 
-def zone_states(achievements: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list[ZoneState]:
+def _key(text: str | None) -> str:
+    text = unicodedata.normalize("NFKD", (text or "").replace("’", "'"))
+    return re.sub(r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c)).lower()).strip()
+
+
+def _addon_done(entry: dict[str, Any], kids: list[dict[str, Any]], areas: dict[str, Any]) -> set[int]:
+    """Critères (numéros de l'armurerie) qu'un haut fait du relevé de l'addon dit remplis : reconnus par numéro de
+    CriteriaTree, de Criteria, de calque (assetID), ou par le nom de la sous-zone."""
+    by_number: dict[int, int] = {}
+    by_asset: dict[int, int] = {}
+    by_name: dict[str, int] = {}
+    for k in kids:
+        p = areas[str(k["id"])]
+        by_number[k["id"]] = k["id"]
+        if p.get("cr"):
+            by_number.setdefault(p["cr"], k["id"])
+        if p.get("ov"):
+            by_asset[p["ov"]] = k["id"]
+        for name in (k.get("description"), p["name"]):
+            if name:
+                by_name.setdefault(_key(name), k["id"])
+    done = set()
+    for c in entry.get("criteria") or []:
+        if not c.get("done"):
+            continue
+        number = c.get("id") or 0  # l'addon met l'index du critère quand le jeu ne donne pas son numéro
+        hit = (by_number.get(number) if number >= 100 else None) or by_asset.get(c.get("asset") or 0) or by_name.get(_key(c.get("name")))
+        if hit:
+            done.add(hit)
+    return done
+
+
+def zone_states(achievements: list[dict[str, Any]], rows: list[dict[str, Any]],
+                addon: list[dict[str, Any]] | None = None) -> list[ZoneState]:
     """Zones à explorer d'un perso : `achievements` = catalogue (db.achievement_catalog), `rows` = ses hauts faits
-    (lignes de db.member_achievements de ce perso). Un haut fait d'exploration de zone est un haut fait dont les
-    critères sont des sous-zones connues ; obtenu, toutes ses sous-zones comptent comme découvertes (l'armurerie ne
-    détaille pas toujours les critères d'un haut fait obtenu)."""
+    dans l'armurerie (lignes de db.member_achievements de ce perso), `addon` = hauts faits d'exploration du relevé de
+    l'addon (db.game_exploration). Un haut fait d'exploration de zone est un haut fait dont les critères sont des
+    sous-zones connues ; obtenu (dans l'une ou l'autre source), toutes ses sous-zones comptent comme découvertes
+    (l'armurerie ne détaille pas toujours les critères d'un haut fait obtenu)."""
     areas, zones = data()["areas"], data()["zones"]
     mine = {r["achievement_id"]: r for r in rows}
+    game = {a["id"]: a for a in addon or [] if isinstance(a, dict) and a.get("id")}
     out = []
     for a in achievements:
         kids = [k for k in (a.get("criteria") or {}).get("children") or [] if str(k["id"]) in areas]
         if not kids:
             continue
         row = mine.get(a["id"]) or {}
-        completed = row.get("completed_at") or None
-        done = {c[0] for c in (row.get("progress") or {}).get("children") or []
-                if isinstance(c, (list, tuple)) and len(c) >= 3 and c[2]}
+        entry = game.get(a["id"]) or {}
+        completed = row.get("completed_at") or entry.get("date") or None
+        by: set[str] = set()
+        if row.get("completed_at"):
+            by.add(ARMORY)
+        if entry.get("done"):
+            by.add(ADDON)
+        if by and completed is None:
+            completed = 0
+        armory_done = {c[0] for c in (row.get("progress") or {}).get("children") or []
+                       if isinstance(c, (list, tuple)) and len(c) >= 3 and c[2]}
+        addon_done = _addon_done(entry, kids, areas) if entry else set()
         first = areas[str(kids[0]["id"])]
         zone = zones.get(str(first["zone"])) or {}
         state = ZoneState(a["id"], a["name"], zone.get("name") or a["name"], zone.get("continent") or "?",
-                          tuple(zone.get("levels") or (0, 0)), completed)
+                          tuple(zone.get("levels") or (0, 0)), completed if by else None, completed_by=by)
         for k in kids:
             p = areas[str(k["id"])]
+            sources = set(by)
+            if k["id"] in armory_done:
+                sources.add(ARMORY)
+            if k["id"] in addon_done:
+                sources.add(ADDON)
             state.subzones.append(SubZone(
                 k["id"], k.get("description") or p["name"], state.name, state.continent, p["level"],
-                p["x"], p["y"], p["wx"], p["wy"], done=completed is not None or k["id"] in done))
+                p["x"], p["y"], p["wx"], p["wy"], sources=sources))
         out.append(state)
     out.sort(key=lambda z: (z.continent, z.levels, z.name))
     return out
@@ -221,7 +284,23 @@ def plan_route(points: list[SubZone], faction: int,
     return Route(continent, name, legs, sum(leg.yards for leg in legs))
 
 
-def travel_minutes(yards: float, level: int | None) -> int:
-    """Durée du trajet en minutes, à monture dès le niveau 40, à pied avant (sans les vols ni les combats)."""
-    speed = MOUNT if (level or 0) >= MOUNT_LEVEL else WALK
+def travel_speed(level: int | None, measured: float | None = None, forced_pct: int | None = None) -> tuple[float, int]:
+    """(mètres par seconde, bonus de monture en %) : bonus imposé, sinon vitesse mesurée en jeu sur sa monture
+    (arrondie à 60 ou 100 % si elle en est proche : un bonus d'aura ou de talent ne compte pas), sinon 60 % dès le
+    niveau 40, à pied avant."""
+    if forced_pct is not None:
+        return WALK * (1 + forced_pct / 100), forced_pct
+    if measured and measured > WALK:
+        pct = round((measured / WALK - 1) * 100)
+        for usual in (60, 100):
+            if abs(pct - usual) <= 15:
+                pct = usual
+        return WALK * (1 + pct / 100), pct
+    if (level or 0) >= MOUNT_LEVEL:
+        return MOUNT, 60
+    return WALK, 0
+
+
+def travel_minutes(yards: float, speed: float) -> int:
+    """Durée du trajet en minutes à cette vitesse (sans les vols ni les combats)."""
     return max(1, round(yards / speed / 60))

@@ -236,12 +236,12 @@ les vrais relevés du site, avec leur date.</p>
         methods = [m.get("method") for m in (message if batch else [message]) if isinstance(m, dict)]
         log.info("MCP : %s (membre %s, client : %s)", ", ".join(map(str, methods)) or "?", owner,
                  request.headers.get("User-Agent", "?")[:80])
-        replies = [r for r in (self._handle(owner, m) for m in (message if batch else [message])) if r is not None]
+        replies = [r for r in [await self._handle(owner, m) for m in (message if batch else [message])] if r is not None]
         if not replies:
             return web.Response(status=202)  # que des notifications
         return web.json_response(replies if batch else replies[0])
 
-    def _handle(self, user_id: int, message: Any) -> dict[str, Any] | None:
+    async def _handle(self, user_id: int, message: Any) -> dict[str, Any] | None:
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str):
             return _rpc_error(message.get("id") if isinstance(message, dict) else None, -32600, "Requête JSON-RPC invalide.")
         method, msg_id = message["method"], message.get("id")
@@ -261,10 +261,22 @@ les vrais relevés du site, avec leur date.</p>
         if method == "tools/list":
             return _rpc_result(msg_id, {"tools": [t.definition() for t in assistant.TOOLS]})
         if method == "tools/call":
-            return _rpc_result(msg_id, self._call_tool(user_id, params))
+            return _rpc_result(msg_id, await self._call_tool(user_id, params))
         return _rpc_error(msg_id, -32601, f"Méthode inconnue : {method}")
 
-    def _call_tool(self, user_id: int, params: dict[str, Any]) -> dict[str, Any]:
+    async def _refresh(self, user_id: int, character_id: int) -> tuple[bool, str]:
+        """Relecture de l'armurerie par le bot (cogs/webbridge.refresh_armory) ; ses refus deviennent un message."""
+        from .webmember import ActionError
+
+        actions = self.site.actions
+        if actions is None or not hasattr(actions, "refresh_armory"):
+            raise assistant.ToolError("Relecture de l'armurerie indisponible pour l'instant.")
+        try:
+            return await actions.refresh_armory(user_id, character_id)
+        except ActionError as exc:
+            raise assistant.ToolError(str(exc)) from None
+
+    async def _call_tool(self, user_id: int, params: dict[str, Any]) -> dict[str, Any]:
         name, args = params.get("name"), params.get("arguments") or {}
         if name not in assistant.TOOLS_BY_NAME:
             return {"content": [{"type": "text", "text": f"Outil inconnu : {name}"}], "isError": True}
@@ -274,7 +286,7 @@ les vrais relevés du site, avec leur date.</p>
         ctx = assistant.Context(self.site.db, user_id, self.site.guild_id(),
                                 int(getattr(self.site, "auction_house", 0) or 0), self.pages.tz)
         try:
-            data = assistant.plain(assistant.call(ctx, name, args))
+            data = assistant.plain(await assistant.call_async(ctx, name, args, self._refresh))
         except assistant.ToolError as exc:
             return {"content": [{"type": "text", "text": str(exc)}], "isError": True}
         except Exception:

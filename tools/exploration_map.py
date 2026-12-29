@@ -101,7 +101,10 @@ def main() -> None:
         covered = [areas[o[f"AreaID_{k}"]] for k in range(4) if o.get(f"AreaID_{k}", "0") in areas]
         level = max((int(a["ExplorationLevel"]) for a in covered), default=0)
         name = clean(node["Description_lang"]) or (clean(covered[0]["AreaName_lang"]) if covered else "?")
+        # cr / ov : numéros du critère (Criteria) et du calque, pour reconnaître la sous-zone dans le relevé de
+        # l'addon (GetAchievementCriteriaInfo donne criteriaID et assetID) si son numéro n'est pas celui du CriteriaTree.
         out_areas[node["ID"]] = {"name": name, "zone": int(uimap), "level": level,
+                                 "cr": int(c["ID"]), "ov": int(c["Asset"]),
                                  "x": round(100 * x, 1), "y": round(100 * y, 1), "wx": wx, "wy": wy}
         zone = zones.setdefault(uimap, {"name": ui_names.get(uimap, uimap),
                                         "continent": CONTINENTS[places[uimap][0]], "levels": [level, level]})

@@ -76,6 +76,14 @@ class GameCharacter:
     spellbook: dict[str, Any] | None = None
     # Équipement : {"ts", "worn", "bags", "bank" (None : pas relue)}, voir parse_gear ; None : pas encore lu.
     gear: dict[str, Any] | None = None
+    # Hauts faits d'exploration lus en jeu (addon 1.20) : {"ts", "achievements": [{"id", "done", "date", "criteria":
+    # [{"id", "asset", "name", "done"}]}]}, voir parse_exploration ; None : pas lus.
+    exploration: dict[str, Any] | None = None
+    mount_speed: tuple[float, int] | None = None  # (mètres par seconde sur sa monture, date de la mesure)
+
+
+MAX_EXPLORE_ACHIEVEMENTS = 200
+MAX_EXPLORE_CRITERIA = 60
 
 
 def _int(value: Any, low: int = 0, high: int = MAX_COUNT) -> int | None:
@@ -139,8 +147,43 @@ def parse_inventory(payload: Any) -> list[GameCharacter]:
                 ]
         c.spellbook = parse_spellbook(raw.get("spellbook"))
         c.gear = parse_gear(raw.get("gear"))
+        c.exploration = parse_exploration(raw.get("exploration"))
+        c.mount_speed = parse_mount_speed(raw.get("mount_speed"))
         found.append(c)
     return found
+
+
+def parse_exploration(raw: Any) -> dict[str, Any] | None:
+    """Hauts faits d'exploration lus en jeu : {"ts", "achievements": [{"id", "done", "date", "criteria": [{"id",
+    "asset", "name", "done"}]}]}, bornés ; None si absent ou vide."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("achievements"), list):
+        return None
+    out = []
+    for a in raw["achievements"][:MAX_EXPLORE_ACHIEVEMENTS]:
+        aid = _int(a.get("id"), 1, 10_000_000) if isinstance(a, dict) else None
+        if not aid:
+            continue
+        criteria = []
+        for k in a.get("criteria") if isinstance(a.get("criteria"), list) else []:
+            if not isinstance(k, dict):
+                continue
+            name = k.get("name").strip()[:80] if isinstance(k.get("name"), str) else ""
+            cid, asset = _int(k.get("id"), 0, 10_000_000), _int(k.get("asset"), 0, 10_000_000)
+            if cid or asset or name:
+                criteria.append({"id": cid or 0, "asset": asset or 0, "name": name, "done": k.get("done") is True})
+            if len(criteria) >= MAX_EXPLORE_CRITERIA:
+                break
+        out.append({"id": aid, "done": a.get("done") is True, "date": _int(a.get("date"), 1, 2**40),
+                    "criteria": criteria})
+    return {"ts": _int(raw.get("ts"), 0, 2**40) or 0, "achievements": out} if out else None
+
+
+def parse_mount_speed(raw: Any) -> tuple[float, int] | None:
+    """Vitesse mesurée en jeu sur sa monture : {"speed" (mètres par seconde), "ts"}."""
+    if not isinstance(raw, dict) or isinstance(raw.get("speed"), bool) or not isinstance(raw.get("speed"), (int, float)):
+        return None
+    speed = float(raw["speed"])
+    return (round(speed, 1), _int(raw.get("ts"), 0, 2**40) or 0) if 7.5 < speed <= 40 else None
 
 
 def parse_spellbook(raw: Any) -> dict[str, Any] | None:

@@ -52,6 +52,8 @@ NAME_CACHE_SECONDS = 3600
 # Liste complète des membres du serveur (choix du membre dans la page d'administration).
 GUILD_MEMBERS_CACHE_SECONDS = 300
 GUILD_MEMBERS_PAGE = 1000  # maximum de Discord par requête
+# Relecture de l'armurerie à la demande (site, Conseiller IA) : au plus une par perso dans ce délai (secondes).
+ARMORY_REFRESH_SECONDS = 600
 
 
 class WebBridge(commands.Cog):
@@ -67,6 +69,7 @@ class WebBridge(commands.Cog):
         # Dernière synchro lancée depuis le site : {"by", "started", "finished", "lines", "running"}.
         self.sync_state: dict[str, Any] | None = None
         self._sync_task: asyncio.Task | None = None
+        self._armory_refreshed: dict[int, float] = {}  # perso -> dernière relecture à la demande (monotonic)
 
     async def cog_load(self) -> None:
         self.bot.website.enable_actions(self)
@@ -350,6 +353,36 @@ class WebBridge(commands.Cog):
         self.db.set_preferred_role(character.id, role or None)
         text = f"rôle préféré : **{LABELS[role]}**" if role else "plus de rôle préféré"
         return f"✅ **{character.name}** : {text}."
+
+    async def refresh_armory(self, user_id: int, character_id: int) -> tuple[bool, str]:
+        """Relit tout de suite un perso du joueur dans l'armurerie (hauts faits, métiers, équipement…), au plus une
+        fois par ARMORY_REFRESH_SECONDS par perso. (relu ?, message). Lève ActionError si ce n'est pas son perso."""
+        character = self.db.get_character(character_id)
+        if character is None or character.user_id != user_id:
+            raise ActionError("Ce perso n'est pas à toi.")
+        armory = self.armory
+        if armory is None:
+            raise ActionError("Armurerie indisponible (clés Blizzard absentes).")
+        now = time.monotonic()
+        last = self._armory_refreshed.get(character.id)
+        if last is not None and now - last < ARMORY_REFRESH_SECONDS:
+            wait = int(ARMORY_REFRESH_SECONDS - (now - last)) // 60 + 1
+            return False, (f"**{character.name}** vient d'être relu : réessaie dans {wait} min "
+                           f"(au plus une relecture toutes les {ARMORY_REFRESH_SECONDS // 60} min).")
+        self._armory_refreshed[character.id] = now
+        result = await armory.sync(character, max_age=0)
+        if result is None or result.found is None:
+            return False, "Armurerie injoignable pour l'instant, rien n'a changé. Réessaie plus tard."
+        if not result.found:
+            return False, f"**{character.name}** introuvable dans l'armurerie (perso jamais déconnecté, ou niveau < 10)."
+        return True, (f"🔄 **{character.name}** relu dans l'armurerie. Blizzard ne la met à jour qu'après une "
+                      "déconnexion du jeu, parfois avec des heures de retard.")
+
+    async def refresh_armory_web(self, user: WebUser, character_id: int) -> str:
+        ok, text = await self.refresh_armory(user.id, character_id)
+        if not ok:
+            raise ActionError(text)
+        return text
 
     async def set_favorite(self, user: WebUser, character_id: int) -> str:
         """Perso préféré du joueur ; le choisir à nouveau le retire."""

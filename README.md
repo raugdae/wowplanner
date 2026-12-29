@@ -714,8 +714,8 @@ tête de `NEWS` (un test vérifie qu'elle annonce les versions du dépôt). Le s
 propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
 jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,
 table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
-`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Dix-sept
-outils en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet` (avec l'hôtel neutre, le relevé en jeu, qui le
+`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Dix-huit
+outils, en lecture seule sauf `relire_armurerie` : `etat_du_site`, `chercher_objet`, `prix_objet` (avec l'hôtel neutre, le relevé en jeu, qui le
 fabrique dans la guilde, où il sert : recettes, commissions et caisses du commerce), `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
 hôtel principal ou neutre : série par heure (7 jours au plus) ou par jour, tendance, volatilité, stock, jour de la
 semaine, et heure par heure de la journée sur 7 jours : prix, ventes et stock moyens),
@@ -735,8 +735,18 @@ reconnus à leurs critères, présents dans `static/exploration.json` : génér�
 tables de Forever (wago.tools : critère de type 43 → calque de carte `WorldMapOverlay` → sous-zone `AreaTable` et son
 niveau ; carte de zone par `UiMapXMapArt`, ou à défaut par la zone parente, Forever ayant refait l'image de plusieurs
 cartes ; position dans le monde par `UiMapAssignment` ; maîtres de vol `TaxiNodes`), à relancer après un patch qui
-ajoute des zones. Les numéros de critères de l'armurerie sont ceux de `CriteriaTree` ; l'état vient de la synchro
-de l'armurerie (pas de l'addon) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+ajoute des zones. Les numéros de critères de l'armurerie sont ceux de `CriteriaTree`. Deux sources réunies (une
+sous-zone découverte dans l'une est découverte, date de chaque source et source de chaque découverte) : l'armurerie
+(mise à jour par Blizzard après une déconnexion, parfois des heures plus tard) et le relevé de l'addon 1.20
+(`Explore.lua` : hauts faits dont un critère est de type 43, trouvés en parcourant les catégories, relus à la
+connexion et quelques secondes après `CRITERIA_UPDATE` / `ACHIEVEMENT_EARNED`), envoyé par le client 1.16 avec
+l'inventaire (table `game_exploration`, un relevé par perso, le plus récent gagne) ; ses critères sont reconnus par
+numéro de `CriteriaTree` ou de `Criteria`, par calque de carte (assetID) ou par nom. Vitesse de monture mesurée en jeu
+(`GetUnitSpeed` sur sa monture, arrondie à 60 ou 100 %) pour la durée des itinéraires, paramètre `vitesse_monture`
+pour l'imposer. `relire_armurerie` relit un perso tout de suite (aussi bouton 🔄 Armurerie de la page Mes persos ;
+au plus une fois toutes les 10 min par perso, `cogs/webbridge.refresh_armory`). `etat_du_site` donne l'heure exacte
+des données de l'HdV chez Blizzard (`ah_data_stamp`, publiées environ toutes les heures) et la dernière vérification
+(`ah_checked_at`, toutes les 20 min) : le relevé est rangé à l'heure pile ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.
 

@@ -34,6 +34,12 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 29), "1.20.0", "1.16.0", (
+        "Exploration : l'addon relève tes hauts faits d'exploration en jeu, et le client les envoie à chaque synchro. "
+        "Tes découvertes du jour comptent sans attendre l'armurerie de Blizzard.",
+        "Vitesse de monture : l'addon note ta vitesse quand tu es sur ta monture, pour estimer la durée des "
+        "itinéraires d'exploration.",
+    )),
     News(date(2026, 12, 28), "1.19.0", "1.15.0", (
         "Récolte : chaque récolte est maintenant datée. Le site calcule le butin moyen sur une période (depuis le "
         "patch du 18/12, 7 derniers jours, dates au choix) et compare avant / après le patch, composants rares compris.",

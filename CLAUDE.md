@@ -13,7 +13,7 @@ le connecteur claude.ai « wow »). Plus un **addon WoW** (Lua) et un **client l
 le lien addon ↔ site.
 
 - Dépôt : https://github.com/raugdae/wowplanner (branche `main`), licence MIT.
-- Version : `wowplanner/__init__.py` → `__version__` (1.67.0 au 2026-12-29 ; addon 1.19.0, client 1.15.0). Le `version` de `pyproject.toml`
+- Version : `wowplanner/__init__.py` → `__version__` (1.68.0 au 2026-12-29 ; addon 1.20.0, client 1.16.0). Le `version` de `pyproject.toml`
   (1.35.1) n'est **pas** tenu à jour.
 - Messages de commit en français, se terminant par la version, ex. `… (v1.51.0)`.
 
