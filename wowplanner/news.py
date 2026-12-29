@@ -34,6 +34,11 @@ class News:
 
 
 NEWS: list[News] = [
+    News(date(2026, 12, 29), "1.21.0", "1.16.0", (
+        "Herbes : en survolant une plante, son infobulle dit quels composants rares elle peut donner (Lichen à "
+        "volants, Chaperose, Stranglevigne, Lotus noir…) avec leur taux d'après les récoltes de la guilde, sinon "
+        "les tiennes, sinon ce qu'en dit le wiki.",
+    )),
     News(date(2026, 12, 29), "1.20.0", "1.16.0", (
         "Exploration : l'addon relève tes hauts faits d'exploration en jeu, et le client les envoie à chaque synchro. "
         "Tes découvertes du jour comptent sans attendre l'armurerie de Blizzard.",

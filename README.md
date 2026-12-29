@@ -659,6 +659,14 @@ Le jeu interdit aux addons tout accès réseau : trois pièces travaillent ensem
   point hors de la période), valeur d'une récolte, « peu fiable » sous 30 récoltes. Page Récolte : sélecteur de
   période et, pour une ressource, tableau avant / après le patch (récoltes datées seulement) ; outil `recolte` :
   `depuis`, `jusqua`, `periode`, recherche par objet obtenu (« Lichen »), `avant_apres_patch`.
+  `Herbs.lua` : **composants rares dans l'infobulle d'une herbe** survolée dans le monde (`GameTooltip` OnShow, ni
+  perso ni objet, propriétaire `UIParent`) : Lichen à volants, Chaperose, Stranglevigne (tombent en cueillant d'autres
+  herbes sur Forever) et Lotus noir (herbe à part, montré s'il tombe d'une autre), puis jusqu'à 3 autres composants vus.
+  Taux de la guilde (`herbRates` de Data.lua, `gather.herb_rates` : depuis le patch dès 30 récoltes, sinon tout
+  l'historique ; ETag avec `gather_loot_version`), sinon du compte (`ns.gatherRates`), sinon « possible » d'après le
+  wiki (table `WIKI` : herbe → composant, warcraft.wiki.gg « Forever herbalism techniques », novembre 2026 ; Hantefeuille
+  et Sauge démoniaque incertaines). Herbe reconnue par le nom de l'objet récolté (sans accents) ou par la récolte
+  principale du compte.
   `Farm.lua` : **sessions de farm** (`WowPlannerDB.farm` : en cours + 200 terminées). Compte seulement ce qui est
   ramassé pendant la session : messages de butin du jeu (`CHAT_MSG_LOOT`, « Vous recevez le butin : … » : monstres,
   herbes, filons, dépeçage ; pas les quêtes, crafts, banque, courrier, échanges ni l'HdV, qui n'en envoient pas) et

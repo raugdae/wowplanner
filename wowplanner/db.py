@@ -1697,6 +1697,12 @@ class Database:
         row = self.conn.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM flight_times").fetchone()
         return f"{row[0]}.{row[1]}"
 
+    def gather_loot_version(self) -> str:
+        """Change dès qu'une récolte datée ou un total de butin arrive (Data.lua : taux des composants rares)."""
+        harvests = self.conn.execute("SELECT COUNT(*), COALESCE(MAX(t), 0) FROM gather_harvests").fetchone()
+        loot = self.conn.execute("SELECT COUNT(*), COALESCE(MAX(updated_at), 0) FROM gather_loot").fetchone()
+        return f"{harvests[0]}.{harvests[1]}.{loot[0]}.{loot[1]}"
+
     def gather_version(self) -> str:
         row = self.conn.execute("SELECT COUNT(*), COALESCE(SUM(hits), 0) FROM gather_nodes").fetchone()
         return f"{row[0]}.{row[1]}"

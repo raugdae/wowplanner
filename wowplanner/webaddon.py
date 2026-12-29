@@ -35,7 +35,7 @@ from .gameicons import item_kind
 from .profit import VENDOR_REAGENTS
 from .flights import lua_flights, parse_flights
 from .farm import frozen_valuation, parse_farm_sessions
-from .gather import lua_nodes, parse_gather_log, parse_gather_loot, parse_nodes
+from .gather import herb_rates, lua_herb_rates, lua_nodes, parse_gather_log, parse_gather_loot, parse_nodes
 from .quests import AREAS, lua_data, lua_gaps, merge_loot, parse_hunt, parse_loot, parse_places, wiki_loot
 from .recipes import normalize
 from .webauth import MEMBER_RECHECK_SECONDS
@@ -323,7 +323,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         cover = db.conn.execute("SELECT MAX(ts) FROM ah_sales_cover").fetchone()[0] or 0
         etag = (f'"{snapshot}-{cover}-{db.quests_version()}-{db.loot_version()}-{db.spells_version()}-'
                 f'{db.commerce_version()}-{db.ah_neutral_snapshot_time() or 0}-{db.ah_ingame_time("alliance") or 0}-'
-                f'{db.ah_ingame_time("neutral") or 0}-{db.gather_version()}-{db.flights_version()}"')
+                f'{db.ah_ingame_time("neutral") or 0}-{db.gather_version()}-{db.flights_version()}-'
+                f'{db.gather_loot_version()}"')
         if request.headers.get("If-None-Match") == etag:
             return web.Response(status=304, headers={"ETag": etag})
         now = int(time.time())
@@ -343,7 +344,8 @@ tes métiers et tes recettes envoyés au site pour la calculatrice.</p>
         gathered, flights = db.gather_nodes(), db.flights()
         text = lua_data(prices, db.quest_rows(), db.quest_links(), db.quest_places(), loot, db.spells_to_read(),
                         trade, gaps, vendor, lua_nodes(gathered) if gathered else None,
-                        lua_flights(flights) if flights else None)
+                        lua_flights(flights) if flights else None,
+                        lua_herb_rates(herb_rates(db.gather_harvests(), db.gather_loot(), self.pages.tz, now)))
         response = web.Response(text=text, content_type="text/plain", headers={"ETag": etag})
         response.enable_compression()
         return response

@@ -351,6 +351,31 @@ def period_rates(harvests: list[Harvest], legacy: list[GatherLoot], period: Peri
     return loot_rates(harvest_totals(chosen) + (legacy if period.undated else []), reference)
 
 
+def herb_rates(harvests: list[Harvest], legacy: list[GatherLoot], tz: Any, now: int) -> dict[str, LootRates]:
+    """Taux des composants rares par herbe pour l'infobulle de l'addon : depuis le dernier patch quand il y a assez de
+    récoltes (UNRELIABLE), sinon sur tout l'historique."""
+    recent = period_rates(harvests, legacy, make_period("patch", tz, now))
+    everything = period_rates(harvests, legacy, make_period("tout", tz, now))
+    out = {}
+    for name, rates in everything.items():
+        if rates.kind and rates.kind != "herb":
+            continue
+        chosen = recent.get(name)
+        out[name] = chosen if chosen is not None and not chosen.unreliable else rates
+    return out
+
+
+def lua_herb_rates(rates: dict[str, LootRates]) -> str:
+    """Bloc `herbRates` de Data.lua : { ["Sang-royal"] = { n = récoltes, {objet, taux}, … } } (composants rares de la
+    guilde, sans la récolte principale), lu par Herbs.lua pour l'infobulle des herbes."""
+    parts = []
+    for name, r in sorted(rates.items()):
+        rare = [f"{{{i},{rate:.4f}}}" for i, _, rate in r.items if i != r.main]
+        if r.n and rare:
+            parts.append(f"[{_lua_string(name)}]={{n={r.n},{','.join(rare)}}}")
+    return "herbRates = {" + ",".join(parts) + "},"
+
+
 def before_after(harvests: list[Harvest], legacy: list[GatherLoot], cut: int
                  ) -> tuple[dict[str, LootRates], dict[str, LootRates]]:
     """Butin par point avant et après une date (un patch) : récoltes datées seulement, jamais les totaux sans date."""
