@@ -714,7 +714,7 @@ tête de `NEWS` (un test vérifie qu'elle annonce les versions du dépôt). Le s
 propre assistant IA (Claude : connecteur personnalisé, toutes formules ; ou tout client MCP) sur `POST /mcp`, avec un
 jeton personnel `wpia_…` créé sur la page `/assistant` (en-tête `Authorization: Bearer …`, empreinte SHA-256 en base,
 table `assistant_tokens`). Transport « Streamable HTTP » sans état, réponses JSON (pas de flux SSE : `GET /mcp` → 405) :
-`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Quinze
+`initialize` (avec les consignes `assistant.INSTRUCTIONS`, à calibrer), `tools/list`, `tools/call`, `ping`. Dix-sept
 outils en lecture seule : `etat_du_site`, `chercher_objet`, `prix_objet` (avec l'hôtel neutre, le relevé en jeu, qui le
 fabrique dans la guilde, où il sert : recettes, commissions et caisses du commerce), `historique_prix` (1 à 6 objets, jusqu'à 90 jours,
 hôtel principal ou neutre : série par heure (7 jours au plus) ou par jour, tendance, volatilité, stock, jour de la
@@ -725,7 +725,18 @@ jusqu'à Exalté, voies les moins chères par point, commissions, caisses, Faveu
 recettes connues de la guilde, fabricants, bénéfice), `ecarts_hdv` (principal ↔ neutre), `objets_par_type`,
 `tendances_marche` (plus fortes hausses et baisses sur 1 à 30 jours), `recolte` (zones des points de récolte, prix,
 butin moyen sur une période, avant / après le patch) et `sessions_farm` (sessions de farm du joueur : durée, butin,
-valeur et po/h figés et actuels, résumé par zone) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
+valeur et po/h figés et actuels, résumé par zone), `hauts_faits` (hauts faits des persos du joueur lus dans
+l'armurerie : points d'héritage, avancée par catégorie, état, date, critères manquants, les plus avancés d'abord ; un
+perso ou tous réunis comme l'onglet Héritage ; détail d'un haut fait avec `haut_fait`) et `exploration` (sous-zones
+découvertes et manquantes d'un perso, par continent et par zone, avec leur niveau et leurs coordonnées sur la carte,
+et un itinéraire : plus proche voisin puis décroisement 2-opt, à vol d'oiseau, une étape par zone, maître de vol
+conseillé avant une étape lointaine, durée à pied ou à monture ; `exploration.py`). Les hauts faits d'exploration sont
+reconnus à leurs critères, présents dans `static/exploration.json` : généré par `tools/exploration_map.py` depuis les
+tables de Forever (wago.tools : critère de type 43 → calque de carte `WorldMapOverlay` → sous-zone `AreaTable` et son
+niveau ; carte de zone par `UiMapXMapArt`, ou à défaut par la zone parente, Forever ayant refait l'image de plusieurs
+cartes ; position dans le monde par `UiMapAssignment` ; maîtres de vol `TaxiNodes`), à relancer après un patch qui
+ajoute des zones. Les numéros de critères de l'armurerie sont ceux de `CriteriaTree` ; l'état vient de la synchro
+de l'armurerie (pas de l'addon) ; chaque réponse porte la date de ses données (`releve`), les persos sont ceux du membre seulement.
 Au plus `CALLS_PER_HOUR` (120) appels par heure et par membre. Les questions passent par l'abonnement du membre : le
 site ne paie rien.
 
@@ -880,6 +891,7 @@ wowplanner/
   webpages.py          Guilde, fiche d'un perso, Métiers, Donjons (consultation)
   webcharacter.py      blocs de la fiche perso : équipement, stats, talents, équipement fabricable
   weblegacy.py         onglet Héritage de la fiche perso (hauts faits de tous les persos du membre)
+  exploration.py       hauts faits d'exploration d'un perso et itinéraire (outil MCP exploration)
   webrecipes.py        cartes de recettes (Métiers, fiche perso, atelier)
   webmember.py         Sorties, Mes persos, Atelier, Administration (formulaires des membres)
   webauction.py        Hôtel des ventes (liste, favoris, fiche avec courbe des prix et ventes estimées)
@@ -899,6 +911,7 @@ wowplanner/
 addon/WowPlanner/      addon WoW (Lua) : prix dans les infobulles, relevé de l'inventaire, quêtes de donjon, réputation Commerce, journal de combat
 client/                client local (lien entre l'addon et le site), construit par .github/workflows/client.yml
 deploy/                service systemd, envoi des sauvegardes sur un NAS (backup-nas.sh)
+tools/exploration_map.py  position et niveau des sous-zones à explorer (static/exploration.json)
 tools/aide/            base et site de démonstration, prise des captures de l'aide (Playwright)
 tests/test_core.py
 tests/test_addon.py

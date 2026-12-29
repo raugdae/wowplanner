@@ -52,6 +52,9 @@ Règles :
 - recolte donne le butin moyen par récolte depuis le dernier patch par défaut : dis toujours la période et le nombre de
   récoltes (champ « periode ») et signale les moyennes peu fiables. Pour comparer les tournées du joueur (zone, durée,
   po/h), utilise sessions_farm ; préfère les po/h de la zone (valeur totale / durée totale) à une session isolée.
+- hauts_faits donne l'état des hauts faits (critères manquants, les plus avancés d'abord) ; exploration donne les
+  sous-zones à découvrir d'un perso et un itinéraire : suis l'ordre proposé, rappelle les sous-zones trop hautes pour
+  son niveau et précise que l'état date de la dernière synchro avec l'armurerie.
 - Commence par etat_du_site si tu as besoin de savoir de quand datent les données, et par mes_persos pour connaître
   les persos, métiers et niveaux du joueur."""
 
@@ -1264,6 +1267,320 @@ def farm_sessions(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ============================================================ hauts faits et exploration
+
+ACHIEVEMENT_STATES = ("tous", "en_cours", "a_faire", "termines")
+NO_CATALOG = ("Catalogue des hauts faits pas encore lu (il vient de l'armurerie Blizzard, à la synchro de nuit) : "
+              "réessaie plus tard.")
+
+
+def _done_date(ctx: Context, ts: int | None) -> str | None:
+    return datetime.fromtimestamp(ts, ctx.tz).strftime("%d/%m/%Y") if ts else None
+
+
+def achievements(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from .weblegacy import (achievement_state, legacy_points, member_criteria, merge_member_achievements, nested_ids,
+                            shown_series)
+
+    categories, catalog_list = ctx.db.achievement_catalog()
+    if not catalog_list:
+        raise ToolError(NO_CATALOG)
+    state_wanted = _text(args, "etat", required=False, size=10).lower() or "tous"
+    if state_wanted not in ACHIEVEMENT_STATES:
+        raise ToolError("Paramètre « etat » : " + ", ".join(ACHIEVEMENT_STATES) + ".")
+    limit = _int(args, "limite", 20, 1, MAX_LIST)
+    offset = _int(args, "decalage", 0, 0, 10_000)
+    rows = ctx.db.member_achievements(ctx.user_id)  # persos du joueur connecté seulement
+    who = _text(args, "perso", required=False)
+    if who:
+        character = _my_character(ctx, who)
+        rows = [r for r in rows if r["character_id"] == character.id]
+        characters = [character]
+    else:
+        characters = ctx.db.get_characters(ctx.user_id)
+    catalog = {a["id"]: a for a in catalog_list}
+    merged = merge_member_achievements(rows, catalog)
+    criteria = member_criteria(rows)
+    series = shown_series(merged, catalog)
+    visible = [a for a in catalog_list if not a.get("series") or a["series"] in series]
+    parents = {k["achievement_id"]: a["name"] for a in visible
+               for k in (a.get("criteria") or {}).get("children") or [] if k.get("achievement_id")}
+    cats = {c["id"]: c for c in categories}
+
+    def category(a: dict[str, Any]) -> str:
+        names, cid, seen = [], a.get("category_id"), set()
+        while cid in cats and cid not in seen:
+            seen.add(cid)
+            names.append(cats[cid].get("name") or "?")
+            cid = cats[cid].get("parent_id")
+        return " > ".join(reversed(names)) or "Autres"
+
+    def state(a: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        m = achievement_state(a, catalog, merged)
+        if m and "completed_at" in m:
+            return "termine", m
+        return ("en_cours" if m else "a_faire"), m
+
+    def criteria_of(a: dict[str, Any], finished: bool) -> list[dict[str, Any]]:
+        mine = criteria.get(a["id"]) or {}
+        out = []
+        for k in (a.get("criteria") or {}).get("children") or []:
+            sub = catalog.get(k.get("achievement_id"))
+            if sub is not None:
+                done = "completed_at" in (merged.get(sub["id"]) or {})
+                name = sub["name"]
+            else:
+                amount, done = mine.get(k["id"], (0.0, False))
+                name = k.get("description") or "?"
+            entry = {"nom": name, "fait": finished or done}
+            target = k.get("amount") or 0
+            if target > 1 and not entry["fait"]:
+                entry["avancee"] = f"{int(min(mine.get(k['id'], (0.0, False))[0], target))} / {int(target)}"
+            if k.get("faction"):
+                entry["faction"] = "Horde" if k["faction"] == "HORDE" else "Alliance"
+            out.append(entry)
+        return out
+
+    def line(a: dict[str, Any], detail: bool) -> dict[str, Any]:
+        st, m = state(a)
+        out: dict[str, Any] = {"id": a["id"], "nom": a["name"], "categorie": category(a), "etat": st,
+                               "description": a.get("description"), "recompense": a.get("reward"),
+                               "heritage": bool(a.get("legacy")), "etape_de": parents.get(a["id"])}
+        if m and "character_name" in m:
+            out["perso"] = m["character_name"]
+        if st == "termine":
+            out["obtenu_le"] = _done_date(ctx, m["completed_at"])
+        elif m and m.get("progress"):
+            done, target = m["progress"]
+            out["avancee"] = f"{int(done)} / {int(target)}"
+            out["pourcentage"] = round(100 * done / target) if target else 0
+        crit = criteria_of(a, st == "termine")
+        if detail:
+            out["criteres"] = crit or None
+            kids = [catalog[k["achievement_id"]] for k in (a.get("criteria") or {}).get("children") or []
+                    if k.get("achievement_id") in catalog]
+            if kids:
+                out["etapes"] = [{"id": k["id"], "nom": k["name"], "etat": state(k)[0]} for k in kids]
+        elif st != "termine":
+            missing = [c["nom"] + (f" ({c['avancee']})" if c.get("avancee") else "") for c in crit if not c["fait"]]
+            if missing and len(crit) > 1:
+                out["criteres_manquants"] = missing[:15]
+                if len(missing) > 15:
+                    out["criteres_manquants_non_montres"] = len(missing) - 15
+        return {k: v for k, v in out.items() if v is not None}
+
+    base: dict[str, Any] = {
+        "persos": [{"perso": c.name, "armurerie": _when(ctx, c.armory_synced_at) or "jamais synchronisé"}
+                   for c in characters],
+        "points_heritage": legacy_points({aid: m for aid, m in merged.items()
+                                          if aid in catalog and (not catalog[aid].get("series")
+                                                                 or catalog[aid]["series"] in series)}, catalog),
+        "points_heritage_possibles": sum(1 for a in visible if a.get("legacy")),
+    }
+    if not rows:
+        base["note"] = ("Aucun haut fait lu pour " + ("ce perso" if who else "tes persos") + " dans l'armurerie "
+                        "(perso jamais synchronisé, ou pas encore de haut fait).")
+    wanted = _text(args, "haut_fait", required=False)
+    if wanted:
+        key = normalize(wanted)
+        found = [a for a in visible if str(a["id"]) == wanted.strip() or normalize(a["name"]) == key] or \
+                [a for a in visible if key in normalize(a["name"])]
+        if not found:
+            raise ToolError(f"Haut fait « {wanted} » introuvable (voir la liste sans haut_fait, ou recherche).")
+        return {**base, "hauts_faits": [line(a, True) for a in found[:5]]}
+    items = visible
+    if not args.get("categorie") and not args.get("recherche"):
+        inside = nested_ids(visible)  # les étapes (exploration de chaque zone…) sont dans leur parent
+        items = [a for a in items if a["id"] not in inside]
+    cat = normalize(_text(args, "categorie", required=False))
+    if cat:
+        items = [a for a in items if cat in normalize(category(a))]
+    text = normalize(_text(args, "recherche", required=False))
+    if text:
+        items = [a for a in items if text in normalize(" ".join(
+            [a["name"], a.get("description") or ""] +
+            [k.get("description") or "" for k in (a.get("criteria") or {}).get("children") or []]))]
+    summary: dict[str, list[int]] = {}
+    for a in items:
+        root = category(a).split(" > ")[0]
+        got = summary.setdefault(root, [0, 0])
+        got[0] += state(a)[0] == "termine"
+        got[1] += 1
+    if state_wanted != "tous":
+        items = [a for a in items if state(a)[0] == state_wanted]
+
+    def order(a: dict[str, Any]) -> tuple[int, float]:
+        st, m = state(a)
+        if st == "termine":
+            return 2, -float((m or {}).get("completed_at") or 0)
+        if st == "en_cours":
+            done, target = (m or {}).get("progress") or (0.0, 0.0)
+            return 0, -(done / target if target else 0.0)
+        return 1, 0.0
+
+    items = sorted(items, key=order)
+    return {
+        **base,
+        "par_categorie": [{"categorie": k, "obtenus": v[0], "total": v[1]} for k, v in summary.items()],
+        "hauts_faits": [line(a, False) for a in items[offset:offset + limit]],
+        "hauts_faits_non_montres": max(0, len(items) - offset - limit),
+        "decalage_suivant": offset + limit if len(items) > offset + limit else None,
+        "note": "Lus dans l'armurerie Blizzard à la dernière synchro de chaque perso (date dans persos). Sans perso : "
+                "tous les persos du joueur réunis (chaque haut fait compté une fois, avec le perso le plus avancé ; "
+                "les hauts faits d'héritage valent pour tout le compte). Ordre : en cours (les plus avancés "
+                "d'abord), à faire, puis terminés. Les étapes d'un haut fait (exploration de chaque zone…) sont "
+                "listées avec haut_fait, categorie ou recherche ; pour l'exploration et un itinéraire, utiliser "
+                "l'outil exploration.",
+    }
+
+
+def _continent(value: str) -> str | None:
+    key = normalize(value)
+    if not key:
+        return None
+    if "kalim" in key:
+        return "Kalimdor"
+    if "est" in key.split() or "royaume" in key or "eastern" in key:
+        return "Royaumes de l'Est"
+    raise ToolError("Paramètre « continent » : Royaumes de l'Est ou Kalimdor.")
+
+
+def exploration_tool(ctx: Context, args: dict[str, Any]) -> dict[str, Any]:
+    from .exploration import DANGER, MAX_ROUTE, nearest_master, plan_route, travel_minutes, zone_states, data
+    from .travel import faction_of
+
+    character = _my_character(ctx, _text(args, "perso"))
+    _, catalog_list = ctx.db.achievement_catalog()
+    if not catalog_list:
+        raise ToolError(NO_CATALOG)
+    rows = [r for r in ctx.db.member_achievements(ctx.user_id) if r["character_id"] == character.id]
+    zones = zone_states(catalog_list, rows)
+    level = character.level
+    faction = faction_of([character.race])
+    missing_only = args.get("manquants_seulement", True) is not False
+    continent = _continent(_text(args, "continent", required=False))
+    zone_key = normalize(_text(args, "zone", required=False))
+    max_level = args.get("niveau_max")
+    if max_level is not None:
+        max_level = _int(args, "niveau_max", 60, 1, 70)
+
+    def counts(items: list[Any]) -> dict[str, Any]:
+        found, total = sum(z.found for z in items), sum(len(z.subzones) for z in items)
+        return {"sous_zones_decouvertes": found, "sous_zones": total,
+                "pourcentage": round(100 * found / total) if total else 0,
+                "zones_terminees": sum(1 for z in items if z.complete), "zones": len(items)}
+
+    def too_high(s: Any) -> bool:
+        return bool(level and s.level and s.level > level + DANGER)
+
+    def spot(s: Any) -> dict[str, Any]:
+        out = {"nom": s.name, "coord": f"{s.x:.0f}, {s.y:.0f}", "niveau": s.level or None,
+               "trop_haut": too_high(s) or None}
+        return {k: v for k, v in out.items() if v is not None}
+
+    out: dict[str, Any] = {
+        "perso": character.name, "niveau": level,
+        "faction": "Horde" if faction == 2 else "Alliance",
+        "armurerie": _when(ctx, character.armory_synced_at) or "jamais synchronisé avec l'armurerie",
+        "total": counts(zones),
+        "par_continent": [{"continent": c, **counts([z for z in zones if z.continent == c])}
+                          for c in sorted({z.continent for z in zones})],
+    }
+    if not rows:
+        out["note_donnees"] = ("Aucun haut fait lu pour ce perso dans l'armurerie (jamais synchronisé, ou rien "
+                               "d'exploré qu'elle connaisse) : tout est compté comme à découvrir.")
+    chosen = [z for z in zones if (not continent or z.continent == continent)
+              and (not zone_key or zone_key in normalize(z.name) or zone_key in normalize(z.achievement))]
+    if zone_key and not chosen:
+        raise ToolError(f"Zone « {args.get('zone')} » inconnue. Zones : " + ", ".join(sorted({z.name for z in zones})))
+    shown = [z for z in chosen if not (missing_only and z.complete)]
+    shown.sort(key=lambda z: (z.complete, z.found / len(z.subzones) if z.subzones else 1, z.levels))
+    out["zones"] = []
+    for z in shown:
+        entry: dict[str, Any] = {
+            "zone": z.name, "continent": z.continent, "haut_fait": z.achievement, "haut_fait_id": z.achievement_id,
+            "niveaux": f"{z.levels[0]}-{z.levels[1]}" if z.levels[1] else None,
+            "decouvertes": f"{z.found} / {len(z.subzones)}", "terminee": z.complete,
+            "obtenu_le": _done_date(ctx, z.completed_at),
+            "manquantes": [spot(s) for s in z.missing] or None,
+        }
+        if not missing_only:
+            entry["decouvertes_liste"] = [s.name for s in z.subzones if s.done] or None
+        out["zones"].append({k: v for k, v in entry.items() if v is not None})
+
+    want_route = args.get("itineraire", True) is not False
+    todo = [s for z in chosen for s in z.missing]
+    skipped = [s for s in todo if max_level is not None and s.level and s.level > max_level]
+    todo = [s for s in todo if s not in skipped]
+    if want_route and todo:
+        if not (continent or zone_key) and len(todo) > 120:
+            out["itineraire"] = ("Trop de sous-zones pour un seul itinéraire : préciser continent ou zone.")
+        else:
+            start_name = _text(args, "depart", required=False)
+            routes = []
+            for c in sorted({s.continent for s in todo}):
+                points = [s for s in todo if s.continent == c]
+                start = None
+                if start_name:
+                    start = _start_point(start_name, c, faction, zones, data())
+                    if start is None and len({s.continent for s in todo}) == 1:
+                        raise ToolError(f"Départ « {start_name} » inconnu sur ce continent : nom d'un maître de vol, "
+                                        "d'une zone ou d'une sous-zone.")
+                route = plan_route(points, faction, start)
+                if route is None:
+                    continue
+                legs = []
+                for leg in route.legs:
+                    item: dict[str, Any] = {"zone": leg.zone, "sous_zones": [spot(s) for s in leg.subzones],
+                                            "distance_m": round(leg.yards)}
+                    if leg.flight_master:
+                        item["vol_conseille_jusqu_a"] = leg.flight_master
+                    legs.append(item)
+                first = route.legs[0].subzones[0]
+                near = nearest_master(faction, c, (first.wx, first.wy))
+                routes.append({
+                    "continent": c, "depart": route.start, "sous_zones": sum(len(leg.subzones) for leg in route.legs),
+                    "distance_totale_m": round(route.yards),
+                    "duree_estimee_min": travel_minutes(route.yards, level),
+                    "a_monture": bool(level and level >= 40),
+                    "maitre_de_vol_le_plus_proche_du_debut": near[0]["name"] if near else None,
+                    "etapes": legs,
+                })
+            out["itineraire"] = routes or None
+            if len(todo) > MAX_ROUTE:
+                out["itineraire_tronque"] = True
+    if skipped:
+        out["laissees_de_cote"] = [{"zone": s.zone, **spot(s)} for s in skipped]
+    out["note"] = (
+        "État des sous-zones lu dans l'armurerie Blizzard à la dernière synchro du perso (date dans armurerie) : "
+        "une découverte récente peut manquer. coord : position approximative du centre de la sous-zone sur la "
+        "carte de sa zone (comme /way x y) ; une grande sous-zone se découvre souvent dès son bord. niveau : niveau "
+        f"de la sous-zone ; trop_haut : plus de {DANGER} niveaux au-dessus du perso. Itinéraire : ordre conseillé "
+        "(plus court chemin approché, à vol d'oiseau, sans le relief, les murs ni les monstres), par continent, une "
+        "étape par zone traversée ; vol_conseille_jusqu_a : maître de vol à rejoindre avant une étape lointaine. "
+        "duree_estimee_min : trajet seul, à monture (60 %) dès le niveau 40, à pied avant.")
+    return out
+
+
+def _start_point(name: str, continent: str, faction: int, zones: list[Any],
+                 game: dict[str, Any]) -> tuple[str, tuple[float, float]] | None:
+    """Départ d'un itinéraire : maître de vol, sous-zone ou zone (centre de ses sous-zones) du continent."""
+    key = normalize(name)
+    for m in game["flight_masters"]:
+        if m["continent"] == continent and m["faction"] & faction and key in normalize(m["name"]):
+            return m["name"], (float(m["wx"]), float(m["wy"]))
+    for z in zones:
+        if z.continent != continent:
+            continue
+        for s in z.subzones:
+            if normalize(s.name) == key:
+                return s.name, (s.wx, s.wy)
+        if key in normalize(z.name) and z.subzones:
+            return z.name, (sum(s.wx for s in z.subzones) / len(z.subzones),
+                            sum(s.wy for s in z.subzones) / len(z.subzones))
+    return None
+
+
 def _schema(properties: dict[str, Any] | None = None, required: list[str] | None = None) -> dict[str, Any]:
     return {"type": "object", "properties": properties or {}, "required": required or [], "additionalProperties": False}
 
@@ -1410,6 +1727,47 @@ TOOLS: list[Tool] = [
                   "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST},
                   "session_id": {"type": "string", "description": "Optionnel : détail de cette session."}}),
          farm_sessions),
+    Tool("hauts_faits", "Hauts faits",
+         "Hauts faits de WoW Forever des persos du joueur (lus dans l'armurerie Blizzard) : points d'héritage, "
+         "avancée par catégorie et, pour chaque haut fait, état (terminé, en cours, à faire), date d'obtention, "
+         "avancée et critères manquants (boss, donjons, réputations, métiers, sous-zones…). Les plus avancés "
+         "d'abord : pour savoir quoi finir. haut_fait : détail d'un haut fait (tous ses critères et étapes). Pour "
+         "l'exploration des zones et un itinéraire, préférer l'outil exploration.",
+         _schema({"perso": {"type": "string", "description": "Optionnel : un seul perso du joueur (sinon tous ses "
+                                                              "persos réunis)."},
+                  "etat": {"type": "string", "enum": list(ACHIEVEMENT_STATES),
+                           "description": "Optionnel : tous (défaut), en_cours, a_faire ou termines."},
+                  "categorie": {"type": "string", "description": "Optionnel : catégorie (ou bout), ex. « Donjons », "
+                                                                 "« Exploration », « Artisanat »."},
+                  "recherche": {"type": "string", "description": "Optionnel : mot du nom, de la description ou "
+                                                                 "d'un critère, ex. « Onyxia »."},
+                  "haut_fait": {"type": "string", "description": "Optionnel : nom ou id d'un haut fait, pour son "
+                                                                 "détail."},
+                  "limite": {"type": "integer", "minimum": 1, "maximum": MAX_LIST},
+                  "decalage": {"type": "integer", "minimum": 0, "description": "Optionnel : pagination "
+                                                                               "(decalage_suivant)."}}),
+         achievements),
+    Tool("exploration", "Exploration des zones",
+         "Hauts faits d'exploration d'un perso du joueur : sous-zones découvertes et manquantes, par continent et "
+         "par zone (niveau de chaque sous-zone, coordonnées sur la carte comme /way), date de la synchro, et un "
+         "itinéraire conseillé pour découvrir ce qui manque (ordre des sous-zones, étapes par zone, maîtres de vol "
+         "à rejoindre, distance et durée estimées). Sans continent ni zone, l'itinéraire n'est calculé que s'il "
+         "reste peu de sous-zones.",
+         _schema({"perso": PERSO,
+                  "continent": {"type": "string", "enum": ["Royaumes de l'Est", "Kalimdor"],
+                                "description": "Optionnel : un seul continent."},
+                  "zone": {"type": "string", "description": "Optionnel : une zone (ou bout de nom), ex. « Tanaris »."},
+                  "manquants_seulement": {"type": "boolean", "description": "Vrai par défaut : seulement les zones "
+                                          "non terminées et leurs sous-zones manquantes ; faux : tout, avec les "
+                                          "sous-zones découvertes."},
+                  "itineraire": {"type": "boolean", "description": "Vrai par défaut : proposer un itinéraire."},
+                  "depart": {"type": "string", "description": "Optionnel : point de départ de l'itinéraire (maître "
+                                                              "de vol, zone ou sous-zone), sinon le maître de vol "
+                                                              "qui donne le trajet le plus court."},
+                  "niveau_max": {"type": "integer", "minimum": 1, "maximum": 70,
+                                 "description": "Optionnel : laisser de côté les sous-zones d'un niveau supérieur."}},
+                 ["perso"]),
+         exploration_tool),
 ]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 

@@ -13,7 +13,7 @@ le connecteur claude.ai « wow »). Plus un **addon WoW** (Lua) et un **client l
 le lien addon ↔ site.
 
 - Dépôt : https://github.com/raugdae/wowplanner (branche `main`), licence MIT.
-- Version : `wowplanner/__init__.py` → `__version__` (1.66.0 au 2026-12-28 ; addon 1.19.0, client 1.15.0). Le `version` de `pyproject.toml`
+- Version : `wowplanner/__init__.py` → `__version__` (1.67.0 au 2026-12-29 ; addon 1.19.0, client 1.15.0). Le `version` de `pyproject.toml`
   (1.35.1) n'est **pas** tenu à jour.
 - Messages de commit en français, se terminant par la version, ex. `… (v1.51.0)`.
 
@@ -41,7 +41,8 @@ addon/WowPlanner/      addon WoW (Lua)
 client/                client local Windows/macOS
 deploy/                wowplanner.service (systemd), backup-nas.sh (+ .conf.example)
 tools/                 scripts annexes : addon_dungeons.py, combat_demo.py (démo journaux, port 8767),
-                       aide/ (demo_build, demo_server, captures Playwright), cartes/icônes/loot wiki, travel_map.py (page Vols)
+                       aide/ (demo_build, demo_server, captures Playwright), cartes/icônes/loot wiki, travel_map.py (page Vols),
+                       exploration_map.py (sous-zones des hauts faits d'exploration)
 tests/                 pytest
 ```
 

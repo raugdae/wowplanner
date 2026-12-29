@@ -99,6 +99,12 @@ def nested_ids(achievements: list[dict[str, Any]]) -> set[int]:
             if k.get("achievement_id")}
 
 
+def shown_series(merged: dict[int, dict], catalog: dict[int, dict[str, Any]]) -> set[int]:
+    """Série de hauts faits d'héritage montrée au membre : la seconde seulement s'il n'a rien dans la première."""
+    present = {catalog[aid]["series"] for aid in merged if aid in catalog and catalog[aid].get("series")}
+    return {2} if present == {2} else {1}
+
+
 def legacy_points(merged: dict[int, dict], catalog: dict[int, dict[str, Any]]) -> int:
     """Points d'héritage : hauts faits obtenus qui en rapportent un."""
     return sum(1 for aid, m in merged.items() if "completed_at" in m and (catalog.get(aid) or {}).get("legacy"))
@@ -189,6 +195,9 @@ def _state(a: dict[str, Any], catalog: dict[int, dict[str, Any]], merged: dict[i
     return {**(m or {}), "progress": (float(done), float(total))}
 
 
+achievement_state = _state  # pour le Conseiller IA (assistant.achievements)
+
+
 def sort_by_progress(items: list[dict[str, Any]], catalog: dict[int, dict[str, Any]],
                      merged: dict[int, dict]) -> list[dict[str, Any]]:
     """Le moins avancé d'abord (pas commencés, puis par avancement croissant), terminés à la fin ; à égalité, l'ordre
@@ -236,12 +245,11 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
         return 0, ""
     catalog = {a["id"]: a for a in achievements}
     merged = merge_member_achievements(rows, catalog)
-    present = {catalog[aid]["series"] for aid in merged if aid in catalog and catalog[aid].get("series")}
-    shown_series = {2} if present == {2} else {1}
+    series = shown_series(merged, catalog)
     criteria = member_criteria(rows)
 
     def visible(a: dict[str, Any]) -> bool:
-        return not a.get("series") or a["series"] in shown_series
+        return not a.get("series") or a["series"] in series
 
     inside = nested_ids([a for a in achievements if visible(a)])
 
@@ -303,7 +311,7 @@ def legacy_html(member_characters: list[Character], rows: list[dict[str, Any]],
     missing = [c.name for c in member_characters if c.id not in {i for i, _, _ in counted}]
     missing_text = (f" Pas encore lus dans l'armurerie : {esc(', '.join(missing))}." if missing else "")
     series_text = ("Hauts faits de la seconde série du jeu (sans doute celle du mode Hardcore)."
-                   if shown_series == {2} else "")
+                   if series == {2} else "")
     head = (
         f'<div class="lg-head"><div class="lg-total"><b>{points}</b> point{"s" if points > 1 else ""} '
         f'd\'héritage <span class="muted">sur {possible}</span></div>'

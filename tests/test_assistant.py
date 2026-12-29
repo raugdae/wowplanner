@@ -265,7 +265,7 @@ def test_mcp_endpoint(tmp_path, monkeypatch, caplog):
     assert set(tools) == {"etat_du_site", "chercher_objet", "prix_objet", "historique_prix", "mes_persos",
                           "inventaire", "metiers_rentables", "butin_donjon", "commerce_marchand", "recettes_guilde",
                           "ecarts_hdv", "objets_par_type", "tendances_marche", "recolte", "fiche_perso",
-                          "sessions_farm"}
+                          "sessions_farm", "hauts_faits", "exploration"}
     assert all(t["annotations"]["readOnlyHint"] for t in tools.values())
     price = got["call0"]["result"]
     assert not price["isError"] and price["structuredContent"]["nom"] == "Étoffe de lin"
