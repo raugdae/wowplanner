@@ -562,6 +562,13 @@ a.price { text-decoration:underline dotted rgba(127,127,127,.6); text-underline-
 .ah-head { display:flex; gap:14px; align-items:center; margin-bottom:10px; }
 .ah-head .ah-icon { width:52px; height:52px; border-radius:10px; }
 .ah-head h1 { display:flex; align-items:center; gap:8px; }
+/* Infobulle d'un objet de l'HdV (survol du nom) et description du jeu sur sa fiche : même style que l'équipement. */
+.item-pop { position:absolute; z-index:50; width:300px; pointer-events:none; }
+.item-pop .tt, .tt.ah-desc { background:rgba(10,13,22,.97); color:#eee; border:1px solid #6a5a32; border-radius:8px;
+  padding:8px 10px; font-size:13px; line-height:1.4; box-shadow:0 6px 22px rgba(0,0,0,.65); text-align:left; }
+.tt.ah-desc { display:inline-block; max-width:420px; margin:0 0 12px; box-shadow:none; }
+.tt .uses { margin-top:6px; padding-top:6px; border-top:1px solid #3a3424; color:#cfd6e4; }
+.tt .uses .k { color:#f2c75c; }
 .period-tabs { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 10px; }
 .period-tabs .act { text-decoration:none; }
 /* Atelier. */

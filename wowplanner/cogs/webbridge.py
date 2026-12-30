@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import discord
 from discord.ext import commands
 
-from ..armory import character_slug
+from ..armory import ArmoryError, character_slug, parse_item
 from ..db import SOURCE_WEB, Character, Event, Order
 from ..gamedata import CLASSES, RACES, can_play, class_label, race_allows, race_label, roles_for
 from ..gear import parse_equipment
@@ -91,6 +91,22 @@ class WebBridge(commands.Cog):
     @property
     def armory_enabled(self) -> bool:
         return self.armory is not None
+
+    async def item_tooltip(self, item_id: int) -> dict | None:
+        """Infobulle du jeu d'un objet (armory.parse_item) : données de Forever, sinon de Classic (objets que Forever
+        n'a pas, voir le catalogue de l'HdV) ; None si aucune ne connaît l'objet. Lève ActionError sans armurerie, et
+        ArmoryError / aiohttp.ClientError / asyncio.TimeoutError si Blizzard ne répond pas."""
+        armory = self.armory
+        client = armory.client if armory is not None else None
+        if client is None:
+            raise ActionError("Armurerie non configurée.")
+        for namespace in ("static-forever", "static-classic1x"):
+            try:
+                return parse_item(await client.item(item_id, namespace))
+            except ArmoryError as exc:
+                if exc.status != 404:
+                    raise
+        return None
 
     def _guild_id(self) -> int:
         gid = self.bot.website.guild_id()

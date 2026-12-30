@@ -115,6 +115,13 @@ CREATE TABLE IF NOT EXISTS item_icons (
     item_id INTEGER PRIMARY KEY,
     url     TEXT
 );
+-- Infobulle du jeu d'un objet (armory.parse_item, JSON), pour l'infobulle des objets de l'HdV ; data NULL : objet
+-- inconnu des données de Forever et de Classic (redemandé plus tard).
+CREATE TABLE IF NOT EXISTS item_tooltips (
+    item_id    INTEGER PRIMARY KEY,
+    data       TEXT,
+    fetched_at INTEGER NOT NULL
+);
 
 -- Priorités de stats relues chaque nuit dans le guide (clé : spé, ou « hit_caps »), voir statsource.
 CREATE TABLE IF NOT EXISTS stat_priorities (
@@ -1063,6 +1070,23 @@ class Database:
                    WHERE id = ?""",
                 (level, avatar_url, render_url, dump(talents), dump(stats), dump(equipment), dump(reputations),
                  character_id),
+            )
+
+    # ------------------------------------------------------------ item tooltips
+
+    def item_tooltip(self, item_id: int) -> tuple[dict | None, int] | None:
+        """(infobulle du jeu ou None si Blizzard ne connaît pas l'objet, date de lecture) ; None : jamais demandée."""
+        row = self.conn.execute("SELECT data, fetched_at FROM item_tooltips WHERE item_id = ?", (item_id,)).fetchone()
+        if row is None:
+            return None
+        return (json.loads(row["data"]) if row["data"] else None), int(row["fetched_at"])
+
+    def store_item_tooltip(self, item_id: int, data: dict | None, fetched_at: int) -> None:
+        with self.conn:
+            self.conn.execute(
+                """INSERT INTO item_tooltips (item_id, data, fetched_at) VALUES (?, ?, ?)
+                   ON CONFLICT (item_id) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at""",
+                (item_id, json.dumps(data, ensure_ascii=False) if data else None, fetched_at),
             )
 
     # ------------------------------------------------------------ item icons

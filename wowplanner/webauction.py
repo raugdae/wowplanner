@@ -1,28 +1,41 @@
 """Page « Hôtel des ventes » du site : prix des objets en vente, recherche, types, favoris, cours de chaque objet.
 
 Les prix viennent de la base locale (relevés par cogs/auctions.py) : la page marche même si l'API de Blizzard ne
-répond plus, avec les derniers prix connus. Au survol d'un prix, une petite courbe des 7 derniers jours ; un clic
-ouvre la fiche de l'objet, avec sa courbe sur la période choisie et le tableau des relevés.
+répond plus, avec les derniers prix connus. Au survol d'un prix, une petite courbe des 7 derniers jours ; au survol
+du nom, l'infobulle de l'objet (celle du jeu, lue chez Blizzard une fois puis gardée, et à quoi il sert dans la
+guilde : recettes, commerce) ; un clic ouvre la fiche de l'objet, avec sa courbe sur la période choisie et le tableau
+des relevés.
 """
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
+import logging
 import math
 import time
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlencode
 
+import aiohttp
 from aiohttp import web
 
-from .armory import icon_url
+from . import commerce
+from .armory import ArmoryError, icon_url
 from .auctions import FACTION_CUT, NEUTRAL_CUT, money_parts, money_text
 from .recipes import normalize
 from .webui import PAGE_TABS_SCRIPT, QUALITY_COLORS, esc, page_tabs
 from .webmember import MemberPages
 
+log = logging.getLogger(__name__)
+
 PAGE_SIZE = 50
+# Infobulle du jeu d'un objet (Blizzard) : relue après un mois ; un objet inconnu redemandé après une semaine.
+TOOLTIP_MAX_AGE = 30 * 86400
+TOOLTIP_MISSING_RETRY = 7 * 86400
+TOOLTIP_USES_SHOWN = 8
+_TOOLTIP_FETCHES = asyncio.Semaphore(3)  # lectures chez Blizzard en même temps, au plus
 PERIODS = {"24h": (1, "24 heures"), "3j": (3, "3 jours"), "7j": (7, "7 jours"), "30j": (30, "30 jours"),
            "90j": (90, "90 jours")}
 DEFAULT_PERIOD = "7j"
@@ -95,6 +108,57 @@ def item_name(row: Any) -> str:
     name = row["name"] or f"Objet n° {row['item_id']}"
     color = QUALITY_COLORS.get(row["quality"] or "", "inherit")
     return f'<span style="color:{color}">{esc(name)}</span>'
+
+
+def game_lines_html(info: dict | None) -> str:
+    """Lignes de l'infobulle du jeu (armory.parse_item), aux couleurs du jeu (classes .tt de la fiche perso)."""
+    return "".join(f'<div class="{esc(kind)}">{esc(text)}</div>' for kind, text in (info or {}).get("lines") or [])
+
+
+def item_uses(db: Any, guild_id: int | None, item_id: int) -> tuple[list[Any], list[Any], list[str]]:
+    """(recettes de la guilde qui le fabriquent, recettes où il sert, demandes du commerce marchand)."""
+    makers, uses = [], []
+    if guild_id is not None:
+        recipes = db.guild_recipes(guild_id)
+        makers = [r for r in recipes if r.crafted_item_id == item_id]
+        uses = [r for r in recipes if any(x[2] == item_id for x in r.reagents or [])]
+    trade = [f"commission {w['name']} ({w.get('target_qty') or 1} demandé(s))"
+             for w in db.commerce_writs() if w.get("target_id") == item_id]
+    trade += [f"caisse {c.name} ({next(q for q, i in c.options if i == item_id)} pour {c.favor} Faveurs)"
+              for c in commerce.CRATES if any(i == item_id for _, i in c.options)]
+    return makers, uses, trade
+
+
+def item_tooltip_html(row: Any, info: dict | None, makers: list[Any], uses: list[Any], trade: list[str]) -> str:
+    """Infobulle d'un objet de l'HdV : nom, type, lignes du jeu (stats, « Utiliser : … », texte d'ambiance, niveau
+    requis), prix marchand, puis à quoi il sert dans la guilde (fabriqué par, composant de, commerce)."""
+    color = QUALITY_COLORS.get(row["quality"] or "", "#fff")
+    name = row["name"] or f"Objet n° {row['item_id']}"
+    kind = " · ".join(x for x in (row["class_name"], row["subclass_name"]) if x)
+    parts = [f'<b style="color:{color}">{esc(name)}</b>']
+    if kind:
+        parts.append(f'<div class="type">{esc(kind)}</div>')
+    parts.append(game_lines_html(info))
+    if row["sell_price"]:
+        parts.append(f'<div class="req">Vendu {esc(money_text(row["sell_price"]))} au marchand</div>')
+    guild = []
+    if makers:
+        who = sorted({c for r in makers for c in r.crafters})
+        guild.append(f'<div><span class="k">🔨 Fabriqué par</span> {esc(", ".join(who[:6]))}'
+                     + (f" et {len(who) - 6} autre(s)" if len(who) > 6 else "") + "</div>")
+    if uses:
+        names = sorted({r.name for r in uses})
+        guild.append(f'<div><span class="k">🧪 Composant de</span> {esc(", ".join(names[:TOOLTIP_USES_SHOWN]))}'
+                     + (f" et {len(names) - TOOLTIP_USES_SHOWN} autre(s)" if len(names) > TOOLTIP_USES_SHOWN else "")
+                     + "</div>")
+    if trade:
+        guild.append(f'<div><span class="k">📦 Commerce</span> {esc(", ".join(trade[:4]))}</div>')
+    if guild:
+        parts.append('<div class="uses">' + "".join(guild) + "</div>")
+    elif not (info or {}).get("lines"):
+        parts.append('<div class="req">Pas de description dans le jeu, et aucune recette connue de la guilde ne '
+                     "l'utilise.</div>")
+    return '<div class="tt">' + "".join(parts) + "</div>"
 
 
 def _nice_step(span: float) -> float:
@@ -374,6 +438,52 @@ LIST_SCRIPT = """
 </script>
 """
 
+# Infobulle d'un objet au survol de son nom (liens vers sa fiche), chargée une fois par objet.
+ITEM_TIP_SCRIPT = """
+<script>
+(() => {
+  const pop = document.createElement("div");
+  pop.className = "item-pop"; pop.hidden = true; document.body.append(pop);
+  const cache = new Map();
+  let timer = null, current = null;
+  const idOf = a => (a.getAttribute("href") || "").match(/^\\/hdv\\/objet\\/(\\d+)/)?.[1];
+  function place(el) {
+    const r = el.getBoundingClientRect(), w = 300;
+    const left = Math.min(window.scrollX + r.left, window.scrollX + document.documentElement.clientWidth - w - 10);
+    pop.style.left = Math.max(window.scrollX + 8, left) + "px";
+    pop.style.top = (window.scrollY + r.bottom + 6) + "px";
+  }
+  async function show(a) {
+    const id = idOf(a);
+    if (!id) return;
+    current = id;
+    place(a);
+    if (!cache.has(id)) {
+      pop.innerHTML = '<div class="tt"><span class="req">Chargement…</span></div>'; pop.hidden = false;
+      try {
+        const r = await fetch(`/api/hdv/${id}/infobulle`, {headers: {Accept: "application/json"}});
+        if (!r.ok) throw new Error();
+        cache.set(id, (await r.json()).html);
+      } catch (e) { if (current === id) pop.hidden = true; return; }
+    }
+    if (current !== id) return;
+    pop.innerHTML = cache.get(id);
+    pop.hidden = false;
+  }
+  function hide() { clearTimeout(timer); current = null; pop.hidden = true; }
+  const target = e => e.target.closest && e.target.closest("a.ah-name[href^='/hdv/objet/']");
+  document.addEventListener("mouseover", e => {
+    const a = target(e);
+    if (!a || a.contains(e.relatedTarget)) return;
+    clearTimeout(timer); timer = setTimeout(() => show(a), 250);
+  });
+  document.addEventListener("mouseout", e => { const a = target(e); if (a && !a.contains(e.relatedTarget)) hide(); });
+  document.addEventListener("focusin", e => { const a = target(e); if (a) show(a); });
+  document.addEventListener("focusout", e => { if (target(e)) hide(); });
+})();
+</script>
+"""
+
 # Fiche d'un objet : curseur et infobulle sur la courbe.
 CHART_SCRIPT = """
 <script>
@@ -494,6 +604,7 @@ class AuctionPages(MemberPages):
         router.add_get("/hdv/ecarts", self.gaps_page)
         router.add_post("/hdv/favori/{id}", self.toggle_favorite)
         router.add_get("/api/hdv/{id}/historique", self.history_api)
+        router.add_get("/api/hdv/{id}/infobulle", self.tooltip_api)
 
     @property
     def house(self) -> int:
@@ -620,7 +731,7 @@ autocomplete="off">
 {filters}
 {table}
 {nav}"""
-        return self._render(request, "Hôtel des ventes", "hdv", body, LIST_SCRIPT)
+        return self._render(request, "Hôtel des ventes", "hdv", body, LIST_SCRIPT + ITEM_TIP_SCRIPT)
 
     # ============================================================ fiche
 
@@ -777,6 +888,10 @@ autocomplete="off">
         favorite = self._favorite_button(item_id, item_id in (db.ah_favorite_ids(user.id) if user else set()),
                                          request.path_qs)
 
+        # Ce que dit le jeu (stats, « Utiliser : … », texte d'ambiance, niveau requis), lu chez Blizzard une fois.
+        game = game_lines_html(await self._game_tooltip(item_id))
+        description = f'<div class="tt ah-desc">{game}</div>' if game else ""
+
         # Liens avec les recettes de la guilde : qui sait le fabriquer, et dans quelles recettes il sert.
         guild = ""
         gid = self.site.guild_id()
@@ -803,6 +918,7 @@ autocomplete="off">
 <p class="crumb"><a href="/hdv">← Hôtel des ventes</a></p>
 <div class="ah-head">{item_icon(row)}<div><h1 class="title">{item_name(row)} {favorite}</h1>
 <p class="sub">{esc(kind)}{esc(vendor)}</p></div></div>
+{description}
 {now_block}
 {self._neutral_block(row)}
 {self._ingame_block(row)}
@@ -934,7 +1050,7 @@ jeu). Le prix le plus bas ne vaut parfois que pour une seule annonce, et ce qui 
 regarde la quantité et les ventes avant d'acheter en gros.</p>
 {filters}
 {page_tabs(tabs, title)}"""
-        return self._render(request, title, "hdv", body, PAGE_TABS_SCRIPT)
+        return self._render(request, title, "hdv", body, PAGE_TABS_SCRIPT + ITEM_TIP_SCRIPT)
 
     @staticmethod
     def _compare_facts(points: list[tuple[int, int, int, int, int]], sales: list[tuple[int, int, int]],
@@ -990,6 +1106,44 @@ regarde la quantité et les ventes avant d'acheter en gros.</p>
             return web.json_response({"favorite": on})
         back = str(form.get("retour") or "/hdv")
         return self.site._redirect(back if back.startswith("/hdv") else "/hdv")
+
+    async def _game_tooltip(self, item_id: int) -> dict | None:
+        """Infobulle du jeu d'un objet : celle gardée en base, relue chez Blizzard si elle manque ou a vieilli (via le
+        bot) ; en cas d'échec, l'ancienne (ou rien)."""
+        db = self.site.db
+        cached = db.item_tooltip(item_id)
+        now = int(time.time())
+        if cached is not None:
+            data, fetched_at = cached
+            if now - fetched_at < (TOOLTIP_MAX_AGE if data else TOOLTIP_MISSING_RETRY):
+                return data
+        backend = self.backend
+        fetch = getattr(backend, "item_tooltip", None)
+        if fetch is None or not getattr(backend, "armory_enabled", False):
+            return cached[0] if cached else None
+        async with _TOOLTIP_FETCHES:
+            again = db.item_tooltip(item_id)  # lue entre-temps par une autre demande ?
+            if again is not None and again != cached:
+                return again[0]
+            try:
+                data = await fetch(item_id)
+            except (ArmoryError, aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                log.info("Infobulle de l'objet %s : %s", item_id, exc)
+                return cached[0] if cached else None
+        db.store_item_tooltip(item_id, data, now)
+        return data
+
+    async def tooltip_api(self, request: web.Request) -> web.Response:
+        """Infobulle d'un objet du catalogue (survol de son nom) : {"html": …}."""
+        item_id = self._id(request)
+        db = self.site.db
+        row = db.ah_item(item_id)
+        if row is None:
+            return web.json_response({"html": ""}, status=404)
+        info = await self._game_tooltip(item_id)
+        makers, uses, trade = item_uses(db, self.site.guild_id(), item_id)
+        html = item_tooltip_html(row, info, makers, uses, trade)
+        return web.json_response({"html": html}, headers={"Cache-Control": "private, max-age=3600"})
 
     async def history_api(self, request: web.Request) -> web.Response:
         item_id = self._id(request)

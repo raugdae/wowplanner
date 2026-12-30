@@ -353,7 +353,12 @@ sorties et gérer ses persos. Il peut être réservé aux membres du Discord (vo
   bas et leur prix médian à l'unité, la quantité disponible, le nombre d'annonces et la variation sur 24 h ;
   recherche par nom, filtre par type et sous-type (Artisanat · Tissu, Consommable · Potion, Artisanat ·
   Enchantement…), tri, et **favoris** (☆ sur chaque ligne, case « Mes favoris »). Au survol d'un prix, une petite
-  **courbe des 7 derniers jours** ; un clic ouvre la **fiche de l'objet** : sa courbe sur 24 h, 3, 7, 30 ou 90 jours,
+  **courbe des 7 derniers jours** ; au survol du nom (liste et page Écarts), l'**infobulle de l'objet** : celle du jeu
+  (type, liaison, stats, effet « Utiliser : … », texte d'ambiance, niveau requis, lue chez Blizzard dans les données de
+  Forever, sinon de Classic, une fois par objet puis gardée en base et relue chaque mois, table `item_tooltips`), le
+  prix marchand, et à quoi il sert dans la guilde (qui le fabrique, recettes dont il est un composant, commissions et
+  caisses du commerce), utile pour les composants que le jeu ne décrit pas ; un clic ouvre la **fiche de l'objet**,
+  avec la même description du jeu sous son nom : sa courbe sur 24 h, 3, 7, 30 ou 90 jours,
   ou sur une période libre (« du … au … » à l'heure près, ◀ ▶ pour la décaler de sa durée), avec les prix en or
   (plus bas en trait plein, médian en pointillé, échelle à gauche) et les ventes estimées en barres violettes dans le
   même cadre (échelle à droite) ; « Comparer à » la veille, la semaine d'avant ou la période d'avant superpose l'autre
